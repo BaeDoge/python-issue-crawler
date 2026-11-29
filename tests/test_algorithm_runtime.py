@@ -167,6 +167,118 @@ class AlgorithmRuntimeTests(unittest.TestCase):
 
         self.assertEqual(validate_and_run_algorithm_tests(raw, sections), [])
 
+    def test_runs_clone_graph_with_graph_node_adapter(self):
+        source = (
+            "from collections import deque\\n"
+            "class Solution:\\n"
+            "    def cloneGraph(self, node):\\n"
+            "        if node is None:\\n"
+            "            return None\\n"
+            "        clones = {node: Node(node.val)}\\n"
+            "        queue = deque([node])\\n"
+            "        while queue:\\n"
+            "            current = queue.popleft()\\n"
+            "            for neighbor in current.neighbors:\\n"
+            "                if neighbor not in clones:\\n"
+            "                    clones[neighbor] = Node(neighbor.val)\\n"
+            "                    queue.append(neighbor)\\n"
+            "                clones[current].neighbors.append(clones[neighbor])\\n"
+            "        return clones[node]\\n"
+            "    def cloneGraph_dfs(self, node):\\n"
+            "        clones = {}\\n"
+            "        def dfs(current):\\n"
+            "            if current is None:\\n"
+            "                return None\\n"
+            "            if current in clones:\\n"
+            "                return clones[current]\\n"
+            "            copy = Node(current.val)\\n"
+            "            clones[current] = copy\\n"
+            "            for neighbor in current.neighbors:\\n"
+            "                copy.neighbors.append(dfs(neighbor))\\n"
+            "            return copy\\n"
+            "        return dfs(node)\\n"
+        )
+        graph_cases = [
+            {
+                "args": [{"__type__": "GraphNode", "adjacency_list": [[2, 4], [1, 3], [2, 4], [1, 3]]}],
+                "expected": [[2, 4], [1, 3], [2, 4], [1, 3]],
+                "source_example": True,
+            },
+            {
+                "args": [{"__type__": "GraphNode", "adjacency_list": [[]]}],
+                "expected": [[]],
+            },
+            {
+                "args": [{"__type__": "GraphNode", "adjacency_list": [[2], [1, 3], [2]]}],
+                "expected": [[2], [1, 3], [2]],
+            },
+        ]
+        raw, sections = _draft("풀이", source, "Solution.cloneGraph", graph_cases)
+        sections["다른 풀이 방법"] = "~~~python\\n" + source + "\\n~~~"
+        manifest = {
+            "solutions": [
+                {"section": "풀이", "block_index": 0, "entrypoint": "Solution.cloneGraph", "cases": graph_cases},
+                {"section": "다른 풀이 방법", "block_index": 0, "entrypoint": "Solution.cloneGraph_dfs", "cases": graph_cases},
+            ]
+        }
+        raw = raw.replace(
+            json.dumps({"solutions": [{"section": "풀이", "block_index": 0, "entrypoint": "Solution.cloneGraph", "cases": graph_cases}]}, ensure_ascii=False),
+            json.dumps(manifest, ensure_ascii=False),
+        )
+
+        self.assertEqual(validate_and_run_algorithm_tests(raw, sections), [])
+
+    def test_runs_tree_node_identity_reference_paths(self):
+        source = (
+            "class Solution:\\n"
+            "    def getTargetCopy(self, original, cloned, target):\\n"
+            "        if original is None:\\n"
+            "            return None\\n"
+            "        stack = [(original, cloned)]\\n"
+            "        while stack:\\n"
+            "            original_node, cloned_node = stack.pop()\\n"
+            "            if original_node is target:\\n"
+            "                return cloned_node\\n"
+            "            if original_node.right:\\n"
+            "                stack.append((original_node.right, cloned_node.right))\\n"
+            "            if original_node.left:\\n"
+            "                stack.append((original_node.left, cloned_node.left))\\n"
+            "        return None\\n"
+        )
+        cases = [
+            {
+                "args": [
+                    {"__type__": "TreeNode", "level_order": [7, 4, 3, None, None, 6, 19]},
+                    {"__type__": "TreeNode", "level_order": [7, 4, 3, None, None, 6, 19]},
+                    {"__type__": "TreeNodeRef", "path": "R"},
+                ],
+                "expected": None,
+                "expected_node_path": "R",
+                "source_example": True,
+            },
+            {
+                "args": [
+                    {"__type__": "TreeNode", "level_order": [1, 2, 2, 3]},
+                    {"__type__": "TreeNode", "level_order": [1, 2, 2, 3]},
+                    {"__type__": "TreeNodeRef", "path": "LL"},
+                ],
+                "expected": None,
+                "expected_node_path": "LL",
+            },
+            {
+                "args": [
+                    {"__type__": "TreeNode", "level_order": [1, 2, 3]},
+                    {"__type__": "TreeNode", "level_order": [1, 2, 3]},
+                    {"__type__": "TreeNodeRef", "path": ""},
+                ],
+                "expected": None,
+                "expected_node_path": "",
+            },
+        ]
+        raw, sections = _draft("풀이", source, "Solution.getTargetCopy", cases)
+
+        self.assertEqual(validate_and_run_algorithm_tests(raw, sections), [])
+
     def test_checks_in_place_mutations(self):
         source = (
             "class Solution:\n"
