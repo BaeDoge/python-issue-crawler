@@ -19,9 +19,9 @@ def _draft(section: str, source: str, entrypoint: str, cases: list[dict]) -> tup
         }]
     }
     raw = (
-        "<!-- ALGORITHM_TESTS\n"
+        "{/* ALGORITHM_TESTS\n"
         + json.dumps(manifest, ensure_ascii=False)
-        + "\n-->\n"
+        + "\n*/}\n"
         + "제목: [코딩테스트] 테스트\n"
         + "요약: 실행 테스트\n"
         + "## 풀이\n"
@@ -51,6 +51,20 @@ class AlgorithmRuntimeTests(unittest.TestCase):
         self.assertEqual(len(specs), 1)
         self.assertEqual(len(specs[0].cases), 3)
 
+    def test_accepts_legacy_html_manifest_for_existing_drafts(self):
+        cases = [
+            {"args": [1], "expected": 1, "source_example": True},
+            {"args": [2], "expected": 2},
+            {"args": [3], "expected": 3},
+        ]
+        raw, sections = _draft("풀이", "def solve(value):\\n    return value", "solve", cases)
+        legacy = raw.replace("{/* ALGORITHM_TESTS", "<!-- ALGORITHM_TESTS").replace("*/}", "-->")
+
+        specs, issues = parse_algorithm_test_manifest(legacy, sections)
+
+        self.assertEqual(issues, [])
+        self.assertEqual(len(specs), 1)
+
     def test_rejects_manifest_after_first_section_heading(self):
         cases = [
             {"args": [1], "expected": 1, "source_example": True},
@@ -58,8 +72,8 @@ class AlgorithmRuntimeTests(unittest.TestCase):
             {"args": [3], "expected": 3},
         ]
         raw, sections = _draft("풀이", "def solve(value):\n    return value", "solve", cases)
-        marker_start = raw.index("<!-- ALGORITHM_TESTS")
-        marker_end = raw.index("-->", marker_start) + 3
+        marker_start = raw.index("{/* ALGORITHM_TESTS")
+        marker_end = raw.index("*/}", marker_start) + 3
         manifest = raw[marker_start:marker_end]
         without_manifest = raw[:marker_start] + raw[marker_end:]
         misplaced = without_manifest.replace("## 풀이", "## 풀이\n" + manifest, 1)
@@ -194,9 +208,9 @@ class AlgorithmRuntimeTests(unittest.TestCase):
             ]
         }
         raw = (
-            "<!-- ALGORITHM_TESTS\n"
+            "{/* ALGORITHM_TESTS\n"
             + json.dumps(manifest, ensure_ascii=False)
-            + "\n-->\n"
+            + "\n*/}\n"
             + "제목: [코딩테스트] 테스트\n"
             + "요약: 실행 테스트\n"
             + "## 풀이\n~~~python\n" + primary + "\n~~~\n"
