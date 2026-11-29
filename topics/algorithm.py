@@ -90,6 +90,7 @@ SPEC = TopicSpec(
         "- TreeNode/ListNode 등 LeetCode 실행기가 제공하는 타입은 플랫폼 제공 타입임을 설명하고, 로컬 실행 예시가 필요하면 최소 정의를 함께 제공할 것\n"
         "- pass, ..., NotImplementedError만 있는 함수 뼈대나 최상위 return 문을 풀이/대안 코드로 제시하지 말 것\n"
         "- 각 풀이 코드는 실행 테스트 명세를 함께 작성할 것. 테스트 명세는 첫 섹션 헤더(## 문제) 앞에 MDX에서 안전한 JSX 주석으로 넣어 본문에는 노출되지 않게 할 것\n"
+        "- JSX 주석 내부 JSON 문자열에 `*/`가 그대로 들어가지 않도록 할 것(필요하면 JSON의 `\\/` 이스케이프를 사용할 것).\n"
         "- 숨겨진 테스트 명세 형식은 다음 JSON 구조를 정확히 지킬 것: {/* ALGORITHM_TESTS { \"solutions\": [ { \"section\": \"풀이\", \"block_index\": 0, \"entrypoint\": \"Solution.twoSum\", \"cases\": [ { \"args\": [[2,7,11,15],9], \"expected\": [0,1], \"comparison\": \"unordered_list\", \"source_example\": true }, { \"args\": [[3,2,4],6], \"expected\": [1,2], \"comparison\": \"unordered_list\" }, { \"args\": [[3,3],6], \"expected\": [0,1], \"comparison\": \"unordered_list\" } ] } ] } */}\n"
         "- solutions 배열의 각 항목은 section(풀이/다른 풀이 방법), block_index(해당 섹션의 Python 코드 블록 기준 0부터), entrypoint(함수명 또는 Solution.method명), cases를 포함할 것. 다른 풀이 방법에 Python 코드가 있으면 그 풀이도 별도 테스트할 것\n"
         "- 각 풀이별 cases는 3~8개를 제공하고, 원문 지문의 공식 예시를 입력·기대 출력까지 그대로 옮긴 테스트 하나에 source_example: true를 붙일 것. 나머지는 빈 입력, 최소 크기, 중복, 음수, 경계값 등 해당 문제에 맞는 테스트로 구성할 것\n"
