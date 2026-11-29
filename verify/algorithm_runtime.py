@@ -229,12 +229,20 @@ def parse_algorithm_test_manifest(
             ):
                 issues.append(f"{case_prefix}: unordered_list 비교의 expected는 배열이어야 합니다.")
                 continue
+            if "expected_node_path" in case and (
+                case["expected_node_path"] is not None
+                and not isinstance(case["expected_node_path"], str)
+            ):
+                issues.append(f"{case_prefix}: expected_node_path는 문자열 또는 null이어야 합니다.")
+                continue
             values = [args, kwargs, case["expected"]]
             if "expected_args" in case:
                 if not isinstance(case["expected_args"], list):
                     issues.append(f"{case_prefix}: expected_args는 배열이어야 합니다.")
                     continue
                 values.append(case["expected_args"])
+            if "expected_node_path" in case:
+                values.append(case["expected_node_path"])
             if not all(_is_json_value(value) for value in values):
                 issues.append(f"{case_prefix}: args/kwargs/expected는 유효한 JSON 값이어야 합니다.")
                 continue
@@ -246,6 +254,8 @@ def parse_algorithm_test_manifest(
             }
             if "expected_args" in case:
                 normalized_case["expected_args"] = case["expected_args"]
+            if "expected_node_path" in case:
+                normalized_case["expected_node_path"] = case["expected_node_path"]
             valid_cases.append(normalized_case)
         if len(valid_cases) == len(cases):
             specs.append(AlgorithmSolutionSpec(section, block_index, entrypoint, tuple(valid_cases)))
@@ -378,6 +388,29 @@ class ListNode:
         self.next = next
 
 
+class GraphNode:
+    def __init__(self, val=0, neighbors=None):
+        self.val = val
+        self.neighbors = neighbors if neighbors is not None else []
+
+
+class TreeNodeReference:
+    def __init__(self, path):
+        self.path = path
+
+
+def _build_graph(adjacency_list):
+    if not adjacency_list:
+        return None
+    nodes = {index + 1: GraphNode(index + 1) for index in range(len(adjacency_list))}
+    for index, neighbors in enumerate(adjacency_list, 1):
+        for neighbor_value in neighbors:
+            if neighbor_value not in nodes:
+                raise ValueError("GraphNode adjacency value is outside the node range")
+            nodes[index].neighbors.append(nodes[neighbor_value])
+    return nodes[1]
+
+
 def _build_tree(values):
     if not values or values[0] is None:
         return None
@@ -414,6 +447,10 @@ def _decode(value):
                 current.next = ListNode(item)
                 current = current.next
             return dummy.next
+        if kind == "GraphNode":
+            return _build_graph(value.get("adjacency_list", []))
+        if kind == "TreeNodeRef":
+            return TreeNodeReference(value.get("path", ""))
         return {key: _decode(item) for key, item in value.items()}
     return value
 
@@ -460,11 +497,81 @@ def _list_values(head):
     return values
 
 
+def _graph_values(root):
+    if root is None:
+        return []
+    nodes = {root.val: root}
+    queue = [root]
+    index = 0
+    while index < len(queue):
+        node = queue[index]
+        index += 1
+        if index > 5000:
+            raise ValueError("GraphNode output is too large")
+        for neighbor in node.neighbors:
+            existing = nodes.get(neighbor.val)
+            if existing is None:
+                nodes[neighbor.val] = neighbor
+                queue.append(neighbor)
+            elif existing is not neighbor:
+                raise ValueError("GraphNode values must be unique")
+    return [
+        [_normalize(neighbor.val) for neighbor in nodes[value].neighbors]
+        for value in sorted(nodes)
+    ]
+
+
+def _resolve_tree_references(value, root):
+    if isinstance(value, TreeNodeReference):
+        node = root
+        for direction in value.path:
+            if direction == "L":
+                node = node.left if node is not None else None
+            elif direction == "R":
+                node = node.right if node is not None else None
+            else:
+                raise ValueError("TreeNodeRef path may contain only L and R")
+        if node is None:
+            raise ValueError("TreeNodeRef path does not identify a node")
+        return node
+    if isinstance(value, list):
+        return [_resolve_tree_references(item, root) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_resolve_tree_references(item, root) for item in value)
+    if isinstance(value, dict):
+        return {key: _resolve_tree_references(item, root) for key, item in value.items()}
+    return value
+
+
+def _find_tree_node_path(root, target):
+    if target is None:
+        return None
+    stack = [(root, "")]
+    visited = set()
+    while stack:
+        node, path = stack.pop()
+        if node is None:
+            continue
+        identity = id(node)
+        if identity in visited:
+            raise ValueError("cyclic TreeNode input")
+        visited.add(identity)
+        if node is target:
+            return path
+        stack.append((node.right, path + "R"))
+        stack.append((node.left, path + "L"))
+        if len(visited) > 5000:
+            raise ValueError("TreeNode input is too large")
+    return None
+
+
 def _normalize(value):
     if isinstance(value, TreeNode):
         return _tree_values(value)
     if isinstance(value, ListNode):
         return _list_values(value)
+    if isinstance(value, GraphNode):
+        return _graph_values(value)
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     if isinstance(value, (list, tuple)):
@@ -502,6 +609,7 @@ def main():
         "__name__": "__algorithm_solution__",
         "TreeNode": TreeNode,
         "ListNode": ListNode,
+        "Node": GraphNode,
     }
     with contextlib.redirect_stdout(io.StringIO()):
         exec(compile(source, "<algorithm-solution>", "exec"), namespace, namespace)
@@ -510,6 +618,8 @@ def main():
     for case_number, case in enumerate(cases, 1):
         args = _decode(case.get("args", []))
         kwargs = _decode(case.get("kwargs", {}))
+        if args and isinstance(args[0], TreeNode):
+            args = _resolve_tree_references(args, args[0])
         try:
             if entrypoint.startswith("Solution."):
                 solution_class = namespace.get("Solution")
@@ -523,15 +633,23 @@ def main():
                 raise TypeError("entrypoint is not callable")
             with contextlib.redirect_stdout(io.StringIO()):
                 actual_raw = target(*args, **kwargs)
-            actual = _normalize(actual_raw)
-            passed = _equal(actual, case["expected"], case.get("comparison", "exact"))
+            if "expected_node_path" in case:
+                if len(args) < 2 or not isinstance(args[1], TreeNode):
+                    raise TypeError("expected_node_path requires a cloned TreeNode as the second argument")
+                actual = _find_tree_node_path(args[1], actual_raw)
+                expected = case["expected_node_path"]
+                passed = actual == expected
+            else:
+                actual = _normalize(actual_raw)
+                expected = case["expected"]
+                passed = _equal(actual, expected, case.get("comparison", "exact"))
             if "expected_args" in case:
                 passed = passed and _equal(_normalize(args), _normalize(_decode(case["expected_args"])), "exact")
             results.append({
                 "case": case_number,
                 "passed": passed,
                 "actual": actual,
-                "expected": case["expected"],
+                "expected": case.get("expected_node_path", case["expected"]),
             })
         except Exception as exc:
             results.append({
