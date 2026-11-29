@@ -78,23 +78,26 @@ class AlgorithmSolutionSpec:
 
 
 def _manifest_payload(raw: str) -> str | None:
-    marker = re.search(
+    """Read the MDX-safe JSX comment, while accepting legacy HTML comments."""
+    text = raw or ""
+    marker_patterns = (
+        r"\{/\*\s*" + re.escape(MANIFEST_MARKER) + r"\b([\s\S]*?)\*/\}",
         r"<!--\s*" + re.escape(MANIFEST_MARKER) + r"\b([\s\S]*?)-->",
-        raw or "",
-        re.IGNORECASE,
     )
-    if not marker:
+    markers = [
+        match
+        for pattern in marker_patterns
+        for match in re.finditer(pattern, text, re.IGNORECASE)
+    ]
+    marker_tokens = re.findall(re.escape(MANIFEST_MARKER), text, re.IGNORECASE)
+    if len(markers) != 1 or len(marker_tokens) != 1:
         return None
-    all_markers = re.findall(
-        r"<!--\s*" + re.escape(MANIFEST_MARKER) + r"\b",
-        raw or "",
-        re.IGNORECASE,
-    )
-    if len(all_markers) != 1:
-        return None
-    first_heading = re.search(r"(?m)^\s{0,3}##\s+", raw or "")
+
+    marker = markers[0]
+    first_heading = re.search(r"(?m)^\s{0,3}##\s+", text)
     if first_heading and marker.start() > first_heading.start():
         return None
+
     body = marker.group(1)
     start = body.find("{")
     if start < 0:
@@ -121,7 +124,6 @@ def _manifest_payload(raw: str) -> str | None:
             if depth == 0:
                 return body[start:index + 1]
     return None
-
 
 def _is_json_value(value: Any) -> bool:
     try:
