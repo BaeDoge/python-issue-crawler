@@ -168,35 +168,38 @@ class AlgorithmRuntimeTests(unittest.TestCase):
         self.assertEqual(validate_and_run_algorithm_tests(raw, sections), [])
 
     def test_runs_clone_graph_with_graph_node_adapter(self):
-        source = (
-            "from collections import deque\\n"
-            "class Solution:\\n"
-            "    def cloneGraph(self, node):\\n"
-            "        if node is None:\\n"
-            "            return None\\n"
-            "        clones = {node: Node(node.val)}\\n"
-            "        queue = deque([node])\\n"
-            "        while queue:\\n"
-            "            current = queue.popleft()\\n"
-            "            for neighbor in current.neighbors:\\n"
-            "                if neighbor not in clones:\\n"
-            "                    clones[neighbor] = Node(neighbor.val)\\n"
-            "                    queue.append(neighbor)\\n"
-            "                clones[current].neighbors.append(clones[neighbor])\\n"
-            "        return clones[node]\\n"
-            "    def cloneGraph_dfs(self, node):\\n"
-            "        clones = {}\\n"
-            "        def dfs(current):\\n"
-            "            if current is None:\\n"
-            "                return None\\n"
-            "            if current in clones:\\n"
-            "                return clones[current]\\n"
-            "            copy = Node(current.val)\\n"
-            "            clones[current] = copy\\n"
-            "            for neighbor in current.neighbors:\\n"
-            "                copy.neighbors.append(dfs(neighbor))\\n"
-            "            return copy\\n"
-            "        return dfs(node)\\n"
+        primary = (
+            "from collections import deque\n"
+            "class Solution:\n"
+            "    def cloneGraph(self, node):\n"
+            "        if node is None:\n"
+            "            return None\n"
+            "        clones = {node: Node(node.val)}\n"
+            "        queue = deque([node])\n"
+            "        while queue:\n"
+            "            current = queue.popleft()\n"
+            "            for neighbor in current.neighbors:\n"
+            "                if neighbor not in clones:\n"
+            "                    clones[neighbor] = Node(neighbor.val)\n"
+            "                    queue.append(neighbor)\n"
+            "                clones[current].neighbors.append(clones[neighbor])\n"
+            "        return clones[node]\n"
+        )
+        alternative = (
+            "class Solution:\n"
+            "    def cloneGraph_dfs(self, node):\n"
+            "        clones = {}\n"
+            "        def dfs(current):\n"
+            "            if current is None:\n"
+            "                return None\n"
+            "            if current in clones:\n"
+            "                return clones[current]\n"
+            "            copy = Node(current.val)\n"
+            "            clones[current] = copy\n"
+            "            for neighbor in current.neighbors:\n"
+            "                copy.neighbors.append(dfs(neighbor))\n"
+            "            return copy\n"
+            "        return dfs(node)\n"
         )
         graph_cases = [
             {
@@ -213,18 +216,25 @@ class AlgorithmRuntimeTests(unittest.TestCase):
                 "expected": [[2], [1, 3], [2]],
             },
         ]
-        raw, sections = _draft("풀이", source, "Solution.cloneGraph", graph_cases)
-        sections["다른 풀이 방법"] = "~~~python\\n" + source + "\\n~~~"
         manifest = {
             "solutions": [
                 {"section": "풀이", "block_index": 0, "entrypoint": "Solution.cloneGraph", "cases": graph_cases},
                 {"section": "다른 풀이 방법", "block_index": 0, "entrypoint": "Solution.cloneGraph_dfs", "cases": graph_cases},
             ]
         }
-        raw = raw.replace(
-            json.dumps({"solutions": [{"section": "풀이", "block_index": 0, "entrypoint": "Solution.cloneGraph", "cases": graph_cases}]}, ensure_ascii=False),
-            json.dumps(manifest, ensure_ascii=False),
+        raw = (
+            "{/* ALGORITHM_TESTS\n"
+            + json.dumps(manifest, ensure_ascii=False)
+            + "\n*/}\n"
+            + "제목: [코딩테스트] 그래프 복제\n"
+            + "요약: GraphNode의 연결 관계를 깊은 복사합니다.\n"
+            + "## 풀이\n~~~python\n" + primary + "~~~\n"
+            + "## 다른 풀이 방법\n~~~python\n" + alternative + "~~~\n"
         )
+        sections = {
+            "풀이": "~~~python\n" + primary + "~~~",
+            "다른 풀이 방법": "~~~python\n" + alternative + "~~~",
+        }
 
         self.assertEqual(validate_and_run_algorithm_tests(raw, sections), [])
 
