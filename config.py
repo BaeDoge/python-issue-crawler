@@ -71,6 +71,10 @@ WRITER_MAX_TOKENS = max(2048, int(os.getenv("OMNIROUTE_WRITER_MAX_TOKENS", "1000
 VERIFIER_MAX_TOKENS = max(1024, int(os.getenv("OMNIROUTE_VERIFIER_MAX_TOKENS", "6144")))
 # 검수 사이클 횟수. 장문 오픈소스 주제는 비용/지연 방지를 위해 별도로 최대 2회 시도를 사용합니다.
 QUALITY_ATTEMPTS = max(1, int(os.getenv("QUALITY_ATTEMPTS", "3")))
+# Only permit custom MDX components supported by every configured publishing target.
+MDX_ALLOWED_COMPONENTS = frozenset(
+    item.strip() for item in os.getenv("MDX_ALLOWED_COMPONENTS", "").split(",") if item.strip()
+)
 llm_writer = _omni_llm(WRITER_MODEL, temperature=0.35, max_tokens=WRITER_MAX_TOKENS)
 # English translation uses the writer model with a lower temperature; it is only called when an English target is configured.
 llm_translator = _omni_llm(WRITER_MODEL, temperature=0.2, max_tokens=WRITER_MAX_TOKENS)
