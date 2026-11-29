@@ -240,20 +240,20 @@ class AlgorithmRuntimeTests(unittest.TestCase):
 
     def test_runs_tree_node_identity_reference_paths(self):
         source = (
-            "class Solution:\\n"
-            "    def getTargetCopy(self, original, cloned, target):\\n"
-            "        if original is None:\\n"
-            "            return None\\n"
-            "        stack = [(original, cloned)]\\n"
-            "        while stack:\\n"
-            "            original_node, cloned_node = stack.pop()\\n"
-            "            if original_node is target:\\n"
-            "                return cloned_node\\n"
-            "            if original_node.right:\\n"
-            "                stack.append((original_node.right, cloned_node.right))\\n"
-            "            if original_node.left:\\n"
-            "                stack.append((original_node.left, cloned_node.left))\\n"
-            "        return None\\n"
+            "class Solution:\n"
+            "    def getTargetCopy(self, original, cloned, target):\n"
+            "        if original is None:\n"
+            "            return None\n"
+            "        stack = [(original, cloned)]\n"
+            "        while stack:\n"
+            "            original_node, cloned_node = stack.pop()\n"
+            "            if original_node is target:\n"
+            "                return cloned_node\n"
+            "            if original_node.right:\n"
+            "                stack.append((original_node.right, cloned_node.right))\n"
+            "            if original_node.left:\n"
+            "                stack.append((original_node.left, cloned_node.left))\n"
+            "        return None\n"
         )
         cases = [
             {
