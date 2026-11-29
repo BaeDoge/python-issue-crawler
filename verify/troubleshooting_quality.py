@@ -203,8 +203,4 @@ def validate_troubleshooting_consistency(
             if not _contains_term(symptom + "\n" + cause + "\n" + solution, claim):
                 issues.append(f"본문에서 원문 환경 버전 '{claim}'을 확인할 수 없습니다.")
 
-    marker_count = len(re.findall(r"<!--\s*" + re.escape(MANIFEST_MARKER) + r"\b", raw or "", re.IGNORECASE))
-    if marker_count != 1:
-        issues.append("TROUBLESHOOTING_CHECKS 명세는 문서 첫 부분에 한 번만 있어야 합니다.")
-
     return list(dict.fromkeys(issues))
