@@ -53,6 +53,37 @@ def missing_technical_anchors(korean_text: str, english_text: str) -> list[str]:
     )
 
 
+
+_INLINE_LITERAL_RE = re.compile(r"(?<!\x60)\x60([^\x60\n]{1,180})\x60(?!\x60)")
+_LINK_DESTINATION_RE = re.compile(r"\]\(\s*(?:<([^>\n]+)>|([^\s)]+))\s*\)")
+_URL_LITERAL_RE = re.compile(r"https?://[^\s<>()]+")
+_MDX_COMPONENT_RE = re.compile(r"</?([A-Z][A-Za-z0-9_.]*)\b")
+
+
+def extract_literal_anchors(text: str) -> set[str]:
+    """Extract exact literals that translation must preserve, excluding fenced examples."""
+    value = mask_fenced_code_blocks(text or "")
+    anchors = {f"inline:{match.group(1)}" for match in _INLINE_LITERAL_RE.finditer(value)}
+    for match in _LINK_DESTINATION_RE.finditer(value):
+        target = match.group(1) or match.group(2)
+        if target:
+            anchors.add(f"url:{target}")
+    anchors.update(f"url:{match.group(0)}" for match in _URL_LITERAL_RE.finditer(value))
+    anchors.update(f"component:{match.group(1)}" for match in _MDX_COMPONENT_RE.finditer(value))
+    return anchors
+
+
+def missing_literal_anchors(korean_text: str, english_text: str) -> list[str]:
+    """Return inline-code, URL, and MDX component literals changed or missing."""
+    english = mask_fenced_code_blocks(english_text or "")
+    missing = []
+    for anchor in extract_literal_anchors(korean_text):
+        literal = anchor.split(":", 1)[1]
+        if literal not in english:
+            missing.append(anchor)
+    return sorted(missing)
+
+
 _GENERIC_TITLE_PLACEHOLDERS = {
     "core keyword", "core keywords", "key concept", "key concepts",
     "general overview", "overview", "introduction", "summary", "main topic",
@@ -133,6 +164,16 @@ def _fixed_translation_issues(spec, ko: dict, en: dict | None) -> list:
     issues = []
     if not en["title"].startswith(spec.category_prefix_en):
         issues.append(f"Title must start with '{spec.category_prefix_en}'")
+    if not en.get("summary", "").strip():
+        issues.append("영문 Summary가 비어 있음")
+    ko_heading = (ko.get("title") or "") + " " + (ko.get("summary") or "")
+    en_heading = (en.get("title") or "") + " " + (en.get("summary") or "")
+    head_technical = missing_technical_anchors(ko_heading, en_heading)
+    if head_technical:
+        issues.append("Title/Summary의 기술 식별자·버전·명령이 누락되거나 변경됨: " + ", ".join(head_technical[:5]))
+    head_literals = missing_literal_anchors(ko_heading, en_heading)
+    if head_literals:
+        issues.append("Title/Summary의 인라인 코드 또는 링크가 변경되거나 누락됨: " + ", ".join(head_literals[:5]))
     title_issue = _title_specificity_issue(en["title"], spec.category_prefix_en)
     if title_issue:
         issues.append(title_issue)
@@ -150,11 +191,14 @@ def _fixed_translation_issues(spec, ko: dict, en: dict | None) -> list:
             issues.append(f"'{en_name}' 섹션의 코드블록 개수가 원문({len(_blocks(ko_text))}개)과 다름")
         if _HANGUL.search(_outside_code(en_text)):
             issues.append(f"'{en_name}' 섹션의 코드 밖 문장에 한글이 남아 있음")
-        if getattr(spec, "key", "") == "troubleshooting":
-            missing_anchors = missing_technical_anchors(ko_text, en_text)
-            if missing_anchors:
-                preview = ", ".join(missing_anchors[:5])
-                issues.append(f"'{en_name}' 섹션에서 기술 식별자/버전/명령이 누락되거나 변형됨: {preview}")
+        missing_anchors = missing_technical_anchors(ko_text, en_text)
+        if missing_anchors:
+            preview = ", ".join(missing_anchors[:5])
+            issues.append(f"'{en_name}' 섹션에서 기술 식별자/버전/명령이 누락되거나 변형됨: {preview}")
+        missing_literals = missing_literal_anchors(ko_text, en_text)
+        if missing_literals:
+            preview = ", ".join(missing_literals[:5])
+            issues.append(f"'{en_name}' 섹션에서 인라인 코드/링크/MDX 컴포넌트가 변경되거나 누락됨: {preview}")
     return issues
 
 
@@ -222,6 +266,14 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
         issues.append(title_issue)
     if not parsed["summary"].strip():
         issues.append("영문 Summary가 비어 있음")
+    ko_heading = (ko.get("title") or "") + " " + (ko.get("summary") or "")
+    en_heading = (parsed.get("title") or "") + " " + (parsed.get("summary") or "")
+    head_technical = missing_technical_anchors(ko_heading, en_heading)
+    if head_technical:
+        issues.append("Title/Summary의 기술 식별자·버전·명령이 누락되거나 변경됨: " + ", ".join(head_technical[:5]))
+    head_literals = missing_literal_anchors(ko_heading, en_heading)
+    if head_literals:
+        issues.append("Title/Summary의 인라인 코드 또는 링크가 변경되거나 누락됨: " + ", ".join(head_literals[:5]))
     if _HANGUL.search(_outside_code(parsed["title"] + " " + parsed["summary"])):
         issues.append("Title/Summary에 한글이 남아 있음")
 
@@ -250,6 +302,12 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
             issues.append(f"'{en_heading}' 섹션에 닫히지 않은 코드 펜스가 있습니다.")
         if len(_blocks(en_body)) != len(_blocks(ko_body)):
             issues.append(f"'{en_heading}' 섹션의 코드블록 개수가 원문과 다름")
+        missing_technical = missing_technical_anchors(ko_body, en_body)
+        if missing_technical:
+            issues.append(f"'{en_heading}' 섹션의 기술 식별자/버전/명령이 누락되거나 변형됨: " + ", ".join(missing_technical[:5]))
+        missing_literals = missing_literal_anchors(ko_body, en_body)
+        if missing_literals:
+            issues.append(f"'{en_heading}' 섹션의 인라인 코드/링크/MDX 컴포넌트가 변경되거나 누락됨: " + ", ".join(missing_literals[:5]))
         translated_sections[en_heading] = restore_code_blocks(en_body, ko_body)
         section_map[ko_heading] = en_heading
 

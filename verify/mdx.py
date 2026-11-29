@@ -3,6 +3,8 @@
 import re
 from urllib.parse import quote
 
+from verify.code_blocks import mask_fenced_code_blocks
+
 _FENCE_START_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 _INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)([^`\n]*?)\1(?!`)")
 _MDX_TAG_RE = re.compile(r"</?([A-Za-z][A-Za-z0-9._:-]*)(?:\s+[^<>]*?)?\s*/?>|<>|</>")
@@ -123,3 +125,87 @@ def normalize_mdx_text(text: str) -> tuple[str, int]:
         output.append(value)
 
     return "".join(output), replacements
+
+
+_VOID_HTML_TAGS = {
+    "area", "base", "br", "col", "embed", "hr", "img", "input",
+    "link", "meta", "param", "source", "track", "wbr",
+}
+
+
+def validate_mdx_markup(
+    text: str,
+    *,
+    allowed_components: set[str] | frozenset[str] | tuple[str, ...] = (),
+) -> list[str]:
+    """Validate generated MDX component compatibility and balanced tags."""
+    source = text or ""
+    lines = source.splitlines(keepends=True)
+    if lines and lines[0].strip() == "---":
+        closing = next(
+            (index for index in range(1, len(lines)) if lines[index].strip() == "---"),
+            None,
+        )
+        if closing is not None:
+            source = "".join(lines[closing + 1:])
+
+    # Escape literal tag-like prose first, then inspect actual markup only.
+    source, _ = normalize_mdx_text(source)
+    source = mask_fenced_code_blocks(source)
+    source = re.sub(r"\{/\*[\s\S]*?\*/\}", " ", source)
+    source = re.sub(r"<!--[\s\S]*?-->", " ", source)
+    source = _INLINE_CODE_RE.sub(" ", source)
+
+    allowed = set(allowed_components or ())
+    issues: list[str] = []
+    # MDX treats unescaped braces in prose as JavaScript expressions. Generated
+    # notes are static documents, so literal braces must be in code or escaped.
+    text_without_tags = _MDX_TAG_RE.sub(" ", source)
+    text_without_tags = re.sub(r"\\[{}]", " ", text_without_tags)
+    if re.search(r"[{}]", text_without_tags):
+        issues.append("MDX 본문에 코드/이스케이프 처리되지 않은 중괄호가 있습니다. 인라인 코드 또는 코드 블록으로 감쌀 것.")
+    stack: list[str] = []
+
+    for match in _MDX_TAG_RE.finditer(source):
+        whole = match.group(0)
+        if whole == "<>":
+            stack.append("__fragment__")
+            continue
+        if whole == "</>":
+            if stack and stack[-1] == "__fragment__":
+                stack.pop()
+            else:
+                issues.append("MDX fragment 닫는 태그 </>가 대응하는 여는 태그 <>와 일치하지 않습니다.")
+            continue
+
+        tag_match = re.match(r"</?([A-Za-z][A-Za-z0-9._:-]*)", whole)
+        if not tag_match:
+            continue
+        name = tag_match.group(1)
+        closing_tag = whole.startswith("</")
+        self_closing = whole.rstrip().endswith("/>")
+        is_custom = name[:1].isupper() or "." in name
+
+        if is_custom and name not in allowed and not closing_tag:
+            issues.append(
+                f"MDX 컴포넌트 <{name}>는 허용 목록에 없습니다. "
+                "모든 발행 대상에서 지원되는 컴포넌트만 사용하거나 일반 Markdown으로 바꿀 것."
+            )
+
+        if closing_tag:
+            if stack and stack[-1] == name:
+                stack.pop()
+            elif stack:
+                issues.append(
+                    f"MDX 태그 </{name}>가 현재 열린 태그 <{stack[-1]}>와 일치하지 않습니다."
+                )
+            else:
+                issues.append(f"MDX 태그 </{name}>에 대응하는 여는 태그가 없습니다.")
+        elif not self_closing and name.casefold() not in _VOID_HTML_TAGS:
+            stack.append(name)
+
+    for name in reversed(stack):
+        label = "</>" if name == "__fragment__" else f"</{name}>"
+        issues.append(f"MDX 태그가 닫히지 않았습니다. 필요한 닫는 태그: {label}")
+
+    return list(dict.fromkeys(issues))[:12]

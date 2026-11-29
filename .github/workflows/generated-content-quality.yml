@@ -43,3 +43,6 @@ jobs:
           uv run python tests/test_troubleshooting_safety_guidance.py
           uv run python tests/test_troubleshooting_consistency.py
           uv run python tests/test_troubleshooting_translation_consistency.py
+          uv run python tests/test_mdx_quality.py
+          uv run python tests/test_article_quality.py
+          uv run python tests/test_translation_anchor_quality.py

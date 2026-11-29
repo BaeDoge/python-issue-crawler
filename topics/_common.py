@@ -16,13 +16,17 @@ import json
 import re
 from difflib import SequenceMatcher
 from datetime import datetime
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Callable
 
 from crewai import Task, Crew, Process
 
 import history
-from config import OUTPUT_DIR, LOG_DIR, QUALITY_ATTEMPTS, PUBLISH_TARGETS, CLOUD_REPAIR_ENABLED
+from config import (
+    OUTPUT_DIR, LOG_DIR, QUALITY_ATTEMPTS, PUBLISH_TARGETS,
+    CLOUD_REPAIR_ENABLED, MDX_ALLOWED_COMPONENTS,
+)
 from crew_builder import build_scout_agent, build_writer_agent, build_reviewer_agent, build_cloud_repair_agent
 from verify.quality import refine_loop, detect_foreign_language_mixing, build_revision_prompt, has_noop_loop_code
 from verify.code_blocks import iter_fenced_code_blocks
@@ -30,6 +34,8 @@ from verify.code_quality import validate_python_code_blocks, validate_code_langu
 from verify.troubleshooting_quality import validate_troubleshooting_consistency
 from verify.algorithm_runtime import validate_and_run_algorithm_tests
 from verify.repository_paths import find_unverified_repository_paths as _find_unverified_repository_paths
+from verify.mdx import validate_mdx_markup
+from verify.article_quality import validate_article_prose
 from topics.note_format import parse_note_text
 from output.note import render_note, render_note_en
 from topics.translate import translate_note
@@ -179,20 +185,27 @@ def _writer_prompt(spec: TopicSpec, chosen_title: str, context_text: str) -> str
             "- 제목은 일반 Markdown '## 제목'만 사용하고, '##' 자체를 굵게 감싸지 말 것\n"
         )
 
+    if MDX_ALLOWED_COMPONENTS:
+        component_rule = (
+            "- Custom JSX 컴포넌트는 다음 허용 목록에 있는 이름만 사용할 것: "
+            + ", ".join(sorted(MDX_ALLOWED_COMPONENTS))
+            + ". 이 목록은 모든 발행 대상 저장소에서 지원되는 컴포넌트여야 한다.\n"
+        )
+    else:
+        component_rule = (
+            "- 사용자 정의 JSX 컴포넌트(<Callout>, <Steps> 등)는 사용하지 말 것. "
+            "발행 대상별 지원 컴포넌트가 다를 수 있으므로 일반 Markdown으로 표현할 것.\n"
+        )
+
     shared_rules += (
-        "MDX 시각 요소 사용 규칙:\n"
-        "- 기본 Markdown만으로 설명이 충분하면 그대로 쓴다. 시각 요소는 독자의 이해를 실제로 돕는 경우에만 1~3종 정도 선택한다.\n"
-        "- 핵심 주의/요약은 <Callout type=\"info|tip|warning|success\" title=\"짧은 제목\">내용</Callout>을 사용할 수 있다.\n"
-        "- 실제 수치가 중요할 때만 <StatGrid><Stat value=\"실제 수치\" label=\"측정 항목\" detail=\"조건 또는 출처\" /></StatGrid>를 사용한다. 수치나 단위를 추측하지 않는다.\n"
-        "- 순서가 중요한 과정은 <Steps><Step title=\"단계 제목\">설명</Step></Steps>로 나타낼 수 있다.\n"
-        "- 두 접근을 같은 기준으로 비교할 수 있을 때는 <Compare><ComparePanel title=\"기존\" tone=\"bad\">...</ComparePanel><ComparePanel title=\"제안\" tone=\"good\">...</ComparePanel></Compare>를 쓴다.\n"
-        "- 실제 셸 명령을 설명할 때는 <Terminal title=\"실행 예시\"> 안에 언어가 지정된 코드 블록을 넣을 수 있다. 실행하지 않은 명령을 실행 결과처럼 쓰지 않는다.\n"
-        "- 실제 저장소 파일 트리를 확보한 경우에만 <FileTree title=\"저장소 구조\"> 안에 경로를 표시한다. 파일/폴더를 지어내지 않는다.\n"
-        "- 실제로 수집한 이미지 URL이 있고 본문 설명에 필요한 경우에만 <Figure src=\"이미지 URL\" alt=\"설명\" caption=\"그림 설명\" />를 사용한다. 이미지 출처를 반드시 남긴다.\n"
-        "- 버전 변화나 사건의 시간 순서가 중요할 때는 <Timeline><TimelineItem date=\"날짜\" title=\"이벤트\">설명</TimelineItem></Timeline>을 사용할 수 있다.\n"
-        "- 체크할 항목이 실제로 있을 때만 <Checklist><ul><li>항목</li></ul></Checklist>를 쓴다.\n"
-        "- 이미 flow 코드 블록이 가장 명확한 표현이라면 기존 flow를 우선하고, 같은 정보를 다른 컴포넌트로 중복 표현하지 않는다.\n"
-        "- 지원하지 않는 JSX 태그나 임의 속성을 만들지 말고, MDX 컴포넌트는 닫는 태그까지 정확히 작성한다.\n"
+        "MDX 호환성 및 시각 요소 규칙:\n"
+        "- 기본 Markdown을 우선 사용한다. 제목, 목록, 인용문, 표, 언어가 지정된 코드 블록만으로 충분하면 JSX 태그를 추가하지 않는다.\n"
+        "- 실제 수치가 확인된 경우에만 출처와 조건을 함께 표시한 Markdown 표로 정리한다. 수치나 단위를 추측하지 않는다.\n"
+        "- 순서가 중요한 과정은 번호 목록 또는 flow 코드 블록으로 표현한다. 같은 흐름을 여러 방식으로 중복 표현하지 않는다.\n"
+        "- 실제 저장소 파일 트리를 확보한 경우에만 text 코드 블록으로 경로를 표시한다. 파일/폴더를 지어내지 않는다.\n"
+        "- HTML을 사용해야 한다면 표준 HTML 태그만 사용하고, 여는 태그와 닫는 태그를 정확히 맞춘다.\n"
+        "- 본문에서 중괄호를 문자 그대로 보여야 할 때는 인라인 코드/코드 블록으로 감싸거나 이스케이프하고, MDX JavaScript 표현식을 만들지 않는다.\n"
+        + component_rule
     )
 
     if spec.flexible_sections:
@@ -303,6 +316,9 @@ def _deterministic_check(
                 draft_raw, sections, review_context=review_context
             )
             issues.extend(consistency_issues)
+
+        issues.extend(validate_mdx_markup(draft_raw, allowed_components=MDX_ALLOWED_COMPONENTS))
+        issues.extend(validate_article_prose(sections))
 
         all_text = title + " " + (data.get("summary", "") or "") + " " + json.dumps(sections, ensure_ascii=False)
         body_chars = sum(len((content or "").strip()) for _, content in section_items)
@@ -583,7 +599,10 @@ def run_topic(spec: TopicSpec) -> dict:
                     critique_instructions=f"아래 '{spec.label}' 수정본을 원문 근거 및 검수 기준으로 최종 판정해라: {spec.reviewer_checklist}",
                     expected_output=expected,
                     deterministic_check_fn=_deterministic_check(
-                        spec, ctx.get("tree_paths"), bool(ctx.get("tree_complete", False))
+                        spec,
+                        ctx.get("tree_paths"),
+                        bool(ctx.get("tree_complete", False)),
+                        review_context=ctx.get("review_context", ""),
                     ),
                     max_rounds=1,
                     log_prefix=f"[{spec.key}] [외부 최종 교정] ",
@@ -646,6 +665,22 @@ def run_topic(spec: TopicSpec) -> dict:
         images=images,
     )
 
+    rendered_path = Path(rendered["path"])
+    rendered_mdx = rendered_path.read_text(encoding="utf-8")
+    rendered_issues = validate_mdx_markup(
+        rendered_mdx, allowed_components=MDX_ALLOWED_COMPONENTS
+    )
+    if rendered_issues:
+        result["passed"] = False
+        result["final_issues"] = list(result.get("final_issues", [])) + rendered_issues
+        meta_path = Path(rendered["meta_path"])
+        if meta_path.exists():
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta["review_passed"] = False
+            meta["render_validation_issues"] = rendered_issues
+            meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"[{spec.key}] 최종 MDX 렌더링 검사에 실패했습니다. 발행을 보류합니다: {rendered_issues}")
+
     en_path = None
     english_targets = [target for target in PUBLISH_TARGETS if target.get("en_posts_dir")]
     wants_english = bool(english_targets)
@@ -667,7 +702,17 @@ def run_topic(spec: TopicSpec) -> dict:
                     out_dir=OUTPUT_DIR / spec.key,
                 )
                 en_path = en_rendered["en_path"]
-                print(f"영문 MDX 저장됨: {en_path}")
+                english_mdx = Path(en_path).read_text(encoding="utf-8")
+                english_issues = validate_mdx_markup(
+                    english_mdx, allowed_components=MDX_ALLOWED_COMPONENTS
+                )
+                if english_issues:
+                    en_path = None
+                    result["passed"] = False
+                    result["english_render_validation_issues"] = english_issues
+                    print(f"[{spec.key}] 영문 최종 MDX 검사에 실패했습니다. 영문 발행을 보류합니다: {english_issues}")
+                else:
+                    print(f"영문 MDX 저장됨: {en_path}")
             else:
                 print(
                     f"[{spec.key}] 영문 번역 검증에 실패했습니다. "

@@ -189,6 +189,14 @@ uv run engine.py --topic paper-review --count 3
 저장소의 `LICENSE` 파일을 참고하세요.
 
 
+## 생성 콘텐츠 품질 계약
+
+- 모든 카테고리는 구조 검사와 함께 MDX 태그의 짝, 사용자 정의 컴포넌트 호환성, 긴 설명 문단의 중복 여부를 검사합니다.
+- 사용자 정의 JSX 컴포넌트는 기본적으로 금지합니다. 여러 `PUBLISH_TARGETS`를 함께 사용하는 경우 모든 대상에서 실제 구현된 컴포넌트만 `.env`의 `MDX_ALLOWED_COMPONENTS`에 쉼표로 지정하세요. 비워두면 일반 Markdown과 표준 HTML만 사용합니다.
+- 한국어 초안은 코드와 설명의 변수명·속성명·자료형·입력·출력 일치 여부를 Writer와 Verifier가 함께 확인합니다. 알고리즘은 실행 테스트, 트러블슈팅은 원문-재현-원인-수정 코드 연결 검사를 추가로 수행합니다.
+- 영어 번역은 모든 주제에서 기술 식별자, 인라인 코드, URL, 명령어, 버전, 예외명과 MDX 컴포넌트 이름이 보존되는지 검사합니다. 코드 블록 구조가 달라지면 번역을 보류하거나 원문 코드로 복원합니다.
+- 이 검사는 생성 과정에서 반복적으로 발견된 결함을 줄이기 위한 자동 방어선입니다. 외부 서비스의 실제 동작이나 모든 실행 환경에서의 정확성, 최종 사이트의 빌드 성공까지 증명하지는 않습니다. 새 카테고리나 MDX 컴포넌트를 추가할 때는 발행 대상의 빌드 검사를 별도로 추가해야 합니다.
+
 ## Troubleshooting quality loop
 
 - Troubleshooting stops redundant local rewrite calls when the same review findings persist.
