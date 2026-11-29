@@ -24,23 +24,23 @@ def _normalize_evidence(value: str) -> str:
 
 
 def _extract_manifest_payload(raw: str) -> str | None:
-    marker = re.search(
+    """Read the MDX-safe JSX comment, while accepting legacy HTML comments."""
+    text = raw or ""
+    marker_patterns = (
+        r"\{/\*\s*" + re.escape(MANIFEST_MARKER) + r"\b([\s\S]*?)\*/\}",
         r"<!--\s*" + re.escape(MANIFEST_MARKER) + r"\b([\s\S]*?)-->",
-        raw or "",
-        re.IGNORECASE,
     )
-    if not marker:
+    markers = [
+        match
+        for pattern in marker_patterns
+        for match in re.finditer(pattern, text, re.IGNORECASE)
+    ]
+    marker_tokens = re.findall(re.escape(MANIFEST_MARKER), text, re.IGNORECASE)
+    if len(markers) != 1 or len(marker_tokens) != 1:
         return None
 
-    all_markers = re.findall(
-        r"<!--\s*" + re.escape(MANIFEST_MARKER) + r"\b",
-        raw or "",
-        re.IGNORECASE,
-    )
-    if len(all_markers) != 1:
-        return None
-
-    first_heading = re.search(r"(?m)^\s{0,3}##\s+", raw or "")
+    marker = markers[0]
+    first_heading = re.search(r"(?m)^\s{0,3}##\s+", text)
     if first_heading and marker.start() > first_heading.start():
         return None
 
@@ -70,7 +70,6 @@ def _extract_manifest_payload(raw: str) -> str | None:
             if depth == 0:
                 return body[start:index + 1]
     return None
-
 
 def _valid_terms(value: Any, field: str, issues: list[str], *, minimum: int = 1, maximum: int = 3) -> list[str]:
     if (
@@ -203,9 +202,5 @@ def validate_troubleshooting_consistency(
                 issues.append(f"TROUBLESHOOTING_CHECKS: 버전 주장 '{claim}'이 제공된 원문/공식 문서 근거에 없습니다.")
             if not _contains_term(symptom + "\n" + cause + "\n" + solution, claim):
                 issues.append(f"본문에서 원문 환경 버전 '{claim}'을 확인할 수 없습니다.")
-
-    marker_count = len(re.findall(r"<!--\s*" + re.escape(MANIFEST_MARKER) + r"\b", raw or "", re.IGNORECASE))
-    if marker_count != 1:
-        issues.append("TROUBLESHOOTING_CHECKS 명세는 문서 첫 부분에 한 번만 있어야 합니다.")
 
     return list(dict.fromkeys(issues))

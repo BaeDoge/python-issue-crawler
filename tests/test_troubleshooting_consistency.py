@@ -48,9 +48,9 @@ def make_draft(*, source_quote=SOURCE_QUOTE, shared_terms=None, cause_terms=None
         "추가 참고사항": "Choose a default value only when it matches the application's intended behavior.",
     }
     raw = (
-        "<!-- TROUBLESHOOTING_CHECKS\n"
+        "{/* TROUBLESHOOTING_CHECKS\n"
         + json.dumps(manifest, ensure_ascii=False)
-        + "\n-->\n"
+        + "\n*/}\n"
         + "제목: [트러블슈팅] Python KeyError 해결\n"
         + "요약: Python dictionary에서 없는 키를 조회할 때 발생하는 오류와 수정 방법을 정리합니다.\n\n"
         + "## 현상\n" + symptom + "\n\n"
@@ -145,10 +145,19 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
 
         self.assertTrue(any("버전 주장 'pandas 3.0'" in issue for issue in issues))
 
+    def test_accepts_legacy_html_manifest_for_existing_drafts(self):
+        raw, sections, context = make_draft()
+        legacy = raw.replace("{/* TROUBLESHOOTING_CHECKS", "<!-- TROUBLESHOOTING_CHECKS").replace("*/}", "-->")
+
+        self.assertEqual(
+            validate_troubleshooting_consistency(raw=legacy, sections=sections, review_context=context),
+            [],
+        )
+
     def test_rejects_manifest_after_first_heading(self):
         raw, sections, context = make_draft()
-        start = raw.index("<!-- TROUBLESHOOTING_CHECKS")
-        end = raw.index("-->", start) + 3
+        start = raw.index("{/* TROUBLESHOOTING_CHECKS")
+        end = raw.index("*/}", start) + 3
         manifest = raw[start:end]
         misplaced = raw[:start] + raw[end:]
         misplaced = misplaced.replace("## 현상", "## 현상\n\n" + manifest, 1)
