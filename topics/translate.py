@@ -166,14 +166,12 @@ def _fixed_translation_issues(spec, ko: dict, en: dict | None) -> list:
         issues.append(f"Title must start with '{spec.category_prefix_en}'")
     if not en.get("summary", "").strip():
         issues.append("영문 Summary가 비어 있음")
-    head_technical = missing_technical_anchors(
-        ko["title"] + " " + ko["summary"], en["title"] + " " + en["summary"]
-    )
+    ko_heading = (ko.get("title") or "") + " " + (ko.get("summary") or "")
+    en_heading = (en.get("title") or "") + " " + (en.get("summary") or "")
+    head_technical = missing_technical_anchors(ko_heading, en_heading)
     if head_technical:
         issues.append("Title/Summary의 기술 식별자·버전·명령이 누락되거나 변경됨: " + ", ".join(head_technical[:5]))
-    head_literals = missing_literal_anchors(
-        ko["title"] + " " + ko["summary"], en["title"] + " " + en["summary"]
-    )
+    head_literals = missing_literal_anchors(ko_heading, en_heading)
     if head_literals:
         issues.append("Title/Summary의 인라인 코드 또는 링크가 변경되거나 누락됨: " + ", ".join(head_literals[:5]))
     title_issue = _title_specificity_issue(en["title"], spec.category_prefix_en)
@@ -268,14 +266,12 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
         issues.append(title_issue)
     if not parsed["summary"].strip():
         issues.append("영문 Summary가 비어 있음")
-    head_technical = missing_technical_anchors(
-        ko["title"] + " " + ko["summary"], parsed["title"] + " " + parsed["summary"]
-    )
+    ko_heading = (ko.get("title") or "") + " " + (ko.get("summary") or "")
+    en_heading = (parsed.get("title") or "") + " " + (parsed.get("summary") or "")
+    head_technical = missing_technical_anchors(ko_heading, en_heading)
     if head_technical:
         issues.append("Title/Summary의 기술 식별자·버전·명령이 누락되거나 변경됨: " + ", ".join(head_technical[:5]))
-    head_literals = missing_literal_anchors(
-        ko["title"] + " " + ko["summary"], parsed["title"] + " " + parsed["summary"]
-    )
+    head_literals = missing_literal_anchors(ko_heading, en_heading)
     if head_literals:
         issues.append("Title/Summary의 인라인 코드 또는 링크가 변경되거나 누락됨: " + ", ".join(head_literals[:5]))
     if _HANGUL.search(_outside_code(parsed["title"] + " " + parsed["summary"])):
