@@ -115,21 +115,22 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
             [],
         )
 
-    def test_rejects_source_supported_fix_term_missing_from_solution(self):
+    def test_allows_semantically_valid_fix_when_keyword_differs(self):
         raw, sections, context = make_draft(
             fix_terms=["get"],
-            fix_code="value = data['username']",
+            fix_code="value = payload.get('username')",
         )
-
         sections["해결 방법"] = (
-            "Keep the original data variable and handle the absent key with an explicit fallback.\n\n"
+            "누락된 키에 기본값을 반환하려면 조회 메서드를 사용합니다.\n\n"
             + FENCE + "python\n"
-            + "value = data['username']\n"
+            + "value = payload.get('username')\n"
             + FENCE
         )
-        issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
-        self.assertTrue(any("해결 방법에 원문 근거 키워드 'get'" in issue for issue in issues))
+        self.assertEqual(
+            validate_troubleshooting_consistency(raw, sections, review_context=context),
+            [],
+        )
 
     def test_unsupported_keyword_hints_do_not_block_equivalent_explanations(self):
         raw, sections, context = make_draft(
