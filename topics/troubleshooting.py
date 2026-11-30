@@ -284,7 +284,8 @@ SPEC = TopicSpec(
     extra_writer_rules=(
         "- 현상: 파이썬 버전/환경이 자료에 있으면 밝히고, 에러를 재현하는 최소 코드와 에러 출력 "
         "원문(traceback)을 각각 코드블록으로 그대로 넣을 것\n"
-        "- 첫 섹션 헤더(## 현상) 바로 앞에 TROUBLESHOOTING_CHECKS MDX-safe JSX 주석을 정확히 한 번 작성할 것. 게시물 본문에 노출되면 안 되는 내부 검증 명세다.\n"
+        "- 첫 섹션 헤더(## 현상) 바로 앞에 TROUBLESHOOTING_CHECKS MDX-safe JSX 주석을 정확히 한 번 작성할 것. 게시물 본문에 노출되면 안 되는 내부 검증 명세다.
+        "- 주석의 바깥 중괄호를 절대 생략하지 말 것. 반드시 \`{/* TROUBLESHOOTING_CHECKS { ... } */}\` 전체 형식을 사용하고, \`/* TROUBLESHOOTING_CHECKS ... */\` 단독 형식은 사용하지 말 것.\n"
         "- JSX 주석 내부 JSON 문자열에 `*/`가 그대로 들어가지 않도록 할 것(필요하면 JSON의 `\\/` 이스케이프를 사용할 것).\n"
         "- TROUBLESHOOTING_CHECKS JSON 형식 예시: {/* TROUBLESHOOTING_CHECKS { \"source_quote\": \"원문 질문/채택 답변에서 복사한 24자 이상의 연속 구절\", \"error_signature\": \"KeyError\", \"reproduction_block_index\": 0, \"fix_block_index\": 0, \"shared_terms\": [\"data\"], \"cause_terms\": [\"dictionary\", \"key\"], \"fix_terms\": [\"get\"], \"environment\": {} } */}\n"
         "- source_quote는 제공된 StackOverflow 질문/채택 답변 또는 공식 문서에서 그대로 복사한 24자 이상 연속 구절이어야 하며 요약하거나 새로 만들지 말 것.\n"
