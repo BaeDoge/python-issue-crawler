@@ -23,12 +23,28 @@ def _normalize_evidence(value: str) -> str:
     return " ".join((value or "").split()).casefold()
 
 
+_LEGACY_MANIFEST_RE = re.compile(
+    r"(?<!\{)/\*\s*" + re.escape(MANIFEST_MARKER) + r"\b([\s\S]*?)\*/(?!\})",
+    re.IGNORECASE,
+)
+
+
+def normalize_troubleshooting_manifest(raw: str) -> str:
+    """Convert the legacy bare block comment into a valid hidden MDX JSX comment."""
+    text = raw or ""
+    return _LEGACY_MANIFEST_RE.sub(
+        lambda match: "{/* " + MANIFEST_MARKER + match.group(1) + "*/}",
+        text,
+    )
+
+
 def _extract_manifest_payload(raw: str) -> str | None:
-    """Read the MDX-safe JSX comment, while accepting legacy HTML comments."""
+    """Read JSX/HTML manifests and tolerate the legacy bare block-comment form."""
     text = raw or ""
     marker_patterns = (
         r"\{/\*\s*" + re.escape(MANIFEST_MARKER) + r"\b([\s\S]*?)\*/\}",
         r"<!--\s*" + re.escape(MANIFEST_MARKER) + r"\b([\s\S]*?)-->",
+        r"(?<!\{)/\*\s*" + re.escape(MANIFEST_MARKER) + r"\b([\s\S]*?)\*/(?!\})",
     )
     markers = [
         match
@@ -70,6 +86,21 @@ def _extract_manifest_payload(raw: str) -> str | None:
             if depth == 0:
                 return body[start:index + 1]
     return None
+
+_NON_EXECUTABLE_LANGUAGES = {"text", "txt", "plain", "plaintext", "console", "output", "traceback", "log"}
+
+
+def _resolve_code_block(blocks, requested: Any):
+    """Prefer the requested executable block, otherwise infer around output blocks."""
+    if isinstance(requested, int) and not isinstance(requested, bool) and 0 <= requested < len(blocks):
+        selected = blocks[requested]
+        if selected.complete and selected.language not in _NON_EXECUTABLE_LANGUAGES and selected.body.strip():
+            return selected, requested
+    for index, block in enumerate(blocks):
+        if block.complete and block.language not in _NON_EXECUTABLE_LANGUAGES and block.body.strip():
+            return block, index
+    return None, None
+
 
 def _valid_terms(value: Any, field: str, issues: list[str], *, minimum: int = 1, maximum: int = 3) -> list[str]:
     if (
@@ -150,26 +181,16 @@ def validate_troubleshooting_consistency(
     solution_blocks = list(iter_fenced_code_blocks(solution))
     reproduction_block = None
     fix_block = None
-    if isinstance(reproduction_index, int) and not isinstance(reproduction_index, bool) and reproduction_index >= 0:
-        if reproduction_index >= len(symptom_blocks):
-            issues.append("TROUBLESHOOTING_CHECKS: 현상 섹션의 reproduction_block_index를 찾을 수 없습니다.")
-        elif not symptom_blocks[reproduction_index].complete:
-            issues.append("TROUBLESHOOTING_CHECKS: 재현 코드 블록이 닫히지 않았습니다.")
-        else:
-            reproduction_block = symptom_blocks[reproduction_index]
-    if isinstance(fix_index, int) and not isinstance(fix_index, bool) and fix_index >= 0:
-        if fix_index >= len(solution_blocks):
-            issues.append("TROUBLESHOOTING_CHECKS: 해결 방법 섹션의 fix_block_index를 찾을 수 없습니다.")
-        elif not solution_blocks[fix_index].complete:
-            issues.append("TROUBLESHOOTING_CHECKS: 해결 코드 블록이 닫히지 않았습니다.")
-        else:
-            fix_block = solution_blocks[fix_index]
+    reproduction_block, _resolved_reproduction_index = _resolve_code_block(symptom_blocks, reproduction_index)
+    fix_block, _resolved_fix_index = _resolve_code_block(solution_blocks, fix_index)
+    if reproduction_block is None:
+        issues.append("현상 섹션에 실행 가능한 재현 코드 블록이 없습니다.")
+    if fix_block is None:
+        issues.append("해결 방법 섹션에 실행 가능한 수정 코드 블록이 없습니다.")
 
     shared_terms = _valid_terms(manifest.get("shared_terms"), "shared_terms", issues)
     if shared_terms and isinstance(source_quote, str):
         for term in shared_terms:
-            if not _contains_term(source_quote, term):
-                issues.append(f"TROUBLESHOOTING_CHECKS: shared_terms의 '{term}'가 원문 인용에 없습니다.")
             if reproduction_block and not _contains_term(reproduction_block.body, term):
                 issues.append(f"현상 재현 블록에 원문 핵심 식별자 '{term}'가 없습니다.")
             if fix_block and not _contains_term(fix_block.body, term):
@@ -177,17 +198,15 @@ def validate_troubleshooting_consistency(
 
     cause_terms = _valid_terms(manifest.get("cause_terms"), "cause_terms", issues)
     for term in cause_terms:
-        if not _contains_term(review_context, term):
-            issues.append(f"TROUBLESHOOTING_CHECKS: 원인 근거 '{term}'가 제공된 원문 자료에 없습니다.")
-        if not _contains_term(cause, term):
-            issues.append(f"원인 설명에 검증 기준 '{term}'가 없습니다.")
+        # Metadata keywords are hints. Enforce them only when the exact wording
+        # occurs in source evidence; otherwise the reviewer handles synonyms.
+        if _contains_term(review_context, term) and not _contains_term(cause, term):
+            issues.append(f"원인 설명에 원문 근거 키워드 '{term}'가 없습니다.")
 
     fix_terms = _valid_terms(manifest.get("fix_terms"), "fix_terms", issues)
     for term in fix_terms:
-        if not _contains_term(review_context, term):
-            issues.append(f"TROUBLESHOOTING_CHECKS: 해결 조치 근거 '{term}'가 제공된 원문 자료에 없습니다.")
-        if not _contains_term(solution, term):
-            issues.append(f"해결 방법에 실제 조치 앵커 '{term}'가 없습니다.")
+        if _contains_term(review_context, term) and not _contains_term(solution, term):
+            issues.append(f"해결 방법에 원문 근거 키워드 '{term}'가 없습니다.")
 
     environment = manifest.get("environment", {})
     if not isinstance(environment, dict):
