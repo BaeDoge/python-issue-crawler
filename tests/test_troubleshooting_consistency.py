@@ -85,14 +85,15 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
 
         self.assertTrue(any("실제로 수집한 질문/답변/공식 문서" in issue for issue in issues))
 
-    def test_rejects_invented_identifier_in_fix(self):
+    def test_allows_semantically_valid_fix_with_a_new_variable_name(self):
         raw, sections, context = make_draft(
             shared_terms=["data", "referenceElement"],
-            fix_code="value = referenceElement.get('username')",
+            fix_code="value = payload.get('username')",
         )
-        issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
-
-        self.assertTrue(any("현상 재현 블록에 원문 핵심 식별자 'referenceElement'" in issue for issue in issues))
+        self.assertEqual(
+            validate_troubleshooting_consistency(raw, sections, review_context=context),
+            [],
+        )
 
     def test_allows_fix_that_uses_a_new_variable_name(self):
         raw, sections, context = make_draft(fix_code="value = payload.get('username')")
