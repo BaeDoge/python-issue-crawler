@@ -535,12 +535,12 @@ def run_topic(spec: TopicSpec) -> dict:
             suffix = f" (기존 주제: {matched})" if matched else ""
             print(f"  - {title}: {item['reason']}{suffix}")
     if not candidates:
-        reason = "all_candidates_duplicate" if discovered_candidates else "no_candidates"
+        # Candidate discovery is paginated; an empty current window is not global exhaustion.
         print(
-            f"⚠️ [{spec.label}] 새로 작성할 수 있는 고유 후보가 없습니다. "
-            "동일 주제를 반복 생성하지 않도록 이번 실행은 중단합니다."
+            f"⚠️ [{spec.label}] 이번 검색 구간에서 신규 후보를 찾지 못했습니다. "
+            "다음 실행에서는 다른 검색 페이지와 정렬 기준을 탐색합니다."
         )
-        return {"ok": False, "reason": reason, "duplicate_skips": len(duplicate_skips)}
+        return {"ok": False, "reason": "no_candidates", "duplicate_skips": len(duplicate_skips)}
 
     scout = build_scout_agent(judging_criteria=spec.scout_criteria)
     from verify.topic_dedup import find_related_topics
@@ -576,10 +576,10 @@ def run_topic(spec: TopicSpec) -> dict:
     chosen_raw = _strip_think(str(scout_task.output.raw))
     if "NO_UNIQUE_CANDIDATE" in chosen_raw.upper():
         print(
-            f"⚠️ [{spec.label}] 기존 게시글과 중복되지 않는 새로 작성할 수 있는 고유 후보가 없습니다. "
-            "이번 실행은 중단합니다."
+            f"⚠️ [{spec.label}] 현재 후보 묶음에서 선택 가능한 고유 주제를 찾지 못했습니다. "
+            "다음 검색 구간에서 다른 후보를 탐색합니다."
         )
-        return {"ok": False, "reason": "all_candidates_duplicate", "duplicate_skips": len(duplicate_skips)}
+        return {"ok": False, "reason": "no_candidates", "duplicate_skips": len(duplicate_skips)}
     chosen = next((c for c in candidates if c["title"] == chosen_raw.strip()), None)
     if chosen is None:
         # Deterministic URL/title deduplication already ran; only fall back within
