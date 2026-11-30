@@ -543,28 +543,29 @@ def run_topic(spec: TopicSpec) -> dict:
         return {"ok": False, "reason": reason, "duplicate_skips": len(duplicate_skips)}
 
     scout = build_scout_agent(judging_criteria=spec.scout_criteria)
-    candidates_text = json.dumps(
-        [{"title": c["title"], "signal": c.get("signal"), "source": c.get("source"), "meta": c.get("meta")}
-         for c in candidates],
-        ensure_ascii=False,
-    )
-    prior_titles = list(dict.fromkeys(
-        str(item.get("title") or "").strip()
-        for item in existing_topics
-        if str(item.get("title") or "").strip()
-    ))[-120:]
-    prior_titles_text = "\n".join(f"- {title}" for title in prior_titles) or "(기존 게시글 없음)"
+    from verify.topic_dedup import find_related_topics
+
+    scout_candidates = []
+    for candidate in candidates[:24]:
+        related = find_related_topics(candidate.get("title", ""), existing_topics, limit=2)
+        scout_candidates.append({
+            "title": candidate["title"],
+            "signal": candidate.get("signal"),
+            "source": candidate.get("source"),
+            "meta": candidate.get("meta"),
+            "related_existing_topics": [item["title"] for item in related],
+        })
+    candidates_text = json.dumps(scout_candidates, ensure_ascii=False)
     scout_task = Task(
         description=(
             f"{spec.scout_criteria}\n\n"
             f"후보 목록(JSON):\n{candidates_text}\n\n"
-            "이미 발행했거나 검수 보류한 기존 주제 목록:\n"
-            f"{prior_titles_text}\n\n"
-            "중복 판정은 제목 문자열이 아니라 실제로 다루는 오류 원인과 해결 문제를 기준으로 해라. "
-            "표현·언어·라이브러리 표기만 다른 동일 문제는 선택하지 말 것. "
-            "반대로 같은 라이브러리를 사용하더라도 오류와 해결 방법이 서로 다른 독립 주제라면 선택해도 된다. "
-            "후보가 기존 주제와 의미상 중복이면 다른 후보를 고르고, 고유 후보가 없으면 정확히 "
-            "NO_UNIQUE_CANDIDATE만 출력해라.\n\n"
+            "후보 객체의 related_existing_topics는 로컬 인덱스에서 추린 소수의 유사 주제다. "
+            "이 항목은 중복 여부를 확인하기 위한 참고 자료이며, 같은 라이브러리나 비슷한 단어만으로 "
+            "중복 판정하지 말 것. 실제 오류 원인과 해결 방법이 같은지 비교해라. "
+            "기존 주제 전체 목록은 프롬프트에 넣지 않는다. 중복 여부가 명확한 후보는 선택하지 말고, "
+            "서로 다른 문제인 후보는 같은 라이브러리를 사용해도 선택할 수 있다. "
+            "후보가 모두 중복이면 정확히 NO_UNIQUE_CANDIDATE만 출력해라.\n\n"
             "고유 후보 하나를 선택하면 해당 후보의 title 필드 값을 정확히 그대로 출력해라. "
             "다른 설명은 붙이지 말 것."
         ),
