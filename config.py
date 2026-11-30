@@ -65,7 +65,8 @@ VERIFIER_MODEL = _role_model("OMNIROUTE_MODEL_VERIFIER", "auto/quality")
 REPAIRER_MODEL = _role_model("OMNIROUTE_MODEL_REPAIRER", VERIFIER_MODEL)
 CLOUD_REPAIR_ENABLED = os.getenv("CLOUD_REPAIR_ENABLED", "false").strip().lower() in ("1", "true", "yes")
 
-llm_scout = _omni_llm(SCOUT_MODEL, temperature=0.4, max_tokens=1536)
+# Thinking mode consumes part of max_tokens, so Scout needs room for both analysis and its selected title.
+llm_scout = _omni_llm(SCOUT_MODEL, temperature=0.4, max_tokens=6144)
 # 추론 모델은 <think> 토큰도 max_tokens에 포함돼서, 값이 작으면 글이 중간에 끊깁니다.
 WRITER_MAX_TOKENS = max(2048, int(os.getenv("OMNIROUTE_WRITER_MAX_TOKENS", "10000")))
 VERIFIER_MAX_TOKENS = max(1024, int(os.getenv("OMNIROUTE_VERIFIER_MAX_TOKENS", "6144")))
@@ -75,7 +76,18 @@ QUALITY_ATTEMPTS = max(1, int(os.getenv("QUALITY_ATTEMPTS", "3")))
 MDX_ALLOWED_COMPONENTS = frozenset(
     item.strip() for item in os.getenv("MDX_ALLOWED_COMPONENTS", "").split(",") if item.strip()
 )
-llm_writer = _omni_llm(WRITER_MODEL, temperature=0.35, max_tokens=WRITER_MAX_TOKENS)
+# Qwen3.6 thinking-mode settings for technical writing: balanced creativity with coding precision.
+# Values can be overridden per environment when a different writer model is routed.
+WRITER_TEMPERATURE = float(os.getenv("OMNIROUTE_WRITER_TEMPERATURE", "0.6"))
+WRITER_TOP_P = float(os.getenv("OMNIROUTE_WRITER_TOP_P", "0.95"))
+WRITER_PRESENCE_PENALTY = float(os.getenv("OMNIROUTE_WRITER_PRESENCE_PENALTY", "0.0"))
+llm_writer = _omni_llm(
+    WRITER_MODEL,
+    temperature=WRITER_TEMPERATURE,
+    top_p=WRITER_TOP_P,
+    presence_penalty=WRITER_PRESENCE_PENALTY,
+    max_tokens=WRITER_MAX_TOKENS,
+)
 # English translation uses the writer model with a lower temperature; it is only called when an English target is configured.
 llm_translator = _omni_llm(WRITER_MODEL, temperature=0.2, max_tokens=WRITER_MAX_TOKENS)
 # More room prevents a thinking model from truncating structured review JSON after spending tokens on reasoning.
