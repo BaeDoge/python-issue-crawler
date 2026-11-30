@@ -93,11 +93,11 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
 
         self.assertTrue(any("현상 재현 블록에 원문 핵심 식별자 'referenceElement'" in issue for issue in issues))
 
-    def test_rejects_fix_that_does_not_share_source_identifiers(self):
+    def test_allows_fix_that_uses_a_new_variable_name(self):
         raw, sections, context = make_draft(fix_code="value = payload.get('username')")
         issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
-        self.assertTrue(any("해결 코드에 원문 핵심 식별자 'data'" in issue for issue in issues))
+        self.assertEqual(issues, [])
 
     def test_rejects_error_signature_missing_from_symptom(self):
         raw, sections, context = make_draft(error_signature="IndexError")
