@@ -32,7 +32,7 @@ from verify.quality import refine_loop, detect_foreign_language_mixing, build_re
 from verify.code_blocks import iter_fenced_code_blocks
 from verify.code_quality import validate_python_code_blocks, validate_code_languages
 from verify.troubleshooting_quality import (
-    validate_troubleshooting_consistency, normalize_troubleshooting_manifest,
+    validate_troubleshooting_consistency, prepare_troubleshooting_manifest,
 )
 from verify.algorithm_runtime import validate_and_run_algorithm_tests
 from verify.repository_paths import find_unverified_repository_paths as _find_unverified_repository_paths
@@ -105,7 +105,7 @@ def _has_non_polite_korean(text: str) -> bool:
 
 def has_real_code(content: str) -> bool:
     """Return True when at least one fenced block contains non-comment code."""
-    non_code_languages = {"text", "txt", "plain", "plaintext", "console", "output", "flow", "mermaid", "json", "yaml", "yml"}
+    non_code_languages = {"text", "txt", "plain", "plaintext", "console", "output", "pycon", "python-console", "flow", "mermaid", "json", "yaml", "yml"}
     for block in iter_fenced_code_blocks(content or ""):
         if block.language in non_code_languages:
             continue
@@ -255,7 +255,7 @@ def _deterministic_check(
 ):
     def check(draft_raw: str) -> dict:
         if spec.key == "troubleshooting":
-            draft_raw = normalize_troubleshooting_manifest(draft_raw)
+            draft_raw = prepare_troubleshooting_manifest(draft_raw, review_context)
         data = parse_note_text(
             draft_raw, spec.section_names,
             allow_dynamic_sections=spec.flexible_sections,
