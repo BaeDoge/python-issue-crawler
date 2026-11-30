@@ -178,6 +178,64 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
         self.assertIsNotNone(parsed)
         self.assertNotIn("TROUBLESHOOTING_CHECKS", "\n".join(parsed["sections"].values()))
 
+    def test_accepts_legacy_bare_comment_and_recovers_code_block_indexes(self):
+        source_quote = (
+            "ValueError: The truth value of an array with more than one element is ambiguous. "
+            "Use a.any() or a.all()"
+        )
+        manifest = {
+            "source_quote": source_quote,
+            "error_signature": "ValueError",
+            # The model points at the text error output (index 1), not Python code (index 0).
+            "reproduction_block_index": 1,
+            "fix_block_index": 0,
+            # Names occur in the two code blocks, not necessarily in the error-message quote.
+            "shared_terms": ["foo", "mask"],
+            "cause_terms": ["boolean"],
+            "fix_terms": ["bitwise", "or"],
+            "environment": {},
+        }
+        symptom = (
+            "The array expression raises ValueError when Python evaluates its truth value.\n\n"
+            + FENCE + "python\n"
+            + "foo = np.asanyarray(range(100))\n"
+            + "mask = (foo < 40) or (foo > 60)\n"
+            + FENCE + "\n\n"
+            + FENCE + "text\n"
+            + source_quote + "\n"
+            + FENCE
+        )
+        cause = "NumPy arrays contain multiple values, so their truth value is ambiguous."
+        solution = (
+            "Use an element-wise operator instead of Python's scalar boolean operator.\n\n"
+            + FENCE + "python\n"
+            + "mask = (foo < 40) | (foo > 60)\n"
+            + FENCE
+        )
+        sections = {
+            "현상": symptom,
+            "원인": cause,
+            "해결 방법": solution,
+            "다른 해결 방법": "Use numpy.logical_or to combine the boolean arrays.",
+            "추가 참고사항": "Use parentheses around each comparison.",
+        }
+        raw = (
+            "/* TROUBLESHOOTING_CHECKS "
+            + json.dumps(manifest, ensure_ascii=False)
+            + " */\n"
+            + "제목: [트러블슈팅] NumPy 배열 원소별 논리 연산 오류\n"
+            + "요약: NumPy 배열에서 원소별 논리 연산을 수행하는 방법을 정리합니다.\n\n"
+            + "\n\n".join(f"## {name}\n{body}" for name, body in sections.items())
+        )
+        context = "StackOverflow answer: " + source_quote + " NumPy array comparisons use the | operator."
+
+        normalized = normalize_troubleshooting_manifest(raw)
+        self.assertTrue(normalized.startswith("{/* TROUBLESHOOTING_CHECKS"))
+        self.assertEqual(
+            validate_troubleshooting_consistency(normalized, sections, review_context=context),
+            [],
+        )
+
     def test_quality_gate_runs_troubleshooting_consistency_check(self):
         raw, _, context = make_draft()
         checker = _deterministic_check(SPEC, review_context=context)
