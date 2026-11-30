@@ -219,7 +219,7 @@ def _build_context(chosen: dict) -> dict:
         audit=image_audit,
     )
 
-    # Give the Verifier the same primary evidence as the Writer.
+    # Give the Verifier primary evidence plus clearly labeled secondary references.
     review_parts = [
         f"1차 출처 플랫폼: {platform}",
         f"1차 출처 제목: {chosen['title']}",
@@ -242,10 +242,25 @@ def _build_context(chosen: dict) -> dict:
             "현재 공식 문서 조회 상태: pandas 공식 Copy-on-Write 문서를 가져오지 못했다.",
             "따라서 Copy-on-Write의 최초 도입 버전이나 현재 기본값 전환 버전에 대한 단정은 근거가 없다. 해당 주장은 생략하거나 확인되지 않았다고 표시한다.",
         ]
+    # Deterministic troubleshooting checks use only primary/official evidence.
+    # The LLM Verifier additionally receives every secondary source shown to the Writer,
+    # explicitly marked as lower-priority, so unsupported claims can be traced.
     review_context = "\n\n".join(review_parts)
+    verifier_parts = list(review_parts)
+    for n, art in enumerate(articles, 1):
+        verifier_parts += [
+            "",
+            f"[보조 참고 자료 {n}: {art['platform']} - {art['title']}]",
+            f"URL: {art['url']}",
+            "주의: 이 자료는 제3자 보조 자료이며 1차 Q&A 및 공식 문서보다 우선하지 않습니다. "
+            "내용이 충돌하면 1차 Q&A의 당시 조건과 공식 문서의 현재 동작을 우선하고, "
+            "보조 자료만으로 핵심 기술 사실을 단정하지 마세요.",
+            art["text"][:1800],
+        ]
+    verifier_context = "\n\n".join(verifier_parts)
     return {"context_text": "\n".join(parts), "source_url": link, "sources": sources,
             "images": images, "image_audit": image_audit, "third_party": third_party,
-            "review_context": review_context}
+            "review_context": review_context, "verifier_context": verifier_context}
 
 
 SPEC = TopicSpec(
