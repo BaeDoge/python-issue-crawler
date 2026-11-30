@@ -6,6 +6,7 @@ from topics.troubleshooting import SPEC
 from topics._common import _deterministic_check
 from verify.troubleshooting_quality import (
     validate_troubleshooting_consistency, normalize_troubleshooting_manifest,
+    prepare_troubleshooting_manifest,
 )
 
 
@@ -82,16 +83,17 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
         raw, sections, context = make_draft(source_quote="This invented explanation is not in source evidence.")
         issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
-        self.assertTrue(any("실제 질문/답변/공식 문서 근거" in issue for issue in issues))
+        self.assertTrue(any("실제로 수집한 질문/답변/공식 문서" in issue for issue in issues))
 
-    def test_rejects_invented_identifier_in_fix(self):
+    def test_allows_semantically_valid_fix_with_a_new_variable_name(self):
         raw, sections, context = make_draft(
             shared_terms=["data", "referenceElement"],
-            fix_code="value = referenceElement.get('username')",
+            fix_code="value = payload.get('username')",
         )
-        issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
-
-        self.assertTrue(any("현상 재현 블록에 원문 핵심 식별자 'referenceElement'" in issue for issue in issues))
+        self.assertEqual(
+            validate_troubleshooting_consistency(raw, sections, review_context=context),
+            [],
+        )
 
     def test_allows_fix_that_uses_a_new_variable_name(self):
         raw, sections, context = make_draft(fix_code="value = payload.get('username')")
@@ -103,31 +105,33 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
         raw, sections, context = make_draft(error_signature="IndexError")
         issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
-        self.assertTrue(any("현상 섹션에 원문 오류 서명" in issue for issue in issues))
+        self.assertTrue(any("오류 서명이 수집된 원문 근거" in issue for issue in issues))
 
-    def test_rejects_source_supported_cause_term_missing_from_explanation(self):
-        raw, sections, context = make_draft(cause_terms=["dictionary"])
-        sections["원인"] = "A lookup fails when a requested key is absent."
+    def test_allows_korean_explanation_of_source_supported_english_cause(self):
+        raw, sections, context = make_draft(cause_terms=["dictionary", "missing"])
+        sections["원인"] = "딕셔너리에서 요청한 키가 존재하지 않으면 조회에 실패합니다."
 
-        issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
+        self.assertEqual(
+            validate_troubleshooting_consistency(raw, sections, review_context=context),
+            [],
+        )
 
-        self.assertTrue(any("원인 설명에 원문 근거 키워드 'dictionary'" in issue for issue in issues))
-
-    def test_rejects_source_supported_fix_term_missing_from_solution(self):
+    def test_allows_semantically_valid_fix_when_keyword_differs(self):
         raw, sections, context = make_draft(
             fix_terms=["get"],
-            fix_code="value = data['username']",
+            fix_code="value = payload.get('username')",
         )
-
         sections["해결 방법"] = (
-            "Keep the original data variable and handle the absent key with an explicit fallback.\n\n"
+            "누락된 키에 기본값을 반환하려면 조회 메서드를 사용합니다.\n\n"
             + FENCE + "python\n"
-            + "value = data['username']\n"
+            + "value = payload.get('username')\n"
             + FENCE
         )
-        issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
-        self.assertTrue(any("해결 방법에 원문 근거 키워드 'get'" in issue for issue in issues))
+        self.assertEqual(
+            validate_troubleshooting_consistency(raw, sections, review_context=context),
+            [],
+        )
 
     def test_unsupported_keyword_hints_do_not_block_equivalent_explanations(self):
         raw, sections, context = make_draft(
@@ -241,6 +245,101 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
             [],
         )
 
+    def test_system_builds_manifest_from_primary_source_instead_of_model_metadata(self):
+        question = "How do I implement attribute access without triggering recursive lookup?"
+        answer = (
+            "Accessing self.__dict__ inside __getattribute__ calls the same method again "
+            "and can raise RuntimeError when recursion continues."
+        )
+        context = (
+            "1차 출처 플랫폼: StackOverflow\n"
+            "1차 출처 제목: How do I implement attribute access?\n"
+            "1차 출처 URL: https://stackoverflow.com/questions/123/example\n"
+            "원문 질문/이슈 본문:\n" + question + "\n"
+            "채택 답변/해결 코멘트:\n" + answer
+        )
+        raw = (
+            "/* TROUBLESHOOTING_CHECKS { \\\"source_quote\\\": \\\"invented quote\\\" } */\n"
+            "제목: [트러블슈팅] 속성 접근 중 재귀 오류 해결\n"
+            "요약: 속성 조회 메서드 안에서 내부 속성에 접근할 때 발생하는 재귀를 방지합니다.\n\n"
+            "## 현상\n오류 출력은 RuntimeError: maximum recursion depth exceeded 입니다.\n\n```python\nclass Item:\n    def __getattribute__(self, name):\n        return self.__dict__[name]\n```\n\n"
+            "## 원인\n내부 속성 조회도 같은 메서드를 다시 실행하기 때문입니다.\n\n"
+            "## 해결 방법\n```python\nreturn object.__getattribute__(self, name)\n```\n\n"
+            "## 다른 해결 방법\n속성 조회 실패 시에만 동작하는 별도 훅을 고려할 수 있습니다.\n\n"
+            "## 추가 참고사항\n내부 조회와 외부 조회의 호출 경로를 구분합니다."
+        )
+        prepared = prepare_troubleshooting_manifest(raw, context)
+        self.assertTrue(prepared.startswith("{/* TROUBLESHOOTING_CHECKS"))
+        self.assertNotIn("invented quote", prepared)
+
+        sections = {
+            "현상": "RuntimeError가 발생합니다.\n```python\nclass Item:\n    def __getattribute__(self, name):\n        return self.__dict__[name]\n```",
+            "원인": "내부 속성 조회도 같은 메서드를 다시 실행하기 때문입니다.",
+            "해결 방법": "```python\nreturn object.__getattribute__(self, name)\n```",
+            "다른 해결 방법": "속성 조회 실패 시에만 동작하는 별도 훅을 고려할 수 있습니다.",
+            "추가 참고사항": "내부 조회와 외부 조회의 호출 경로를 구분합니다.",
+        }
+        self.assertEqual(
+            validate_troubleshooting_consistency(prepared, sections, review_context=context),
+            [],
+        )
+
+    def test_text_output_before_python_does_not_change_reproduction_block_selection(self):
+        manifest = {
+            "source_quote": SOURCE_QUOTE,
+            "error_signature": "KeyError",
+            "reproduction_block_index": 0,
+            "fix_block_index": 0,
+            "environment": {},
+        }
+        raw = "{/* TROUBLESHOOTING_CHECKS " + json.dumps(manifest) + " */}"
+        sections = {
+            "현상": "```text\nKeyError: username\n```\n\n```python\ndata = {}\nvalue = data['username']\n```",
+            "원인": "키가 없어서 조회가 실패합니다.",
+            "해결 방법": "```python\nvalue = data.get('username')\n```",
+        }
+        self.assertEqual(
+            validate_troubleshooting_consistency(raw, sections, review_context=SOURCE_QUOTE),
+            [],
+        )
+    def test_full_troubleshooting_article_with_separate_repl_and_traceback_passes(self):
+        context = (
+            "원문 질문/이슈 본문:\n"
+            "How do I implement __getattribute__ without an infinite recursion error?\n\n"
+            "채택 답변/해결 코멘트:\n"
+            "Accessing self.__dict__ inside __getattribute__ invokes the same method again and raises RuntimeError: maximum recursion depth exceeded."
+        )
+        raw = (
+            "제목: [트러블슈팅] __getattribute__ 재귀 오류 해결\n"
+            "요약: __getattribute__ 내부에서 속성을 조회할 때 발생하는 재귀 호출을 방지하는 방법을 설명합니다.\n\n"
+            "## 현상\n"
+            "속성 조회를 가로채는 메서드 안에서 self.__dict__에 접근하면 같은 메서드가 다시 호출됩니다.\n\n"
+            + FENCE + "python\n"
+            + "class D:\n    def __init__(self):\n        self.value = 1\n"
+            + "    def __getattribute__(self, name):\n        return self.__dict__[name]\n"
+            + FENCE + "\n\n"
+            + FENCE + "text\nRuntimeError: maximum recursion depth exceeded\n" + FENCE + "\n\n"
+            + "## 원인\n"
+            + "self.__dict__ 역시 일반 속성 조회이므로 __getattribute__를 다시 호출하고, 이 과정이 반복되며 재귀 깊이 제한에 도달합니다.\n\n"
+            + "## 해결 방법\n"
+            + "기본 속성 조회가 필요할 때는 object.__getattribute__를 직접 호출해 재진입을 피합니다.\n\n"
+            + FENCE + "python\n"
+            + "class D:\n    def __init__(self):\n        self.value = 1\n"
+            + "    def __getattribute__(self, name):\n        return object.__getattribute__(self, name)\n"
+            + FENCE + "\n\n"
+            + FENCE + "pycon\n>>> D().value\n1\n" + FENCE + "\n\n"
+            + "## 다른 해결 방법\n"
+            + "존재하지 않는 속성에 대해서만 기본 동작을 추가하고 싶다면 __getattr__을 사용할 수 있습니다.\n\n"
+            + FENCE + "python\n"
+            + "class D:\n    def __init__(self):\n        self.value = 1\n"
+            + "    def __getattr__(self, name):\n        if name == 'other':\n            return 0\n        raise AttributeError(name)\n"
+            + FENCE + "\n\n"
+            + "## 추가 참고사항\n"
+            + "__getattribute__는 모든 일반 속성 조회에서 호출되지만 __getattr__은 기본 조회가 실패했을 때만 호출됩니다. 두 메서드의 호출 시점을 구분해 사용해야 합니다."
+        )
+        checker = _deterministic_check(SPEC, review_context=context)
+        result = checker(raw)
+        self.assertTrue(result["passed"], result["issues"])
     def test_quality_gate_runs_troubleshooting_consistency_check(self):
         raw, _, context = make_draft()
         checker = _deterministic_check(SPEC, review_context=context)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import re
 
 from verify.code_blocks import iter_fenced_code_blocks
 
@@ -125,12 +126,36 @@ def _has_placeholder_function(tree: ast.AST) -> bool:
     return False
 
 
-def validate_python_code_blocks(text: str) -> list[str]:
-    """Check syntax, placeholder functions, and common missing imports in Python fences.
+def _python_fence_kind_issue(body: str) -> str | None:
+    """Explain common cases where a non-code example was mislabeled as Python."""
+    lines = (body or "").splitlines()
+    if any(re.match(r"^\s*(?:>>>[ \t]+|\.\.\.[ \t]+)", line) for line in lines):
+        return (
+            "대화형 REPL 프롬프트(>>>)가 실행 코드와 섞여 있습니다. "
+            "복사 실행할 코드만 python 블록에 두고, 대화형 입력은 pycon, 결과/traceback은 text 블록으로 분리할 것."
+        )
+    if any(
+        re.match(r"^\s*(?:Traceback \(most recent call last\):|[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception|Warning):)", line)
+        for line in lines
+    ):
+        return (
+            "오류 출력 또는 traceback이 Python 실행 코드 블록에 섞여 있습니다. "
+            "오류 출력은 text 블록으로 분리하고 python 블록에는 실행 문장만 남길 것."
+        )
+    if any("→" in line or "⇒" in line for line in lines):
+        return (
+            "흐름도/의사코드가 python 코드 블록으로 표시되어 있습니다. "
+            "flow 또는 text 블록으로 옮기고 python 블록에는 유효한 Python 코드만 남길 것."
+        )
+    return None
 
-    This deliberately does not attempt full undefined-name analysis: LeetCode supplies
-    common node types such as TreeNode/ListNode, and solution snippets may reference
-    those platform-provided types without defining them locally.
+
+def validate_python_code_blocks(text: str) -> list[str]:
+    """Validate blocks explicitly labelled as executable Python.
+
+    Interactive transcripts, outputs, and diagrams have their own fence languages;
+    they are not parsed as Python. A Python fence containing those forms is reported
+    with an actionable message instead of an opaque SyntaxError line number.
     """
     issues: list[str] = []
     builtins_set = set(dir(builtins))
@@ -140,6 +165,12 @@ def validate_python_code_blocks(text: str) -> list[str]:
             continue
         if block.language not in {"python", "py", "python3"}:
             continue
+
+        kind_issue = _python_fence_kind_issue(block.body)
+        if kind_issue:
+            issues.append(f"Python 코드 블록 {index}: {kind_issue}")
+            continue
+
         try:
             tree = ast.parse(block.body)
             # ast.parse alone accepts context-sensitive errors such as a module-level return.
@@ -147,7 +178,10 @@ def validate_python_code_blocks(text: str) -> list[str]:
         except SyntaxError as exc:
             line = exc.lineno or 1
             message = (exc.msg or "SyntaxError").strip()
-            issues.append(f"Python 코드 블록 {index}: 문법 오류 또는 컴파일 오류({line}행, {message}). 복사 실행 가능한 코드로 수정할 것.")
+            issues.append(
+                f"Python 코드 블록 {index}: 문법/컴파일 오류({line}행, {message}). "
+                "이 블록이 실행 코드라면 문법을 수정하고, 설명·의사코드·출력이라면 text/flow/pycon으로 분리할 것."
+            )
             continue
 
         if _has_placeholder_function(tree):
@@ -159,13 +193,15 @@ def validate_python_code_blocks(text: str) -> list[str]:
         )
         if missing:
             hints = ", ".join(f"{name} ({_IMPORT_HINTS[name]})" for name in missing[:5])
-            issues.append(f"Python 코드 블록 {index}: 필요한 import가 누락되었을 수 있습니다: {hints}. 각 코드 블록에 필요한 import를 포함할 것.")
+            issues.append(
+                f"Python 코드 블록 {index}: 필요한 import가 누락되었을 수 있습니다: {hints}. "
+                "이 블록을 독립 실행할 수 있도록 import를 포함할 것."
+            )
     return issues
-
 
 _NON_CODE_FENCE_LANGUAGES = {
     "text", "txt", "plain", "plaintext", "console", "output",
-    "flow", "mermaid", "json", "yaml", "yml",
+    "flow", "mermaid", "json", "yaml", "yml", "pycon", "python-console",
 }
 
 
