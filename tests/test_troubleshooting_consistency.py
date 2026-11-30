@@ -262,7 +262,7 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
             "/* TROUBLESHOOTING_CHECKS { \\\"source_quote\\\": \\\"invented quote\\\" } */\n"
             "제목: [트러블슈팅] 속성 접근 중 재귀 오류 해결\n"
             "요약: 속성 조회 메서드 안에서 내부 속성에 접근할 때 발생하는 재귀를 방지합니다.\n\n"
-            "## 현상\n```python\nclass Item:\n    def __getattribute__(self, name):\n        return self.__dict__[name]\n```\n\n"
+            "## 현상\n오류 출력은 RuntimeError: maximum recursion depth exceeded 입니다.\n\n```python\nclass Item:\n    def __getattribute__(self, name):\n        return self.__dict__[name]\n```\n\n"
             "## 원인\n내부 속성 조회도 같은 메서드를 다시 실행하기 때문입니다.\n\n"
             "## 해결 방법\n```python\nreturn object.__getattribute__(self, name)\n```\n\n"
             "## 다른 해결 방법\n속성 조회 실패 시에만 동작하는 별도 훅을 고려할 수 있습니다.\n\n"
