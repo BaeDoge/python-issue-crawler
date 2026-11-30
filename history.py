@@ -141,15 +141,18 @@ def _expected_tags(topic_key: str) -> set[str]:
     return {value.casefold().replace("-", "").replace(" ", "") for value in _TOPIC_TAGS.get(topic_key, {topic_key})}
 
 
+def _is_question_source(url: str | None) -> bool:
+    lower = str(url or "").casefold()
+    return (
+        "stackoverflow.com/questions/" in lower
+        or ("github.com/" in lower and "/issues/" in lower)
+    )
+
+
 def _source_records_from_text(content: str, article_title: str) -> list[dict]:
     records = []
     for label, url in _SOURCE_LINK_RE.findall(content or ""):
-        lower = url.casefold()
-        is_question_source = (
-            "stackoverflow.com/questions/" in lower
-            or ("github.com/" in lower and "/issues/" in lower)
-        )
-        if is_question_source:
+        if _is_question_source(url):
             records.append({"title": label.strip(), "link": url})
     if article_title:
         records.append({"title": article_title})
@@ -226,7 +229,7 @@ def known_topics(topic_key: str) -> list[dict]:
             link = meta.get("chosen_link")
             records.append({"title": title, "link": link})
             for source in meta.get("sources", []) or []:
-                if source.get("url"):
+                if _is_question_source(source.get("url")):
                     records.append({"title": source.get("title") or title, "link": source["url"]})
 
         # Older drafts may not have a meta JSON, so inspect their frontmatter too.
