@@ -222,6 +222,31 @@ uv run engine.py --topic paper-review --count 3
 - Failed official-document retrieval or extraction is logged; an official source is added to the article only when a usable excerpt was actually retrieved.
 
 
+## 이미지 출처와 시각 검수
+
+- 현재 이미지 수집은 AI 그림을 생성하는 기능이 아닙니다. 트러블슈팅에서는 원문 Q&A/이슈의 이미지 후보를 추출하고, 파일을 실제로 디코딩해 형식·크기·손상 여부를 확인합니다.
+- 후보 이미지의 alt, 캡션, 주변 문맥, 원문 제목과 실제 픽셀을 함께 비전 모델에 전달합니다. 관련성, 직접성, 신뢰도(기본 0.82), 시각 자료 유형, 한국어·영어 대체 텍스트를 모두 통과한 이미지에 한해 렌더러가 삽입합니다.
+- 이미지 검색으로 보조 수집한 Tistory/Velog 이미지는 사용하지 않습니다. 해당 블로그는 정확한 주제 제목과 본문이 함께 일치할 때만 텍스트 참고 자료로 사용할 수 있습니다. 첫 번째 검색 결과를 현상, 두 번째 결과를 해결 방법에 자동 배정하는 방식은 제거했습니다.
+- 이미지 검수 모델이 설정되지 않았거나 이미지 입력을 지원하지 않거나 응답이 불완전하면 이미지는 제외됩니다. 글 생성은 이미지 없이 계속 진행합니다. 잘못된 이미지를 넣는 것보다 이미지가 없는 편을 우선합니다.
+- 모델 작성자가 본문에 직접 넣은 Markdown 이미지, HTML img, Figure/Media/ImageGrid 이미지 요소는 카테고리 공통 결정론 검사에서 거부합니다. 도식은 원문 근거가 있는 flow 블록, 표, 코드 예시로 표현합니다.
+- 비전 판정 결과는 생성된 .meta.json의 image_audit에 후보별 승인/거절 사유와 신뢰도를 기록합니다. API 키, 이미지 바이트, 전체 프롬프트는 기록하지 않습니다.
+- 비전 검수는 이미지 내용과 글의 관련성을 확인하는 방어선이지, 이미지에 보이는 모든 기술 내용이 사실임을 증명하는 것은 아닙니다. 주장의 정확성은 기존 원문/공식 문서 근거와 카테고리별 Verifier가 별도로 검토해야 합니다.
+
+### 이미지 검수 설정
+
+비전 입력을 지원하는 OmniRoute 모델 또는 Combo의 정확한 모델 ID를 .env에 지정합니다.
+
+~~~dotenv
+OMNIROUTE_MODEL_IMAGE_REVIEWER=your-vision-capable-model-id
+IMAGE_REVIEW_CONFIDENCE_THRESHOLD=0.82
+IMAGE_REVIEW_MAX_CANDIDATES=6
+IMAGE_REVIEW_TIMEOUT=45
+~~~
+
+- 기존 Writer/Verifier 모델을 자동으로 재사용하지 않습니다. 이미지 입력을 지원하는 모델을 명시해야 합니다.
+- 지원 여부가 불확실하면 테스트 글 또는 이미지 검수 진단으로 먼저 확인하세요. 모델이 image_url 입력을 거부하면 해당 후보는 자동 제외됩니다.
+- 모델을 지정하지 않으면 신규 글에는 이미지가 삽입되지 않습니다. 이 동작은 의도적인 fail-closed 기본값입니다.
+
 ## Baejoon bilingual article publishing
 
 For a Next.js content tree with category subdirectories, configure the Baejoon target like this:
