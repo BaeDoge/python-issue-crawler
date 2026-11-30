@@ -389,8 +389,12 @@ def capture_images(
             audit_row.update({
                 "approved": bool(review.get("approved")),
                 "reason": review.get("reason", "rejected"),
+                "relevant": review.get("relevant"),
+                "directly_relevant": review.get("directly_relevant"),
                 "confidence": review.get("confidence"),
                 "visual_type": review.get("visual_type"),
+                "alt_ko": review.get("alt_ko", ""),
+                "alt_en": review.get("alt_en", ""),
                 "evidence": review.get("evidence", ""),
                 "review_model": review.get("review_model", ""),
             })
