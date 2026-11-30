@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import re
 
 from verify.code_blocks import iter_fenced_code_blocks
 
