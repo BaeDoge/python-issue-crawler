@@ -103,18 +103,22 @@ def _has_non_polite_korean(text: str) -> bool:
         if sentence.strip()
     )
 
-def has_real_code(content: str) -> bool:
-    """Return True when at least one fenced block contains non-comment code."""
-    non_code_languages = {"text", "txt", "plain", "plaintext", "console", "output", "pycon", "python-console", "flow", "mermaid", "json", "yaml", "yml"}
+def has_real_code(content: str, *, allowed_languages: set[str] | None = None) -> bool:
+    """Return True when a fenced block contains code in an accepted language."""
+    non_code_languages = {
+        "text", "txt", "plain", "plaintext", "console", "output", "pycon",
+        "python-console", "flow", "mermaid", "json", "yaml", "yml",
+    }
     for block in iter_fenced_code_blocks(content or ""):
         if block.language in non_code_languages:
+            continue
+        if allowed_languages is not None and block.language not in allowed_languages:
             continue
         for line in block.body.splitlines():
             value = line.strip()
             if value and not value.startswith(("#", "//", "--", "/*", "*")):
                 return True
     return False
-
 
 
 def _writer_prompt(spec: TopicSpec, chosen_title: str, context_text: str) -> str:
@@ -170,6 +174,7 @@ def _writer_prompt(spec: TopicSpec, chosen_title: str, context_text: str) -> str
         "**반드시 지킬 것:**\n"
         "- 참고 자료에 없는 사실을 지어내지 말 것. 참고 자료의 문장을 그대로 복사하지 말고 자기 말로 정리할 것\n"
         "- 코드블록은 언어 표시를 포함해 시작하고 닫는 구분자를 각각 새 줄에 쓸 것\n"
+        "- Python 코드 펜스에는 복사 실행할 Python 코드만 넣을 것. >>>/… 프롬프트, traceback·오류 출력, 셸 명령, 흐름도와 의사코드를 섞지 말 것. 대화형 세션은 pycon, 오류/실행 결과는 text, 순서도는 flow 펜스로 분리하고, 재현·수정 코드는 별도의 유효한 Python 펜스로 제공할 것.\n"
         "- title은 반드시 '" + spec.category_prefix + " 실제 문제명/프로젝트명/논문 주제' 형식으로, 15~30자 내외로 작성할 것. "
         "'핵심 키워드' 같은 임시 문구를 제목에 그대로 쓰지 말고, 실제 소재를 구체적으로 드러낼 것\n"
         "- summary는 1문장으로, 광고 카피처럼 쓰지 말고 무엇을 다루는지만 명확하게 쓸 것\n"
@@ -297,9 +302,11 @@ def _deterministic_check(
                 issues.append(f"'{name}' 섹션이 너무 짧음(현재 {len(content)}자, 최소 {spec.min_section_chars}자)")
             if any(not block.complete for block in iter_fenced_code_blocks(content)):
                 issues.append(f"'{name}' 섹션의 코드블록이 닫히지 않았습니다.")
-            if name in spec.code_required_sections and not has_real_code(content):
-                issues.append(f"'{name}' 섹션에 실제 코드/에러 원문이 담긴 코드블록이 없음 "
-                              "(주석만 있는 블록, 설명만 있는 경우는 인정되지 않음)")
+            if name in spec.code_required_sections:
+                required_languages = {"python", "py", "python3"} if spec.key in {"troubleshooting", "algorithm"} else None
+                if not has_real_code(content, allowed_languages=required_languages):
+                    issues.append(f"'{name}' 섹션에 실제 실행 코드 블록이 없습니다. "
+                                  "(트러블슈팅/알고리즘은 Python 코드, 출력이나 REPL은 별도 블록으로 분리)")
             if name == "해결 방법" and has_noop_loop_code(content):
                 issues.append("해결 방법에 동작이 없는 for/while 루프(pass만 실행)가 있습니다. 실제 예외를 제거하는 실행 가능한 수정 코드로 바꿀 것")
             code_issues = validate_python_code_blocks(content)
