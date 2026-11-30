@@ -44,6 +44,11 @@ def build_writer_agent(
         "코드와 설명의 변수명·속성명·자료형·입력·출력을 서로 대조하고, 출처에 없는 경로·함수명·버전·실행 결과를 만들지 않는다. 섹션 사이 설명과 결론을 반복하지 않는다."
         if long_form else COMMON_GUARDRAILS
     )
+    style_guardrails += (
+        "\\n\\n공통 이미지 작성 규칙: 본문에 임의의 Markdown 이미지 URL, HTML img, Figure/Media/ImageGrid 등 이미지 요소를 직접 만들지 말 것. "
+        "이미지는 원본 출처에서 추출한 뒤 별도 비전 검수기가 실제 픽셀과 문맥의 직접 관련성을 승인한 경우에만 시스템이 삽입한다. "
+        "시각적 설명이 필요하면 이미지 URL을 지어내지 말고 flow 코드 블록, 표, 또는 텍스트로 표현할 것."
+    )
     if conversational_polite:
         style_guardrails += (
             "\n\n한국어 문체 규칙: 트러블슈팅·알고리즘 글과 같은 자연스러운 편한 존댓말로 작성한다. "
