@@ -72,5 +72,28 @@ class TopicDuplicateDetectionTests(unittest.TestCase):
         ))
 
 
+    def test_related_topics_uses_prior_cause_and_solution_context(self):
+        from verify.topic_dedup import find_related_topics
+
+        existing = [{
+            "title": "Python iterator behaves unexpectedly",
+            "topic_context": (
+                "A generator iterator is exhausted after it has been consumed once. "
+                "Create a new generator when another traversal is required."
+            ),
+        }]
+        related = find_related_topics(
+            "Why does this sequence return no items on its second pass?",
+            existing,
+            context=(
+                "The function returns a generator expression. It works on the first "
+                "loop, but the iterator has no values on the next traversal."
+            ),
+            limit=1,
+        )
+        self.assertEqual(len(related), 1)
+        self.assertIn("generator", related[0]["topic_context"])
+
+
 if __name__ == "__main__":
     unittest.main()
