@@ -7,8 +7,10 @@ for the LLM reviewer or for executing environment-specific shell commands.
 
 from __future__ import annotations
 
+import html
 import json
 import re
+import unicodedata
 from typing import Any
 
 from verify.code_blocks import iter_fenced_code_blocks
@@ -20,7 +22,90 @@ _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,79}$")
 
 
 def _normalize_evidence(value: str) -> str:
-    return " ".join((value or "").split()).casefold()
+    """Normalize case, whitespace, Markdown, HTML entities, and punctuation."""
+    text = unicodedata.normalize("NFKC", html.unescape(value or "")).casefold()
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"\x60+", " ", text)
+    return " ".join(re.findall(r"[0-9a-z가-힣]+", text))
+
+
+_EVIDENCE_LABELS = (
+    "채택 답변/해결 코멘트:",
+    "원문 질문/이슈 본문:",
+    "공식 문서 발췌:",
+)
+_ERROR_SIGNATURE_RE = re.compile(
+    r"\b([A-Za-z_][A-Za-z0-9_]*(?:Error|Exception|Warning))\b"
+)
+
+
+def _source_passages(review_context: str) -> list[str]:
+    """Extract fetched primary passages without source labels or URLs."""
+    text = review_context or ""
+    positions = []
+    for label in _EVIDENCE_LABELS:
+        position = text.find(label)
+        if position >= 0:
+            positions.append((position, label))
+    positions.sort()
+    passages: list[str] = []
+    for index, (position, label) in enumerate(positions):
+        start = position + len(label)
+        end = positions[index + 1][0] if index + 1 < len(positions) else len(text)
+        value = text[start:end]
+        value = re.sub(r"https?://\S+", " ", value)
+        value = re.sub(r"\s+", " ", value).strip()
+        if value:
+            passages.append(value)
+    if passages:
+        return passages
+    fallback = re.sub(r"https?://\S+", " ", text)
+    fallback = re.sub(r"(?m)^\s*(?:1차 출처|출처|원문 URL).*?$", " ", fallback)
+    fallback = re.sub(r"\s+", " ", fallback).strip()
+    return [fallback] if fallback else []
+
+
+def _choose_source_quote(review_context: str) -> str:
+    """Pick a verbatim sentence from already fetched source text."""
+    for passage in _source_passages(review_context):
+        candidates = re.split(r"(?<=[.!?。])\s+", passage)
+        candidates = [
+            item.strip(" \t\r\n-•")
+            for item in candidates
+            if len(_normalize_evidence(item)) >= 24
+        ]
+        if candidates:
+            return max(candidates, key=len)[:500].strip()
+    return ""
+
+
+def _extract_error_signature(review_context: str) -> str:
+    match = _ERROR_SIGNATURE_RE.search(review_context or "")
+    return match.group(1) if match else ""
+
+
+def prepare_troubleshooting_manifest(raw: str, review_context: str) -> str:
+    """Create the small hidden evidence manifest from fetched context, not from the LLM."""
+    text = raw or ""
+    for pattern in (
+        re.compile(r"\{/\*\s*" + re.escape(MANIFEST_MARKER) + r"\b[\s\S]*?\*/\}", re.IGNORECASE),
+        re.compile(r"<!--\s*" + re.escape(MANIFEST_MARKER) + r"\b[\s\S]*?-->", re.IGNORECASE),
+        _LEGACY_MANIFEST_RE,
+    ):
+        text = pattern.sub("", text)
+    quote = _choose_source_quote(review_context)
+    if not quote:
+        return text.lstrip()
+    manifest = {"source_quote": quote}
+    error_signature = _extract_error_signature(review_context)
+    if error_signature:
+        manifest["error_signature"] = error_signature
+    comment = (
+        "{/* " + MANIFEST_MARKER + " "
+        + json.dumps(manifest, ensure_ascii=False)
+        + " */}\n"
+    )
+    return comment + text.lstrip()
 
 
 _LEGACY_MANIFEST_RE = re.compile(
