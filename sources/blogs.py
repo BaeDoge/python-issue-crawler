@@ -1,9 +1,10 @@
 """
 한국어 블로그(티스토리 / velog) 참고 자료 수집
 ========================================================================
-선택된 에러에 대해 한국어로 정리된 블로그 글을 찾아서, 본문 텍스트(보조 컨텍스트)와
-본문 이미지(스크린샷)를 가져옵니다. 글 자체를 복사하는 게 아니라 Writer가 자기 말로
-다시 쓰는 참고 자료로만 쓰고, 출처는 글 맨 아래 "출처" 섹션에 일괄 표기됩니다.
+선택된 에러에 대해 한국어로 정리된 블로그 글을 찾아서, 본문 텍스트를 보조 컨텍스트로 가져옵니다.
+보조 글은 제목과 본문에서 주제 일치가 충분히 확인된 경우에만 사용합니다.
+이 모듈에서 추출한 이미지는 글에 전달하지 않습니다. 이미지 검수는 별도의 비전 검수기가
+원본 픽셀과 문맥을 대조한 경우에만 허용합니다.
 
 검색 백엔드 (둘 중 되는 것을 씀):
 1. Tavily — TAVILY_API_KEY가 .env에 있으면 사용. 무료 티어가 있고(월 1,000 크레딧,
@@ -158,11 +159,12 @@ def fetch_blog_article(url: str, max_chars: int = 3500) -> dict | None:
 _TOKEN_RE = re.compile(r"[a-z][a-z0-9_]{2,}|[가-힣]{2,}", re.I)
 _ERROR_MARKER_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9_]*(?:Error|Warning|Exception)\b", re.I)
 _TOPIC_STOP_WORDS = {
-    "python", "파이썬", "pandas", "판다스", "dataframe", "데이터프레임",
-    "해결", "방법", "오류", "에러", "문제", "사용", "관련", "대한",
+    "python", "python3", "파이썬", "pandas", "판다스", "dataframe", "데이터프레임",
+    "error", "exception", "warning", "해결", "방법", "오류", "에러", "문제",
+    "사용", "관련", "대한", "실행", "설치", "발생", "해결법",
     "how", "what", "when", "where", "with", "from", "into", "your",
     "this", "that", "the", "and", "for", "are", "was", "use", "using",
-    "data", "frame", "column", "entire", "scalar",
+    "data", "frame", "column", "entire", "scalar", "guide", "tutorial",
 }
 _ERROR_ALIASES = {
     "settingwithcopywarning": (
@@ -196,26 +198,47 @@ def _issue_aliases(source_context: str) -> list[tuple[str, ...]]:
 
 
 def is_relevant_blog_article(
-    *, query: str, relevance_context: str = "", title: str = "", text: str = ""
+    *,
+    query: str,
+    relevance_context: str = "",
+    topic_title: str = "",
+    title: str = "",
+    text: str = "",
 ) -> bool:
-    """Reject pages that share only broad terms such as Python or DataFrame."""
+    """
+    Require a match to the selected topic in both the candidate title and body.
+    A shared generic word or an error class appearing somewhere in a long page is
+    not enough to accept a supplementary article.
+    """
     source_context = relevance_context.strip() or query
-    candidate_text = f"{title}\n{text}"
-    candidate_normalized = _normalized_match_text(candidate_text)
-    aliases = _issue_aliases(source_context)
+    anchor_text = topic_title.strip() or query
+    topic_tokens = _tokens(anchor_text)
+    candidate_title = _tokens(title)
+    candidate_body = _tokens((text or "")[:5000])
+    title_overlap = topic_tokens & candidate_title
+    body_overlap = topic_tokens & candidate_body
 
-    if aliases:
-        for alternatives in aliases:
-            if not any(_normalized_match_text(item) in candidate_normalized for item in alternatives):
-                return False
-        return True
+    if len(topic_tokens) < 2:
+        topic_tokens = _tokens(source_context)
+        title_overlap = topic_tokens & candidate_title
+        body_overlap = topic_tokens & candidate_body
 
-    source_tokens = _tokens(source_context)
-    candidate_tokens = _tokens(candidate_text)
-    overlap = source_tokens & candidate_tokens
-    if len(overlap) < 2:
+    required_title_overlap = 2 if len(topic_tokens) >= 4 else 1
+    if len(title_overlap) < required_title_overlap:
         return False
-    return len(overlap) / max(1, min(len(source_tokens), 8)) >= 0.25
+    if len(body_overlap) < 2:
+        return False
+
+    # When the primary source names a concrete exception, require that same
+    # exception (or a documented alias) in the candidate title or opening text.
+    candidate_opening = _normalized_match_text(f"{title}\n{(text or '')[:1800]}")
+    for alternatives in _issue_aliases(source_context):
+        if not any(_normalized_match_text(item) in candidate_opening for item in alternatives):
+            return False
+
+    matched = title_overlap | body_overlap
+    coverage = len(matched) / max(1, min(len(topic_tokens), 8))
+    return coverage >= 0.30
 
 
 def blog_references(
@@ -223,6 +246,7 @@ def blog_references(
     max_articles: int = 2,
     *,
     relevance_context: str = "",
+    topic_title: str = "",
 ) -> list:
     """Search, fetch and keep only pages relevant to the original issue and accepted answer."""
     articles = []
@@ -237,6 +261,7 @@ def blog_references(
         if not is_relevant_blog_article(
             query=query,
             relevance_context=relevance_context,
+            topic_title=topic_title,
             title=art["title"],
             text=art["text"],
         ):
