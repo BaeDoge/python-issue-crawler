@@ -43,7 +43,7 @@ class MdxMarkupQualityTests(unittest.TestCase):
 
     def test_ignores_legacy_bare_troubleshooting_manifest(self):
         source = (
-            "/* TROUBLESHOOTING_CHECKS { \\"source_quote\\": \\"ValueError\\" } */\n"
+            "/* TROUBLESHOOTING_CHECKS { \"source_quote\": \"ValueError\" } */\n"
             "## 현상\n"
             "NumPy 배열에서 오류가 발생합니다.\n"
         )
