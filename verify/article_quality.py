@@ -57,7 +57,7 @@ def validate_article_prose(sections: dict[str, str]) -> list[str]:
 
     return issues[:8]
 
-_MARKDOWN_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(\s*(?:https?://|/|data:image:)[^)]*\)", re.IGNORECASE)
+_MARKDOWN_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)", re.IGNORECASE)
 _REFERENCE_IMAGE_RE = re.compile(r"!\[[^\]]*\]\[[^\]]*\]", re.IGNORECASE)
 _HTML_IMAGE_RE = re.compile(r"<\s*img\b", re.IGNORECASE)
 _UNVERIFIED_IMAGE_COMPONENT_RE = re.compile(
@@ -72,8 +72,8 @@ def validate_unreviewed_images(text: str) -> list[str]:
     The renderer may add images only through the separate, vision-approved asset path.
     """
     prose = mask_fenced_code_blocks(text or "")
-    prose = re.sub(r"\{/\\*[\\s\\S]*?\\*/\}", " ", prose)
-    prose = re.sub(r"<!--[\\s\\S]*?-->", " ", prose)
+    prose = re.sub(r"\{/\*.*?\*/\}", " ", prose, flags=re.DOTALL)
+    prose = re.sub(r"<!--.*?-->", " ", prose, flags=re.DOTALL)
     prose = _INLINE_CODE_RE.sub(" ", prose)
     issues = []
     if _MARKDOWN_IMAGE_RE.search(prose) or _REFERENCE_IMAGE_RE.search(prose):
