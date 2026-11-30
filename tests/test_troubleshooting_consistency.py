@@ -105,7 +105,7 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
         raw, sections, context = make_draft(error_signature="IndexError")
         issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
-        self.assertTrue(any("현상 섹션에 원문에서 확인된 오류명" in issue for issue in issues))
+        self.assertTrue(any("오류 서명이 수집된 원문 근거" in issue for issue in issues))
 
     def test_allows_korean_explanation_of_source_supported_english_cause(self):
         raw, sections, context = make_draft(cause_terms=["dictionary", "missing"])
@@ -302,6 +302,44 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
             validate_troubleshooting_consistency(raw, sections, review_context=SOURCE_QUOTE),
             [],
         )
+    def test_full_troubleshooting_article_with_separate_repl_and_traceback_passes(self):
+        context = (
+            "원문 질문/이슈 본문:\n"
+            "How do I implement __getattribute__ without an infinite recursion error?\n\n"
+            "채택 답변/해결 코멘트:\n"
+            "Accessing self.__dict__ inside __getattribute__ invokes the same method again and raises RuntimeError: maximum recursion depth exceeded."
+        )
+        raw = (
+            "제목: [트러블슈팅] __getattribute__ 재귀 오류 해결\n"
+            "요약: __getattribute__ 내부에서 속성을 조회할 때 발생하는 재귀 호출을 방지하는 방법을 설명합니다.\n\n"
+            "## 현상\n"
+            "속성 조회를 가로채는 메서드 안에서 self.__dict__에 접근하면 같은 메서드가 다시 호출됩니다.\n\n"
+            + FENCE + "python\n"
+            + "class D:\\n    def __init__(self):\\n        self.value = 1\\n"
+            + "    def __getattribute__(self, name):\\n        return self.__dict__[name]\\n"
+            + FENCE + "\n\n"
+            + FENCE + "text\nRuntimeError: maximum recursion depth exceeded\n" + FENCE + "\n\n"
+            + "## 원인\n"
+            + "self.__dict__ 역시 일반 속성 조회이므로 __getattribute__를 다시 호출하고, 이 과정이 반복되며 재귀 깊이 제한에 도달합니다.\n\n"
+            + "## 해결 방법\n"
+            + "기본 속성 조회가 필요할 때는 object.__getattribute__를 직접 호출해 재진입을 피합니다.\n\n"
+            + FENCE + "python\n"
+            + "class D:\\n    def __init__(self):\\n        self.value = 1\\n"
+            + "    def __getattribute__(self, name):\\n        return object.__getattribute__(self, name)\\n"
+            + FENCE + "\n\n"
+            + FENCE + "pycon\n>>> D().value\n1\n" + FENCE + "\n\n"
+            + "## 다른 해결 방법\n"
+            + "존재하지 않는 속성에 대해서만 기본 동작을 추가하고 싶다면 __getattr__을 사용할 수 있습니다.\n\n"
+            + FENCE + "python\n"
+            + "class D:\\n    def __init__(self):\\n        self.value = 1\\n"
+            + "    def __getattr__(self, name):\\n        if name == 'other':\\n            return 0\\n        raise AttributeError(name)\\n"
+            + FENCE + "\n\n"
+            + "## 추가 참고사항\n"
+            + "__getattribute__는 모든 일반 속성 조회에서 호출되지만 __getattr__은 기본 조회가 실패했을 때만 호출됩니다. 두 메서드의 호출 시점을 구분해 사용해야 합니다."
+        )
+        checker = _deterministic_check(SPEC, review_context=context)
+        result = checker(raw)
+        self.assertTrue(result["passed"], result["issues"])
     def test_quality_gate_runs_troubleshooting_consistency_check(self):
         raw, _, context = make_draft()
         checker = _deterministic_check(SPEC, review_context=context)
