@@ -31,7 +31,9 @@ from crew_builder import build_scout_agent, build_writer_agent, build_reviewer_a
 from verify.quality import refine_loop, detect_foreign_language_mixing, build_revision_prompt, has_noop_loop_code
 from verify.code_blocks import iter_fenced_code_blocks
 from verify.code_quality import validate_python_code_blocks, validate_code_languages
-from verify.troubleshooting_quality import validate_troubleshooting_consistency
+from verify.troubleshooting_quality import (
+    validate_troubleshooting_consistency, normalize_troubleshooting_manifest,
+)
 from verify.algorithm_runtime import validate_and_run_algorithm_tests
 from verify.repository_paths import find_unverified_repository_paths as _find_unverified_repository_paths
 from verify.mdx import validate_mdx_markup
@@ -252,6 +254,8 @@ def _deterministic_check(
     review_context: str = "",
 ):
     def check(draft_raw: str) -> dict:
+        if spec.key == "troubleshooting":
+            draft_raw = normalize_troubleshooting_manifest(draft_raw)
         data = parse_note_text(
             draft_raw, spec.section_names,
             allow_dynamic_sections=spec.flexible_sections,
