@@ -211,13 +211,15 @@ def review_image_with_vision(
     model = os.getenv("OMNIROUTE_MODEL_IMAGE_REVIEWER", "").strip()
     base_url = os.getenv("OMNIROUTE_BASE_URL", "http://127.0.0.1:20128/v1").strip().rstrip("/")
     api_key = os.getenv("OMNIROUTE_API_KEY", "").strip()
-    threshold = float(os.getenv("IMAGE_REVIEW_CONFIDENCE_THRESHOLD", "0.82"))
-    timeout = max(5, int(os.getenv("IMAGE_REVIEW_TIMEOUT", "45")))
-
     if not model:
         return {"approved": False, "reason": "vision_reviewer_not_configured"}
     if not api_key:
         return {"approved": False, "reason": "omniroute_api_key_missing"}
+    try:
+        threshold = min(1.0, max(0.0, float(os.getenv("IMAGE_REVIEW_CONFIDENCE_THRESHOLD", "0.82"))))
+        timeout = max(5, int(os.getenv("IMAGE_REVIEW_TIMEOUT", "45")))
+    except (TypeError, ValueError):
+        return {"approved": False, "reason": "invalid_image_review_configuration"}
 
     try:
         mime_type, encoded = _make_vision_preview(Path(image_path))
@@ -325,7 +327,10 @@ def capture_images(
     results: list[dict] = []
     audit_rows = audit if audit is not None else []
     reviewer_configured = bool(os.getenv("OMNIROUTE_MODEL_IMAGE_REVIEWER", "").strip())
-    max_candidates = max(1, int(os.getenv("IMAGE_REVIEW_MAX_CANDIDATES", "6")))
+    try:
+        max_candidates = max(1, int(os.getenv("IMAGE_REVIEW_MAX_CANDIDATES", "6")))
+    except (TypeError, ValueError):
+        max_candidates = 6
     attempted = 0
     seen_urls: set[str] = set()
     used_sections: set[str] = set()
