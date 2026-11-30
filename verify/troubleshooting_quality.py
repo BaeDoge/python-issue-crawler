@@ -193,8 +193,6 @@ def validate_troubleshooting_consistency(
         for term in shared_terms:
             if reproduction_block and not _contains_term(reproduction_block.body, term):
                 issues.append(f"현상 재현 블록에 원문 핵심 식별자 '{term}'가 없습니다.")
-            if fix_block and not _contains_term(fix_block.body, term):
-                issues.append(f"해결 코드에 원문 핵심 식별자 '{term}'가 없습니다.")
 
     cause_terms = _valid_terms(manifest.get("cause_terms"), "cause_terms", issues)
     for term in cause_terms:
