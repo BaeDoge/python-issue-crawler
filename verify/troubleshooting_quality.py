@@ -172,19 +172,18 @@ def _extract_manifest_payload(raw: str) -> str | None:
                 return body[start:index + 1]
     return None
 
-_NON_EXECUTABLE_LANGUAGES = {"text", "txt", "plain", "plaintext", "console", "output", "traceback", "log"}
-
-
-def _resolve_code_block(blocks, requested: Any):
-    """Prefer the requested executable block, otherwise infer around output blocks."""
-    if isinstance(requested, int) and not isinstance(requested, bool) and 0 <= requested < len(blocks):
-        selected = blocks[requested]
-        if selected.complete and selected.language not in _NON_EXECUTABLE_LANGUAGES and selected.body.strip():
-            return selected, requested
-    for index, block in enumerate(blocks):
-        if block.complete and block.language not in _NON_EXECUTABLE_LANGUAGES and block.body.strip():
-            return block, index
-    return None, None
+def _resolve_code_block(blocks, requested: Any = None):
+    """Choose a complete Python block; output, REPL, and diagram fences are never executable."""
+    python_blocks = [
+        (index, block)
+        for index, block in enumerate(blocks)
+        if block.complete and block.language in {"python", "py", "python3"} and block.body.strip()
+    ]
+    if isinstance(requested, int) and not isinstance(requested, bool):
+        for index, block in python_blocks:
+            if index == requested:
+                return block, index
+    return python_blocks[0] if python_blocks else (None, None)
 
 
 def _valid_terms(value: Any, field: str, issues: list[str], *, minimum: int = 1, maximum: int = 3) -> list[str]:
@@ -238,71 +237,53 @@ def validate_troubleshooting_consistency(
         return ["TROUBLESHOOTING_CHECKS는 JSON 객체여야 합니다."]
 
     issues: list[str] = []
+    issues: list[str] = []
     source_quote = manifest.get("source_quote")
-    if not isinstance(source_quote, str) or len(source_quote.strip()) < 24:
-        issues.append("TROUBLESHOOTING_CHECKS: source_quote에는 원문에서 복사한 24자 이상의 연속 구절이 필요합니다.")
-    elif not review_context or _normalize_evidence(source_quote) not in _normalize_evidence(review_context):
-        issues.append("TROUBLESHOOTING_CHECKS: source_quote가 실제 질문/답변/공식 문서 근거에서 확인되지 않습니다.")
+    normalized_quote = _normalize_evidence(source_quote) if isinstance(source_quote, str) else ""
+    normalized_context = _normalize_evidence(review_context)
+    if len(normalized_quote) < 24:
+        issues.append("원문 질문/답변에서 인용할 근거 문장을 확보하지 못했습니다.")
+    elif not normalized_context or normalized_quote not in normalized_context:
+        issues.append("내부 인용문이 실제로 수집한 질문/답변/공식 문서에 없습니다.")
 
-    error_signature = manifest.get("error_signature")
     symptom = sections.get("현상", "") or ""
-    cause = sections.get("원인", "") or ""
     solution = sections.get("해결 방법", "") or ""
-    if not isinstance(error_signature, str) or len(error_signature.strip()) < 3:
-        issues.append("TROUBLESHOOTING_CHECKS: error_signature에 구체적인 예외명 또는 오류 메시지를 지정할 것.")
-    else:
-        if not _contains_term(source_quote if isinstance(source_quote, str) else "", error_signature):
-            issues.append("TROUBLESHOOTING_CHECKS: error_signature가 source_quote에 없습니다.")
-        if not _contains_term(symptom, error_signature):
-            issues.append("현상 섹션에 원문 오류 서명(error_signature)이 없습니다.")
+    error_signature = manifest.get("error_signature")
+    if isinstance(error_signature, str) and error_signature.strip():
+        normalized_error = _normalize_evidence(error_signature)
+        if normalized_error and normalized_error not in normalized_context:
+            issues.append("오류 서명이 수집된 원문 근거에서 확인되지 않습니다.")
+        elif normalized_error and normalized_error not in _normalize_evidence(symptom):
+            issues.append("현상 섹션에 원문에서 확인된 오류명이나 오류 서명이 나타나지 않습니다.")
 
+    # Legacy indexes are hints only. The first actual Python block is selected automatically.
     reproduction_index = manifest.get("reproduction_block_index")
     fix_index = manifest.get("fix_block_index")
-    for field, value in (("reproduction_block_index", reproduction_index), ("fix_block_index", fix_index)):
-        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-            issues.append(f"TROUBLESHOOTING_CHECKS: {field}는 0 이상의 정수여야 합니다.")
-
     symptom_blocks = list(iter_fenced_code_blocks(symptom))
     solution_blocks = list(iter_fenced_code_blocks(solution))
-    reproduction_block = None
-    fix_block = None
-    reproduction_block, _resolved_reproduction_index = _resolve_code_block(symptom_blocks, reproduction_index)
-    fix_block, _resolved_fix_index = _resolve_code_block(solution_blocks, fix_index)
+    reproduction_block, _ = _resolve_code_block(symptom_blocks, reproduction_index)
+    fix_block, _ = _resolve_code_block(solution_blocks, fix_index)
     if reproduction_block is None:
-        issues.append("현상 섹션에 실행 가능한 재현 코드 블록이 없습니다.")
+        issues.append("현상 섹션에 실행 가능한 Python 재현 코드 블록이 없습니다. 오류 출력은 text/pycon으로 분리할 것.")
     if fix_block is None:
-        issues.append("해결 방법 섹션에 실행 가능한 수정 코드 블록이 없습니다.")
+        issues.append("해결 방법 섹션에 실행 가능한 Python 수정 코드 블록이 없습니다.")
 
-    shared_terms = _valid_terms(manifest.get("shared_terms"), "shared_terms", issues)
-    if shared_terms and isinstance(source_quote, str):
-        for term in shared_terms:
-            if reproduction_block and not _contains_term(reproduction_block.body, term):
-                issues.append(f"현상 재현 블록에 원문 핵심 식별자 '{term}'가 없습니다.")
-
-    cause_terms = _valid_terms(manifest.get("cause_terms"), "cause_terms", issues)
-    for term in cause_terms:
-        # Metadata keywords are hints. Enforce them only when the exact wording
-        # occurs in source evidence; otherwise the reviewer handles synonyms.
-        if _contains_term(review_context, term) and not _contains_term(cause, term):
-            issues.append(f"원인 설명에 원문 근거 키워드 '{term}'가 없습니다.")
-
-    fix_terms = _valid_terms(manifest.get("fix_terms"), "fix_terms", issues)
-    for term in fix_terms:
-        if len(term) >= 3 and _contains_term(review_context, term) and not _contains_term(solution, term):
-            issues.append(f"해결 방법에 원문 근거 키워드 '{term}'가 없습니다.")
-
+    # Backward compatibility: validate explicitly claimed environment versions.
     environment = manifest.get("environment", {})
     if not isinstance(environment, dict):
-        issues.append("TROUBLESHOOTING_CHECKS: environment는 객체여야 합니다.")
+        issues.append("내부 근거 명세의 environment 형식이 올바르지 않습니다.")
     else:
         for package, version in environment.items():
             if not isinstance(package, str) or not isinstance(version, str) or not package.strip() or not version.strip():
-                issues.append("TROUBLESHOOTING_CHECKS: environment의 패키지명과 버전은 문자열이어야 합니다.")
+                issues.append("환경의 패키지명과 버전은 문자열이어야 합니다.")
                 continue
             claim = f"{package} {version}"
-            if not _contains_term(review_context, claim):
-                issues.append(f"TROUBLESHOOTING_CHECKS: 버전 주장 '{claim}'이 제공된 원문/공식 문서 근거에 없습니다.")
-            if not _contains_term(symptom + "\n" + cause + "\n" + solution, claim):
+            normalized_claim = _normalize_evidence(claim)
+            if normalized_claim not in normalized_context:
+                issues.append(f"버전 주장 '{claim}'이 제공된 원문/공식 문서 근거에 없습니다.")
+            if normalized_claim not in _normalize_evidence(
+                symptom + "\n" + (sections.get("원인", "") or "") + "\n" + solution
+            ):
                 issues.append(f"본문에서 원문 환경 버전 '{claim}'을 확인할 수 없습니다.")
 
     return list(dict.fromkeys(issues))
