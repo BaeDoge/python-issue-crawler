@@ -711,6 +711,7 @@ def run_topic(spec: TopicSpec) -> dict:
         "best_quality_attempt": result.get("best_attempt", 1),
         "chosen_candidate": chosen["title"],
         "chosen_link": chosen.get("link"),
+        "image_audit": ctx.get("image_audit", []),
     }
 
     title = data.get("title") or f"{spec.category_prefix} {chosen['title'][:40]}"
