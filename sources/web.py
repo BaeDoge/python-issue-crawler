@@ -215,7 +215,7 @@ def _looks_like_python_problem_title(title: str, body: str = "") -> bool:
         "list index out of range", "keyerror", "typeerror", "valueerror",
         "attributeerror", "importerror", "modulenotfounderror", "syntaxerror",
         "indentationerror", "unboundlocalerror", "unicode", "settingwithcopy",
-        "why does", "why is", "why do", "how do i", "how can i", "doesn't work",
+        "why does", "why is", "why do", "doesn't work",
         "does not work", "not working", "unexpected", "fail", "failure",
         "mutable", "default argument", "shallow copy", "deep copy", "generator",
         "iterator", "iteration", "dictionary", "counter", "recursion", "scope",
@@ -225,11 +225,14 @@ def _looks_like_python_problem_title(title: str, body: str = "") -> bool:
     if any(signal in lower for signal in title_signals):
         return True
     body_lower = (body or "").casefold()
-    return any(signal in body_lower for signal in (
+    trouble_in_body = any(signal in body_lower for signal in (
         "traceback", "exception", "runtimeerror", "typeerror", "valueerror",
         "attributeerror", "modulenotfounderror", "unexpected behavior",
-        "unexpected behaviour", "does not work", "not working",
+        "unexpected behaviour", "does not work", "not working", "doesn't work",
+        "error", "failure", "failed", "problem", "issue", "incorrect result",
     ))
+    how_to_question = any(signal in lower for signal in ("how do i", "how can i", "how to"))
+    return trouble_in_body if how_to_question else trouble_in_body
 
 
 def _broad_discovery_page(lane: str) -> tuple[int, list[dict] | None]:
