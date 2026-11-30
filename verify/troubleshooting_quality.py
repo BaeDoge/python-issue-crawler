@@ -237,7 +237,6 @@ def validate_troubleshooting_consistency(
         return ["TROUBLESHOOTING_CHECKS는 JSON 객체여야 합니다."]
 
     issues: list[str] = []
-    issues: list[str] = []
     source_quote = manifest.get("source_quote")
     normalized_quote = _normalize_evidence(source_quote) if isinstance(source_quote, str) else ""
     normalized_context = _normalize_evidence(review_context)
