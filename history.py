@@ -137,6 +137,36 @@ def _frontmatter_value(content: str, key: str) -> str:
     return value.replace("\\\"", '"').replace("\\\\", "\\")
 
 
+
+def _topic_context_from_mdx(content: str, max_chars: int = 720) -> str:
+    """Extract compact symptom/cause/solution prose for local duplicate retrieval.
+
+    This text stays in the local index. Only the nearest few records are sent to
+    Scout, never the full article corpus.
+    """
+    text = re.sub(r"(?s)^---\s*\n.*?\n---\s*\n", "", content or "", count=1)
+    headings = list(re.finditer(r"(?m)^#{2,3}\s+(.+?)\s*$", text))
+    selected: list[str] = []
+    targets = (
+        ("현상", "증상", "symptom"),
+        ("원인", "cause"),
+        ("해결방법", "해결", "solution", "fix"),
+    )
+    for index, match in enumerate(headings):
+        heading = re.sub(r"[\s\d.()_*:-]", "", match.group(1)).casefold()
+        if not any(token in heading for group in targets for token in group):
+            continue
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(text)
+        section = text[match.end():end]
+        section = re.sub(r"(?s)\x60{3,}.*?\x60{3,}", " ", section)
+        section = re.sub(r"!\[[^]]*\]\([^)]*\)", " ", section)
+        section = re.sub(r"\[([^]]+)\]\([^)]*\)", r"\1", section)
+        section = re.sub(r"[\x60*_>#|]", " ", section)
+        section = re.sub(r"\s+", " ", section).strip()
+        if section:
+            selected.append(section[:280])
+    return " ".join(selected)[:max_chars]
+
 def _expected_tags(topic_key: str) -> set[str]:
     return {value.casefold().replace("-", "").replace(" ", "") for value in _TOPIC_TAGS.get(topic_key, {topic_key})}
 
@@ -206,6 +236,10 @@ def _published_records(topic_key: str) -> list[dict]:
                         continue
 
                 article_title = _frontmatter_value(content, "title")
+                records.append({
+                    "title": article_title,
+                    "topic_context": _topic_context_from_mdx(content),
+                })
                 records.extend(_source_records_from_text(content, article_title))
     return records
 
@@ -227,7 +261,14 @@ def known_topics(topic_key: str) -> list[dict]:
                 continue
             title = meta.get("chosen_candidate") or meta.get("title") or ""
             link = meta.get("chosen_link")
-            records.append({"title": title, "link": link})
+            mdx_path = meta_path.with_name(meta_path.name.removesuffix(".meta.json") + ".mdx")
+            topic_context = ""
+            if mdx_path.exists():
+                try:
+                    topic_context = _topic_context_from_mdx(mdx_path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeError):
+                    pass
+            records.append({"title": title, "link": link, "topic_context": topic_context})
             for source in meta.get("sources", []) or []:
                 if _is_question_source(source.get("url")):
                     records.append({"title": source.get("title") or title, "link": source["url"]})
@@ -241,6 +282,7 @@ def known_topics(topic_key: str) -> list[dict]:
             except (OSError, UnicodeError):
                 continue
             title = _frontmatter_value(content, "title")
+            records.append({"title": title, "topic_context": _topic_context_from_mdx(content)})
             records.extend(_source_records_from_text(content, title))
 
     records.extend(_published_records(topic_key))
