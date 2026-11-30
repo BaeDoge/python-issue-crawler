@@ -161,14 +161,31 @@ def _build_context(chosen: dict) -> dict:
             "url": official_reference["url"],
         })
 
+    # 이미지 후보는 질문/이슈 원문과 해결 답변에서만 수집한다.
+    # 보조 블로그 이미지가 검색 결과 순서에 따라 현상/해결 섹션에 배정되던 경로를 제거한다.
     image_items = [
-        {"section": "현상", "raw_body": chosen.get("raw_body", ""), "source_url": link,
-         "platform": platform, "author": q_author},
-        {"section": "해결 방법", "raw_body": detail.get("raw_body", ""), "source_url": link,
-         "platform": platform, "author": a_author},
+        {
+            "section": "현상",
+            "raw_body": chosen.get("raw_body", ""),
+            "source_url": link,
+            "source_title": chosen.get("title", ""),
+            "context_text": chosen.get("body_excerpt", ""),
+            "platform": platform,
+            "author": q_author,
+        },
+        {
+            "section": "해결 방법",
+            "raw_body": detail.get("raw_body", ""),
+            "source_url": link,
+            "source_title": chosen.get("title", ""),
+            "context_text": answer_text,
+            "platform": platform,
+            "author": a_author,
+        },
     ]
 
-    # 한국어 블로그는 원문 질문/채택 답변과 오류 앵커가 맞는 자료만 보조로 사용한다.
+    # 한국어 블로그는 정확한 주제 제목과 본문 근거가 함께 일치할 때만
+    # 텍스트 보조 자료로 사용한다. 블로그에서 가져온 이미지는 Writer/Renderer에 전달하지 않는다.
     third_party = False
     blog_relevance_context = "\n".join([
         str(chosen.get("title", "")),
@@ -180,6 +197,7 @@ def _build_context(chosen: dict) -> dict:
             f"파이썬 {chosen['title']} 해결",
             max_articles=BLOG_MAX_ARTICLES,
             relevance_context=blog_relevance_context,
+            topic_title=chosen.get("title", ""),
         )
     except Exception as e:  # 네트워크/파싱 어떤 이유든 블로그 때문에 전체가 멈추면 안 됨
         print(f"[블로그 참고 자료 수집 실패, 건너뜀] {e}")
@@ -188,13 +206,18 @@ def _build_context(chosen: dict) -> dict:
         parts += ["", f"[한국어 블로그 참고 {n}: {art['platform']} - {art['title']}] (문장을 베끼지 말고 참고만)",
                   art["text"][:1800]]
         sources.append({"platform": art["platform"], "title": art["title"], "url": art["url"], "author": art["author"]})
-        if art["image_urls"]:
-            image_items.append({"section": "현상" if n == 1 else "해결 방법", "urls": art["image_urls"],
-                                "source_url": art["url"], "platform": art["platform"], "author": art["author"]})
         third_party = True
 
     slug_hint = "".join(ch for ch in chosen["title"] if ch.isalnum())[:20].lower() or "note"
-    images = capture_images(items=image_items, out_dir=OUTPUT_DIR / KEY / "images", slug_hint=slug_hint)
+    image_audit = []
+    images = capture_images(
+        items=image_items,
+        out_dir=OUTPUT_DIR / KEY / "images",
+        slug_hint=slug_hint,
+        topic_title=chosen.get("title", ""),
+        topic_context=blog_relevance_context,
+        audit=image_audit,
+    )
 
     # Give the Verifier the same primary evidence as the Writer.
     review_parts = [
@@ -221,7 +244,8 @@ def _build_context(chosen: dict) -> dict:
         ]
     review_context = "\n\n".join(review_parts)
     return {"context_text": "\n".join(parts), "source_url": link, "sources": sources,
-            "images": images, "third_party": third_party, "review_context": review_context}
+            "images": images, "image_audit": image_audit, "third_party": third_party,
+            "review_context": review_context}
 
 
 SPEC = TopicSpec(
