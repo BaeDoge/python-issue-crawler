@@ -65,7 +65,8 @@ VERIFIER_MODEL = _role_model("OMNIROUTE_MODEL_VERIFIER", "auto/quality")
 REPAIRER_MODEL = _role_model("OMNIROUTE_MODEL_REPAIRER", VERIFIER_MODEL)
 CLOUD_REPAIR_ENABLED = os.getenv("CLOUD_REPAIR_ENABLED", "false").strip().lower() in ("1", "true", "yes")
 
-llm_scout = _omni_llm(SCOUT_MODEL, temperature=0.4, max_tokens=1536)
+# Thinking mode consumes part of max_tokens, so Scout needs room for both analysis and its selected title.
+llm_scout = _omni_llm(SCOUT_MODEL, temperature=0.4, max_tokens=6144)
 # 추론 모델은 <think> 토큰도 max_tokens에 포함돼서, 값이 작으면 글이 중간에 끊깁니다.
 WRITER_MAX_TOKENS = max(2048, int(os.getenv("OMNIROUTE_WRITER_MAX_TOKENS", "10000")))
 VERIFIER_MAX_TOKENS = max(1024, int(os.getenv("OMNIROUTE_VERIFIER_MAX_TOKENS", "6144")))
