@@ -4,7 +4,9 @@ import unittest
 from topics.note_format import parse_note_text
 from topics.troubleshooting import SPEC
 from topics._common import _deterministic_check
-from verify.troubleshooting_quality import validate_troubleshooting_consistency
+from verify.troubleshooting_quality import (
+    validate_troubleshooting_consistency, normalize_troubleshooting_manifest,
+)
 
 
 SOURCE_QUOTE = (
@@ -104,30 +106,33 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
 
         self.assertTrue(any("현상 섹션에 원문 오류 서명" in issue for issue in issues))
 
-    def test_rejects_cause_term_not_supported_by_source_even_if_written(self):
-        raw, sections, context = make_draft(cause_terms=["inventedCause"])
-        sections["원인"] += " inventedCause"
+    def test_rejects_source_supported_cause_term_missing_from_explanation(self):
+        raw, sections, context = make_draft(cause_terms=["dictionary"])
+        sections["원인"] = "A lookup fails when a requested key is absent."
 
         issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
-        self.assertTrue(any("원인 근거 'inventedCause'" in issue for issue in issues))
+        self.assertTrue(any("원인 설명에 원문 근거 키워드 'dictionary'" in issue for issue in issues))
 
-    def test_rejects_fix_term_not_supported_by_source_even_if_in_code(self):
+    def test_rejects_source_supported_fix_term_missing_from_solution(self):
         raw, sections, context = make_draft(
-            fix_terms=["inventedFix"],
-            fix_code="value = data.inventedFix('username')",
+            fix_terms=["get"],
+            fix_code="value = data['username']",
         )
 
         issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
-        self.assertTrue(any("해결 조치 근거 'inventedFix'" in issue for issue in issues))
+        self.assertTrue(any("해결 방법에 원문 근거 키워드 'get'" in issue for issue in issues))
 
-    def test_rejects_cause_and_fix_anchor_mismatch(self):
-        raw, sections, context = make_draft(cause_terms=["attribute"], fix_terms=["setdefault"])
+    def test_unsupported_keyword_hints_do_not_block_equivalent_explanations(self):
+        raw, sections, context = make_draft(
+            cause_terms=["boolean"],
+            fix_terms=["bitwise"],
+        )
+
         issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
-        self.assertTrue(any("원인 설명에 검증 기준 'attribute'" in issue for issue in issues))
-        self.assertTrue(any("해결 방법에 실제 조치 앵커 'setdefault'" in issue for issue in issues))
+        self.assertEqual(issues, [])
 
     def test_version_can_be_evidenced_elsewhere_in_source_context(self):
         raw, sections, context = make_draft(
