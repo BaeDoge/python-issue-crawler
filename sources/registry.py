@@ -53,8 +53,11 @@ TROUBLESHOOTING_MIN_SCORE = 20
 TROUBLESHOOTING_EXCLUDED_TAGS = "python-2.7;python-2.x;python-2.6"
 # 시드 몇 개를 뽑아 후보를 만들지 / 시드당 몇 건을 가져올지
 TROUBLESHOOTING_SEEDS_PER_RUN = 3  # 첫 검색 시도 수
-TROUBLESHOOTING_MAX_SEED_QUERIES = 12  # 후보 부족 시 확장 검색할 최대 시드 수
-TROUBLESHOOTING_TARGET_CANDIDATES = 24  # 이력 제외 후 확보할 후보 목표
+TROUBLESHOOTING_MAX_SEED_QUERIES = 12  # 시드 검색은 유지하고, 후보 부족분은 전체 질문 검색으로 보충
+TROUBLESHOOTING_TARGET_CANDIDATES = 24  # 기존 주제와 의미상 중복을 제외한 Scout 후보 목표
+TROUBLESHOOTING_BROAD_PAGESIZE = 100  # Stack Exchange API 최대 페이지 크기
+TROUBLESHOOTING_BROAD_MIN_SCORE = 5  # 전체 검색의 최소 추천 점수
+TROUBLESHOOTING_BROAD_LANES = ("votes", "activity", "creation")
 TROUBLESHOOTING_PER_SEED = 4
 
 # GitHub 이슈도 후보에 섞고 싶으면 True (기본 False — 이슈는 해결책이 코멘트에 흩어져 있고
