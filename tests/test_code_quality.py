@@ -11,7 +11,54 @@ class PythonCodeQualityTests(unittest.TestCase):
         source = fence + "python\nreturn 3\n" + fence
         issues = validate_python_code_blocks(source)
 
-        self.assertTrue(any("문법 오류" in issue for issue in issues))
+        self.assertTrue(any("문법" in issue for issue in issues))
+
+    def test_repl_prompt_and_traceback_are_not_reported_as_python_syntax_errors(self):
+        fence = chr(96) * 3
+        source = (
+            fence + "python\n"
+            "class D:\n"
+            "    def __getattribute__(self, name):\n"
+            "        return self.__dict__[name]\n"
+            ">>> print(D().value)\n"
+            "RuntimeError: maximum recursion depth exceeded\n"
+            + fence
+        )
+        issues = validate_python_code_blocks(source)
+
+        self.assertTrue(any("REPL 프롬프트" in issue for issue in issues))
+
+    def test_pycon_repl_and_text_traceback_are_valid_non_python_fences(self):
+        fence = chr(96) * 3
+        source = (
+            fence + "pycon\n"
+            ">>> print(1 + 1)\n"
+            "2\n"
+            + fence + "\n"
+            + fence + "text\n"
+            "RuntimeError: maximum recursion depth exceeded\n"
+            + fence
+        )
+
+        self.assertEqual(validate_python_code_blocks(source), [])
+        self.assertEqual(validate_code_languages(source), [])
+        self.assertFalse(has_real_code(source))
+
+    def test_flow_arrows_are_not_treated_as_python(self):
+        fence = chr(96) * 3
+        source = fence + "python\nself.__dict__ 접근 → __getattribute__ 호출 → 재귀\n" + fence
+        issues = validate_python_code_blocks(source)
+
+        self.assertTrue(any("흐름도/의사코드" in issue for issue in issues))
+
+    def test_required_python_code_does_not_accept_only_repl_or_text(self):
+        fence = chr(96) * 3
+        source = (
+            fence + "pycon\n>>> print(1)\n1\n" + fence
+            + "\n"
+            + fence + "text\n1\n" + fence
+        )
+        self.assertFalse(has_real_code(source, allowed_languages={"python", "py", "python3"}))
 
     def test_detects_missing_typing_import(self):
         fence = chr(96) * 3
