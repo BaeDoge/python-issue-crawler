@@ -79,9 +79,23 @@ def _choose_source_quote(review_context: str) -> str:
     return ""
 
 
-def _extract_error_signature(review_context: str) -> str:
-    match = _ERROR_SIGNATURE_RE.search(review_context or "")
-    return match.group(1) if match else ""
+def _extract_error_signature(review_context: str, article: str = "") -> str:
+    """Use an exception name only when both the source and symptom section contain it."""
+    source_errors = {
+        match.group(1)
+        for match in _ERROR_SIGNATURE_RE.finditer(review_context or "")
+    }
+    symptom_match = re.search(
+        r"(?ms)^##\s*현상\s*\n(.*?)(?=^##\s|\Z)",
+        article or "",
+    )
+    if not symptom_match:
+        return ""
+    symptom_errors = [
+        match.group(1)
+        for match in _ERROR_SIGNATURE_RE.finditer(symptom_match.group(1))
+    ]
+    return next((name for name in symptom_errors if name in source_errors), "")
 
 
 def prepare_troubleshooting_manifest(raw: str, review_context: str) -> str:
@@ -97,7 +111,7 @@ def prepare_troubleshooting_manifest(raw: str, review_context: str) -> str:
     if not quote:
         return text.lstrip()
     manifest = {"source_quote": quote}
-    error_signature = _extract_error_signature(review_context)
+    error_signature = _extract_error_signature(review_context, text)
     if error_signature:
         manifest["error_signature"] = error_signature
     comment = (
