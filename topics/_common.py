@@ -633,7 +633,7 @@ def run_topic(spec: TopicSpec) -> dict:
         max_rounds=spec.max_rounds,
         log_prefix=f"[{spec.key}] ",
         stop_on_repeated_issues=bool(spec.long_form_guidance) or spec.key == "troubleshooting",
-        review_context=ctx.get("review_context", ""),
+        review_context=ctx.get("verifier_context", ctx.get("review_context", "")),
         revision_guidance=spec.revision_guidance,
     )
 
@@ -668,6 +668,7 @@ def run_topic(spec: TopicSpec) -> dict:
                     max_rounds=1,
                     log_prefix=f"[{spec.key}] [외부 최종 교정] ",
                     stop_on_repeated_issues=True,
+                    review_context=ctx.get("verifier_context", ctx.get("review_context", "")),
                     revision_guidance=spec.revision_guidance,
                 )
                 if repaired.get("passed"):
