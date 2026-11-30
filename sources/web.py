@@ -231,8 +231,7 @@ def _looks_like_python_problem_title(title: str, body: str = "") -> bool:
         "unexpected behaviour", "does not work", "not working", "doesn't work",
         "error", "failure", "failed", "problem", "issue", "incorrect result",
     ))
-    how_to_question = any(signal in lower for signal in ("how do i", "how can i", "how to"))
-    return trouble_in_body if how_to_question else trouble_in_body
+    return trouble_in_body
 
 
 def _broad_discovery_page(lane: str) -> tuple[int, list[dict] | None]:
