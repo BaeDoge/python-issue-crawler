@@ -261,6 +261,7 @@ def _broad_discovery_page(lane: str) -> tuple[int, list[dict] | None]:
         "accepted": "True",
         "answers": "1",
         "tagged": "python",
+        "nottagged": TROUBLESHOOTING_EXCLUDED_TAGS,
         "site": "stackoverflow",
         "pagesize": str(TROUBLESHOOTING_BROAD_PAGESIZE),
         "page": str(page),
