@@ -41,6 +41,14 @@ class MdxMarkupQualityTests(unittest.TestCase):
         )
         self.assertEqual(validate_mdx_markup(source), [])
 
+    def test_ignores_legacy_bare_troubleshooting_manifest(self):
+        source = (
+            "/* TROUBLESHOOTING_CHECKS { \"source_quote\": \"ValueError\" } */\n"
+            "## 현상\n"
+            "NumPy 배열에서 오류가 발생합니다.\n"
+        )
+        self.assertEqual(validate_mdx_markup(source), [])
+
     def test_supports_standard_html_and_fragments(self):
         source = "<>\n<strong>강조</strong>\n<br />\n</>"
         self.assertEqual(validate_mdx_markup(source), [])

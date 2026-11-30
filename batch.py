@@ -93,6 +93,8 @@ def run_engine(topic: str) -> int:
         else:
             print("[완료] 엔진 프로세스 정상 종료", flush=True)
 
+        if "새로 작성할 수 있는 고유 후보가 없습니다" in (result.stdout or ""):
+            return -2  # Candidate pool is exhausted by duplicate protection.
         return result.returncode
 
     except KeyboardInterrupt:
@@ -133,7 +135,13 @@ def generate_topic(
             flush=True,
         )
 
-        run_engine(topic)
+        exit_code = run_engine(topic)
+        if exit_code == -2:
+            print(
+                f"[{topic}] 중복 방지 필터가 신규 후보 소진을 확인했습니다. "
+                "남은 실행 횟수를 건너뜁니다."
+            )
+            break
 
         # 엔진 실행 후 결과 확인
         time.sleep(1)

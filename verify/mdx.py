@@ -149,6 +149,10 @@ def validate_mdx_markup(
         if closing is not None:
             source = "".join(lines[closing + 1:])
 
+    # Legacy Writer output used a bare block comment for the private manifest.
+    # It is metadata, not visible prose, and must not trigger MDX brace checks.
+    source = re.sub(r"(?<!\{)/\*\s*TROUBLESHOOTING_CHECKS\b[\s\S]*?\*/", " ", source)
+
     # Escape literal tag-like prose first, then inspect actual markup only.
     source, _ = normalize_mdx_text(source)
     source = mask_fenced_code_blocks(source)

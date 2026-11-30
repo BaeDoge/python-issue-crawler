@@ -31,7 +31,9 @@ from crew_builder import build_scout_agent, build_writer_agent, build_reviewer_a
 from verify.quality import refine_loop, detect_foreign_language_mixing, build_revision_prompt, has_noop_loop_code
 from verify.code_blocks import iter_fenced_code_blocks
 from verify.code_quality import validate_python_code_blocks, validate_code_languages
-from verify.troubleshooting_quality import validate_troubleshooting_consistency
+from verify.troubleshooting_quality import (
+    validate_troubleshooting_consistency, normalize_troubleshooting_manifest,
+)
 from verify.algorithm_runtime import validate_and_run_algorithm_tests
 from verify.repository_paths import find_unverified_repository_paths as _find_unverified_repository_paths
 from verify.mdx import validate_mdx_markup
@@ -252,6 +254,8 @@ def _deterministic_check(
     review_context: str = "",
 ):
     def check(draft_raw: str) -> dict:
+        if spec.key == "troubleshooting":
+            draft_raw = normalize_troubleshooting_manifest(draft_raw)
         data = parse_note_text(
             draft_raw, spec.section_names,
             allow_dynamic_sections=spec.flexible_sections,
@@ -508,11 +512,28 @@ def _refine_with_retries(*, writer_agent, critic_agent, initial_prompt: str,
             "review_error": review_error_seen or bool(best_result.get("review_error"))}
 
 def run_topic(spec: TopicSpec) -> dict:
-    candidates = [c for c in spec.gather_candidates() if not history.is_used(spec.key, c.get("link"))]
+    discovered_candidates = spec.gather_candidates()
+    existing_topics = history.known_topics(spec.key)
+    candidates, duplicate_skips = history.filter_candidates(
+        spec.key, discovered_candidates, existing_records=existing_topics
+    )
+    if duplicate_skips:
+        print(
+            f"[{spec.key}] 중복 후보 {len(duplicate_skips)}개를 제외했습니다. "
+            "기존 발행 글, 보류 초안, 이전 실행 이력을 함께 비교했습니다."
+        )
+        for item in duplicate_skips[:8]:
+            title = (item.get("candidate") or {}).get("title", "")
+            matched = item.get("matched_title")
+            suffix = f" (기존 주제: {matched})" if matched else ""
+            print(f"  - {title}: {item['reason']}{suffix}")
     if not candidates:
-        print(f"⚠️ [{spec.label}] 새로 다룰 후보가 없습니다 (소스 접속 실패이거나 이미 모두 다룬 소재). "
-              "네트워크/소스 설정을 확인하거나, 다시 쓰고 싶은 소재는 output_files/history.json에서 지워주세요.")
-        return {"ok": False, "reason": "no_candidates"}
+        reason = "all_candidates_duplicate" if discovered_candidates else "no_candidates"
+        print(
+            f"⚠️ [{spec.label}] 새로 작성할 수 있는 고유 후보가 없습니다. "
+            "동일 주제를 반복 생성하지 않도록 이번 실행은 중단합니다."
+        )
+        return {"ok": False, "reason": reason, "duplicate_skips": len(duplicate_skips)}
 
     scout = build_scout_agent(judging_criteria=spec.scout_criteria)
     candidates_text = json.dumps(
@@ -520,24 +541,49 @@ def run_topic(spec: TopicSpec) -> dict:
          for c in candidates],
         ensure_ascii=False,
     )
+    prior_titles = list(dict.fromkeys(
+        str(item.get("title") or "").strip()
+        for item in existing_topics
+        if str(item.get("title") or "").strip()
+    ))[-120:]
+    prior_titles_text = "\n".join(f"- {title}" for title in prior_titles) or "(기존 게시글 없음)"
     scout_task = Task(
         description=(
-            f"{spec.scout_criteria}\n\n후보 목록(JSON):\n{candidates_text}\n\n"
-            "가장 적합한 후보 하나를 골라, 그 후보의 title 필드 값을 '정확히 그대로' 출력해라. "
-            "다른 설명은 붙이지 말고 title 텍스트만 출력해라."
+            f"{spec.scout_criteria}\n\n"
+            f"후보 목록(JSON):\n{candidates_text}\n\n"
+            "이미 발행했거나 검수 보류한 기존 주제 목록:\n"
+            f"{prior_titles_text}\n\n"
+            "중복 판정은 제목 문자열이 아니라 실제로 다루는 오류 원인과 해결 문제를 기준으로 해라. "
+            "표현·언어·라이브러리 표기만 다른 동일 문제는 선택하지 말 것. "
+            "반대로 같은 라이브러리를 사용하더라도 오류와 해결 방법이 서로 다른 독립 주제라면 선택해도 된다. "
+            "후보가 기존 주제와 의미상 중복이면 다른 후보를 고르고, 고유 후보가 없으면 정확히 "
+            "NO_UNIQUE_CANDIDATE만 출력해라.\n\n"
+            "고유 후보 하나를 선택하면 해당 후보의 title 필드 값을 정확히 그대로 출력해라. "
+            "다른 설명은 붙이지 말 것."
         ),
         expected_output="후보 목록 중 하나의 title 값 그대로",
         agent=scout,
     )
     Crew(agents=[scout], tasks=[scout_task], process=Process.sequential, verbose=True).kickoff()
     chosen_raw = _strip_think(str(scout_task.output.raw))
-    chosen = next((c for c in candidates if c["title"] in chosen_raw or chosen_raw in c["title"]), candidates[0])
+    if "NO_UNIQUE_CANDIDATE" in chosen_raw.upper():
+        print(
+            f"⚠️ [{spec.label}] 기존 게시글과 중복되지 않는 새로 작성할 수 있는 고유 후보가 없습니다. "
+            "이번 실행은 중단합니다."
+        )
+        return {"ok": False, "reason": "all_candidates_duplicate", "duplicate_skips": len(duplicate_skips)}
+    chosen = next((c for c in candidates if c["title"] == chosen_raw.strip()), None)
+    if chosen is None:
+        # Deterministic URL/title deduplication already ran; only fall back within
+        # that filtered candidate pool if the Scout response format is malformed.
+        chosen = candidates[0]
 
     chosen, ctx = _pick_candidate_with_context(spec, candidates, chosen)
     if not chosen:
         print(f"⚠️ [{spec.label}] 어떤 후보도 상세 자료를 가져오지 못했습니다. 소스 접속/스크래핑 설정을 확인해주세요.")
         return {"ok": False, "reason": "no_context"}
 
+    history.mark_attempted(spec.key, chosen.get("link"), chosen["title"], status="drafting")
     context_text = ctx["context_text"]
     sources = ctx.get("sources") or ([{"platform": spec.label, "title": chosen["title"], "url": ctx["source_url"],
                                        "author": None}] if ctx.get("source_url") else [])
@@ -639,6 +685,7 @@ def run_topic(spec: TopicSpec) -> dict:
     if not data or not any(data["sections"].values()):
         print(f"⚠️ [{spec.label}] Writer가 형식에 맞는 글을 끝내 만들지 못해서 파일을 저장하지 않았습니다 "
               "(이 소재는 이력에 기록하지 않아 다음에 다시 시도할 수 있습니다). 위 로그 파일을 확인해주세요.")
+        history.update_attempt_status(spec.key, chosen.get("link"), chosen["title"], "writer_failed")
         return {"ok": False, "reason": "writer_failed", "chosen": chosen["title"]}
 
     refine_meta = {
@@ -726,11 +773,18 @@ def run_topic(spec: TopicSpec) -> dict:
 
     if wants_english and not en_path:
         print(
-            f"[{spec.key}] 영문판이 준비되지 않아 '{chosen['title']}'을 작성 이력에 기록하지 않습니다. "
-            "번역 문제를 해결한 뒤 같은 후보를 다시 시도할 수 있습니다."
+            f"[{spec.key}] 영문판이 준비되지 않아 '{chosen['title']}'의 발행을 보류합니다. "
+            "같은 소재가 다음 자동 실행에서 반복 선택되지 않도록 시도 이력에 보존합니다."
         )
-    else:
+        status = "review_failed" if not result["passed"] else "english_translation_failed"
+    elif result["passed"]:
         history.mark_used(spec.key, chosen.get("link"), chosen["title"])
+        status = "review_passed"
+    else:
+        status = "review_failed"
+
+    history.update_attempt_status(spec.key, chosen.get("link"), chosen["title"], status)
+    print(f"시도 이력: {status}")
 
     print(f"\n저장됨: {rendered['path']}")
     if result.get("attempts", 1) > 1:

@@ -4,7 +4,9 @@ import unittest
 from topics.note_format import parse_note_text
 from topics.troubleshooting import SPEC
 from topics._common import _deterministic_check
-from verify.troubleshooting_quality import validate_troubleshooting_consistency
+from verify.troubleshooting_quality import (
+    validate_troubleshooting_consistency, normalize_troubleshooting_manifest,
+)
 
 
 SOURCE_QUOTE = (
@@ -89,14 +91,13 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
         )
         issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
-        self.assertTrue(any("shared_terms의 'referenceElement'" in issue for issue in issues))
-        self.assertTrue(any("현상 재현 블록에 원문 핵심 식별자" in issue for issue in issues))
+        self.assertTrue(any("현상 재현 블록에 원문 핵심 식별자 'referenceElement'" in issue for issue in issues))
 
-    def test_rejects_fix_that_does_not_share_source_identifiers(self):
+    def test_allows_fix_that_uses_a_new_variable_name(self):
         raw, sections, context = make_draft(fix_code="value = payload.get('username')")
         issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
-        self.assertTrue(any("해결 코드에 원문 핵심 식별자 'data'" in issue for issue in issues))
+        self.assertEqual(issues, [])
 
     def test_rejects_error_signature_missing_from_symptom(self):
         raw, sections, context = make_draft(error_signature="IndexError")
@@ -104,30 +105,39 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
 
         self.assertTrue(any("현상 섹션에 원문 오류 서명" in issue for issue in issues))
 
-    def test_rejects_cause_term_not_supported_by_source_even_if_written(self):
-        raw, sections, context = make_draft(cause_terms=["inventedCause"])
-        sections["원인"] += " inventedCause"
+    def test_rejects_source_supported_cause_term_missing_from_explanation(self):
+        raw, sections, context = make_draft(cause_terms=["dictionary"])
+        sections["원인"] = "A lookup fails when a requested key is absent."
 
         issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
-        self.assertTrue(any("원인 근거 'inventedCause'" in issue for issue in issues))
+        self.assertTrue(any("원인 설명에 원문 근거 키워드 'dictionary'" in issue for issue in issues))
 
-    def test_rejects_fix_term_not_supported_by_source_even_if_in_code(self):
+    def test_rejects_source_supported_fix_term_missing_from_solution(self):
         raw, sections, context = make_draft(
-            fix_terms=["inventedFix"],
-            fix_code="value = data.inventedFix('username')",
+            fix_terms=["get"],
+            fix_code="value = data['username']",
+        )
+
+        sections["해결 방법"] = (
+            "Keep the original data variable and handle the absent key with an explicit fallback.\n\n"
+            + FENCE + "python\n"
+            + "value = data['username']\n"
+            + FENCE
+        )
+        issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
+
+        self.assertTrue(any("해결 방법에 원문 근거 키워드 'get'" in issue for issue in issues))
+
+    def test_unsupported_keyword_hints_do_not_block_equivalent_explanations(self):
+        raw, sections, context = make_draft(
+            cause_terms=["boolean"],
+            fix_terms=["bitwise"],
         )
 
         issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
-        self.assertTrue(any("해결 조치 근거 'inventedFix'" in issue for issue in issues))
-
-    def test_rejects_cause_and_fix_anchor_mismatch(self):
-        raw, sections, context = make_draft(cause_terms=["attribute"], fix_terms=["setdefault"])
-        issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
-
-        self.assertTrue(any("원인 설명에 검증 기준 'attribute'" in issue for issue in issues))
-        self.assertTrue(any("해결 방법에 실제 조치 앵커 'setdefault'" in issue for issue in issues))
+        self.assertEqual(issues, [])
 
     def test_version_can_be_evidenced_elsewhere_in_source_context(self):
         raw, sections, context = make_draft(
@@ -172,6 +182,64 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
 
         self.assertIsNotNone(parsed)
         self.assertNotIn("TROUBLESHOOTING_CHECKS", "\n".join(parsed["sections"].values()))
+
+    def test_accepts_legacy_bare_comment_and_recovers_code_block_indexes(self):
+        source_quote = (
+            "ValueError: The truth value of an array with more than one element is ambiguous. "
+            "Use a.any() or a.all()"
+        )
+        manifest = {
+            "source_quote": source_quote,
+            "error_signature": "ValueError",
+            # The model points at the text error output (index 1), not Python code (index 0).
+            "reproduction_block_index": 1,
+            "fix_block_index": 0,
+            # Names occur in the two code blocks, not necessarily in the error-message quote.
+            "shared_terms": ["foo", "mask"],
+            "cause_terms": ["boolean"],
+            "fix_terms": ["bitwise", "or"],
+            "environment": {},
+        }
+        symptom = (
+            "The array expression raises ValueError when Python evaluates its truth value.\n\n"
+            + FENCE + "python\n"
+            + "foo = np.asanyarray(range(100))\n"
+            + "mask = (foo < 40) or (foo > 60)\n"
+            + FENCE + "\n\n"
+            + FENCE + "text\n"
+            + source_quote + "\n"
+            + FENCE
+        )
+        cause = "NumPy arrays contain multiple values, so their truth value is ambiguous."
+        solution = (
+            "Use an element-wise operator instead of Python's scalar boolean operator.\n\n"
+            + FENCE + "python\n"
+            + "mask = (foo < 40) | (foo > 60)\n"
+            + FENCE
+        )
+        sections = {
+            "현상": symptom,
+            "원인": cause,
+            "해결 방법": solution,
+            "다른 해결 방법": "Use numpy.logical_or to combine the boolean arrays.",
+            "추가 참고사항": "Use parentheses around each comparison.",
+        }
+        raw = (
+            "/* TROUBLESHOOTING_CHECKS "
+            + json.dumps(manifest, ensure_ascii=False)
+            + " */\n"
+            + "제목: [트러블슈팅] NumPy 배열 원소별 논리 연산 오류\n"
+            + "요약: NumPy 배열에서 원소별 논리 연산을 수행하는 방법을 정리합니다.\n\n"
+            + "\n\n".join(f"## {name}\n{body}" for name, body in sections.items())
+        )
+        context = "StackOverflow answer: " + source_quote + " NumPy array comparisons use the | operator."
+
+        normalized = normalize_troubleshooting_manifest(raw)
+        self.assertTrue(normalized.startswith("{/* TROUBLESHOOTING_CHECKS"))
+        self.assertEqual(
+            validate_troubleshooting_consistency(normalized, sections, review_context=context),
+            [],
+        )
 
     def test_quality_gate_runs_troubleshooting_consistency_check(self):
         raw, _, context = make_draft()

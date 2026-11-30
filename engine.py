@@ -202,6 +202,13 @@ def main():
                 "held": held,
             })
 
+            if result.get("reason") == "all_candidates_duplicate":
+                print(
+                    f"[{key}] 기존 발행 글과 보류 초안을 제외한 신규 후보가 소진되어 "
+                    "남은 생성 횟수를 건너뜁니다."
+                )
+                break
+
             if not success and args.stop_on_error:
                 print("--stop-on-error 옵션에 따라 남은 생성 작업을 중단합니다.")
                 break
