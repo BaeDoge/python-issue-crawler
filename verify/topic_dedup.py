@@ -90,6 +90,51 @@ def normalize_topic_title(title: str) -> tuple[str, set[str]]:
     return normalized, tokens
 
 
+def find_related_topics(
+    title: str,
+    existing: list[dict],
+    *,
+    limit: int = 2,
+) -> list[dict]:
+    """Return a small, bounded set of lexical neighbors for semantic Scout review.
+
+    This is retrieval, not a duplicate verdict: sharing a library name or one term
+    must never block a candidate by itself.
+    """
+    if limit <= 0:
+        return []
+    candidate_norm, candidate_tokens = normalize_topic_title(title)
+    if not candidate_norm:
+        return []
+
+    ranked: list[tuple[float, dict]] = []
+    seen: set[str] = set()
+    for record in existing:
+        old_title = str(record.get("title") or record.get("candidate_title") or "").strip()
+        if not old_title:
+            continue
+        old_norm, old_tokens = normalize_topic_title(old_title)
+        if not old_norm or old_norm == candidate_norm:
+            continue
+        identity = old_norm
+        if identity in seen:
+            continue
+        seen.add(identity)
+
+        common = candidate_tokens & old_tokens
+        union = candidate_tokens | old_tokens
+        jaccard = len(common) / len(union) if union else 0.0
+        containment = len(common) / min(len(candidate_tokens), len(old_tokens)) if common else 0.0
+        ratio = SequenceMatcher(None, candidate_norm, old_norm).ratio()
+        # Keep a few plausible neighbors, but do not label them duplicates here.
+        score = max(ratio, jaccard * 0.85, containment * 0.55)
+        if common or ratio >= 0.12:
+            ranked.append((score, {"title": old_title, "score": round(score, 3)}))
+
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    return [record for _, record in ranked[:limit]]
+
+
 def find_duplicate_topic(
     title: str,
     source_url: str | None,
