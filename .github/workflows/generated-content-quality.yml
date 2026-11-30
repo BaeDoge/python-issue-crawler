@@ -50,3 +50,6 @@ jobs:
           uv run python tests/test_article_quality.py
           uv run python tests/test_translation_anchor_quality.py
           uv run python tests/test_paper_sources.py
+          uv run python tests/test_blog_relevance.py
+          uv run python tests/test_image_capture_quality.py
+          uv run python tests/test_image_publication.py
