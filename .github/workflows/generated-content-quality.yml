@@ -46,3 +46,4 @@ jobs:
           uv run python tests/test_mdx_quality.py
           uv run python tests/test_article_quality.py
           uv run python tests/test_translation_anchor_quality.py
+          uv run python tests/test_paper_sources.py
