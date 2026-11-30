@@ -11,7 +11,7 @@ from difflib import SequenceMatcher
 from urllib.parse import urlsplit, urlunsplit
 
 
-_TOKEN_RE = re.compile(r"[a-z][a-z0-9_+#.-]*|[가-힣]{2,}", re.IGNORECASE)
+_TOKEN_RE = re.compile(r"[a-z][a-z0-9_+#-]*|[가-힣]{2,}", re.IGNORECASE)
 _CATEGORY_RE = re.compile(r"\[[^\]]{1,40}\]")
 _GENERIC = {
     "python", "error", "errors", "exception", "warning", "issue", "fix",
