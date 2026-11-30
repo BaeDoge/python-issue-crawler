@@ -547,13 +547,19 @@ def run_topic(spec: TopicSpec) -> dict:
 
     scout_candidates = []
     for candidate in candidates[:24]:
-        related = find_related_topics(candidate.get("title", ""), existing_topics, limit=2)
+        related = find_related_topics(
+            candidate.get("title", ""),
+            existing_topics,
+            context=candidate.get("body_excerpt", ""),
+            limit=2,
+        )
         scout_candidates.append({
             "title": candidate["title"],
+            "problem_excerpt": str(candidate.get("body_excerpt") or "")[:360],
             "signal": candidate.get("signal"),
             "source": candidate.get("source"),
             "meta": candidate.get("meta"),
-            "related_existing_topics": [item["title"] for item in related],
+            "related_existing_topics": related,
         })
     candidates_text = json.dumps(scout_candidates, ensure_ascii=False)
     scout_task = Task(
