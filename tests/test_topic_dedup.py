@@ -48,5 +48,29 @@ class TopicDuplicateDetectionTests(unittest.TestCase):
         self.assertTrue({"numpy", "array", "elementwise", "logical"}.issubset(tokens))
 
 
+    def test_related_topic_retrieval_is_bounded_and_not_a_duplicate_verdict(self):
+        from verify.topic_dedup import find_related_topics
+
+        existing = [
+            {"title": "Python RuntimeError: dictionary changed size during iteration"},
+            {"title": "Pandas SettingWithCopyWarning when assigning a slice"},
+            {"title": "Flask request.json returns None"},
+            {"title": "Python generator exhausted after one iteration"},
+        ]
+        related = find_related_topics(
+            "How to remove dictionary entries safely while iterating",
+            existing,
+            limit=2,
+        )
+        self.assertLessEqual(len(related), 2)
+        self.assertTrue(any("dictionary" in item["title"].casefold() for item in related))
+        # Retrieval is only a prompt hint; distinct topics in the same library stay eligible.
+        self.assertIsNone(find_duplicate_topic(
+            "Pandas DataFrame KeyError when selecting a missing column",
+            None,
+            [{"title": "Pandas SettingWithCopyWarning when assigning a slice"}],
+        ))
+
+
 if __name__ == "__main__":
     unittest.main()
