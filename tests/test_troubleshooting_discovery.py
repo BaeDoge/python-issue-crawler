@@ -45,6 +45,37 @@ class TroubleshootingDiscoveryTests(unittest.TestCase):
         self.assertTrue(search.call_args_list[1].kwargs["relaxed_title"])
 
 
+    @patch.object(web, "TROUBLESHOOTING_BROAD_LANES", ("votes",))
+    @patch.object(web, "TROUBLESHOOTING_TARGET_CANDIDATES", 2)
+    @patch.object(web, "TROUBLESHOOTING_MAX_SEED_QUERIES", 0)
+    @patch.object(web, "TROUBLESHOOTING_SEEDS", [])
+    @patch.object(web, "_broad_discovery_page")
+    def test_broad_discovery_adds_unseeded_python_questions(self, broad):
+        broad.return_value = (3, [
+            {
+                "title": "Why does a generator get exhausted after one iteration?",
+                "link": "https://stackoverflow.com/questions/901/generator-exhausted",
+                "source": "StackOverflow",
+            },
+            {
+                "title": "How do mutable default arguments cause shared state?",
+                "link": "https://stackoverflow.com/questions/902/mutable-defaults",
+                "source": "StackOverflow",
+            },
+        ])
+        results = web.stackoverflow_seed_candidates()
+        self.assertEqual(len(results), 2)
+        self.assertEqual(broad.call_args.args[0], "votes")
+
+    def test_problem_title_filter_includes_behavior_questions(self):
+        self.assertTrue(web._looks_like_python_problem_title(
+            "Why does a generator get exhausted after one iteration?"
+        ))
+        self.assertFalse(web._looks_like_python_problem_title(
+            "Python release party announcement"
+        ))
+
+
     @patch.object(troubleshooting.net, "get_text")
     def test_pandas_topic_receives_current_official_cow_document(self, get_text):
         get_text.return_value = (
