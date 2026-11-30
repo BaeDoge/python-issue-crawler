@@ -568,7 +568,7 @@ def run_topic(spec: TopicSpec) -> dict:
     chosen_raw = _strip_think(str(scout_task.output.raw))
     if "NO_UNIQUE_CANDIDATE" in chosen_raw.upper():
         print(
-            f"[{spec.key}] Scout가 기존 게시글과 의미상 중복되지 않는 후보가 없다고 판단했습니다. "
+            f"⚠️ [{spec.label}] 기존 게시글과 중복되지 않는 새로 작성할 수 있는 고유 후보가 없습니다. "
             "이번 실행은 중단합니다."
         )
         return {"ok": False, "reason": "all_candidates_duplicate", "duplicate_skips": len(duplicate_skips)}
