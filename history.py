@@ -1,73 +1,292 @@
 """
-발행 이력 — 같은 소재를 매일 반복해서 쓰지 않도록 이미 다룬 원문 링크를 기록합니다.
-========================================================================
-output_files/history.json에 {topic_key: [{"link","title","at"}]} 형태로 저장합니다.
-다시 쓰고 싶은 소재가 있으면 해당 항목을 이 파일에서 지우면 됩니다.
+Topic identity and generation history.
+
+history.json tracks successfully reviewed/published source links.
+attempt_history.json separately tracks every source that has already been
+attempted, including failed drafts, so a batch cannot keep selecting the same
+failed topic.
 """
+from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from config import OUTPUT_DIR
+from config import OUTPUT_DIR, PUBLISH_TARGETS
+from verify.topic_dedup import canonical_source_url, find_duplicate_topic
+
 
 HISTORY_PATH = OUTPUT_DIR / "history.json"
+ATTEMPT_HISTORY_PATH = OUTPUT_DIR / "attempt_history.json"
+
+_TOPIC_TAGS = {
+    "troubleshooting": {"troubleshooting", "트러블슈팅"},
+    "algorithm": {"algorithm", "알고리즘"},
+    "paper-review": {"paper review", "paperreview", "논문리뷰"},
+    "opensource": {"opensource", "open source", "오픈소스"},
+}
+_SOURCE_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)]+)\)")
 
 
-def _load() -> dict:
-    if not HISTORY_PATH.exists():
+def _load_json(path: Path) -> dict:
+    if not path.exists():
         return {}
     try:
-        return json.loads(HISTORY_PATH.read_text(encoding="utf-8"))
+        value = json.loads(path.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
     except (ValueError, OSError):
         return {}
 
 
+def _save_json(path: Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
+def _load() -> dict:
+    return _load_json(HISTORY_PATH)
+
+
+def _load_attempts() -> dict:
+    return _load_json(ATTEMPT_HISTORY_PATH)
+
+
 def _canonical_link(link: str | None) -> str:
-    """Normalize repository URLs so trailing slashes, .git and fragments do not bypass deduplication."""
-    if not link:
-        return ""
-    value = str(link).strip()
-    try:
-        parts = urlsplit(value)
-        if parts.scheme and parts.netloc:
-            path = parts.path.rstrip("/")
-            if path.lower().endswith(".git"):
-                path = path[:-4]
-            if parts.netloc.lower() in {"github.com", "www.github.com"}:
-                path = path.lower()
-            return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, "", ""))
-    except ValueError:
-        pass
-    return value.rstrip("/").casefold()
+    """Backward-compatible name retained for callers and existing history files."""
+    return canonical_source_url(link)
 
 
 def is_used(topic_key: str, link: str | None) -> bool:
     normalized = _canonical_link(link)
     if not normalized:
         return False
-    return any(_canonical_link(item.get("link")) == normalized for item in _load().get(topic_key, []))
+    history_items = _load().get(topic_key, [])
+    attempt_items = _load_attempts().get(topic_key, [])
+    return any(
+        _canonical_link(item.get("link")) == normalized
+        for item in [*history_items, *attempt_items]
+    )
+
+
+def _upsert_topic_record(path: Path, topic_key: str, link: str | None, title: str,
+                         *, status: str | None = None) -> None:
+    if not link and not title:
+        return
+    data = _load_json(path)
+    entries = data.setdefault(topic_key, [])
+    normalized = _canonical_link(link)
+    existing = next(
+        (item for item in entries
+         if normalized and _canonical_link(item.get("link")) == normalized),
+        None,
+    )
+    now = datetime.now().isoformat(timespec="seconds")
+    if existing is None:
+        existing = {"link": link, "title": title, "at": now}
+        entries.append(existing)
+    else:
+        existing["title"] = title or existing.get("title", "")
+        existing["updated_at"] = now
+    if status:
+        existing["status"] = status
+    _save_json(path, data)
 
 
 def mark_used(topic_key: str, link: str | None, title: str) -> None:
-    if not link:
-        return
-    data = _load()
-    entries = data.setdefault(topic_key, [])
-    normalized = _canonical_link(link)
-    if any(_canonical_link(item.get("link")) == normalized for item in entries):
-        return
-    entries.append({
-        "link": link, "title": title, "at": datetime.now().isoformat(timespec="seconds"),
-    })
-    HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    HISTORY_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    """Record a source after successful review/publication."""
+    _upsert_topic_record(HISTORY_PATH, topic_key, link, title, status="reviewed")
+
+
+def mark_attempted(topic_key: str, link: str | None, title: str,
+                   status: str = "in_progress") -> None:
+    """Record a source as soon as enough evidence has been fetched to write it."""
+    _upsert_topic_record(ATTEMPT_HISTORY_PATH, topic_key, link, title, status=status)
+
+
+def update_attempt_status(topic_key: str, link: str | None, title: str, status: str) -> None:
+    """Update the durable attempt ledger after rendering/review/translation."""
+    _upsert_topic_record(ATTEMPT_HISTORY_PATH, topic_key, link, title, status=status)
 
 
 def used_links(topic_key: str) -> set[str]:
-    """Return canonical source links already handled for a topic."""
+    """Return canonical links that were reviewed or already attempted."""
+    entries = [*_load().get(topic_key, []), *_load_attempts().get(topic_key, [])]
     return {
         _canonical_link(item.get("link"))
-        for item in _load().get(topic_key, [])
+        for item in entries
         if _canonical_link(item.get("link"))
     }
+
+
+def _frontmatter_value(content: str, key: str) -> str:
+    if not content.startswith("---"):
+        return ""
+    end = content.find("\n---", 3)
+    if end < 0:
+        return ""
+    match = re.search(r"(?m)^" + re.escape(key) + r":\s*(.*?)\s*$", content[3:end])
+    if not match:
+        return ""
+    value = match.group(1).strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+        value = value[1:-1]
+    return value.replace("\\\"", '"').replace("\\\\", "\\")
+
+
+def _expected_tags(topic_key: str) -> set[str]:
+    return {value.casefold().replace("-", "").replace(" ", "") for value in _TOPIC_TAGS.get(topic_key, {topic_key})}
+
+
+def _source_records_from_text(content: str, article_title: str) -> list[dict]:
+    records = []
+    for label, url in _SOURCE_LINK_RE.findall(content or ""):
+        lower = url.casefold()
+        is_question_source = (
+            "stackoverflow.com/questions/" in lower
+            or ("github.com/" in lower and "/issues/" in lower)
+        )
+        if is_question_source:
+            records.append({"title": label.strip(), "link": url})
+    if article_title:
+        records.append({"title": article_title})
+    return records
+
+
+def _published_records(topic_key: str) -> list[dict]:
+    """Read the configured blog targets locally; no network calls are made."""
+    records: list[dict] = []
+    expected = _expected_tags(topic_key)
+    seen_files: set[str] = set()
+
+    for target in PUBLISH_TARGETS:
+        roots = []
+        repo_path = Path(target["repo_path"])
+        posts_dir = repo_path / Path(target["posts_dir"])
+        if posts_dir.exists():
+            roots.append(posts_dir)
+        en_dir = target.get("en_posts_dir")
+        if en_dir:
+            english_dir = repo_path / Path(en_dir)
+            if english_dir.exists():
+                roots.append(english_dir)
+
+        for root in roots:
+            for path in root.rglob("*.mdx"):
+                if any(part in {".git", "node_modules", ".next"} for part in path.parts):
+                    continue
+                try:
+                    resolved = str(path.resolve())
+                    if resolved in seen_files:
+                        continue
+                    seen_files.add(resolved)
+                    content = path.read_text(encoding="utf-8")
+                except (OSError, UnicodeError):
+                    continue
+
+                tag = _frontmatter_value(content, "tag").casefold().replace("-", "").replace(" ", "")
+                if tag and tag not in expected:
+                    continue
+                if not tag:
+                    # If no tag exists, only trust an explicit category directory.
+                    parent_names = {part.casefold() for part in path.parts}
+                    expected_dirs = {
+                        "troubleshooting": {"troubleshooting"},
+                        "algorithm": {"algorithm"},
+                        "paper-review": {"paper", "paper-review"},
+                        "opensource": {"opensource", "open-source"},
+                    }.get(topic_key, set())
+                    if not (parent_names & expected_dirs):
+                        continue
+
+                article_title = _frontmatter_value(content, "title")
+                records.extend(_source_records_from_text(content, article_title))
+    return records
+
+
+def known_topics(topic_key: str) -> list[dict]:
+    """Collect already published, locally generated, reviewed, and attempted topics."""
+    records: list[dict] = []
+    records.extend(_load().get(topic_key, []))
+    records.extend(_load_attempts().get(topic_key, []))
+
+    local_dir = OUTPUT_DIR / topic_key
+    if local_dir.exists():
+        for meta_path in local_dir.glob("*.meta.json"):
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (ValueError, OSError):
+                continue
+            if meta.get("content_type") and meta.get("content_type") != topic_key:
+                continue
+            title = meta.get("chosen_candidate") or meta.get("title") or ""
+            link = meta.get("chosen_link")
+            records.append({"title": title, "link": link})
+            for source in meta.get("sources", []) or []:
+                if source.get("url"):
+                    records.append({"title": source.get("title") or title, "link": source["url"]})
+
+        # Older drafts may not have a meta JSON, so inspect their frontmatter too.
+        for mdx_path in local_dir.glob("*.mdx"):
+            if mdx_path.parent.name == "en":
+                continue
+            try:
+                content = mdx_path.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                continue
+            title = _frontmatter_value(content, "title")
+            records.extend(_source_records_from_text(content, title))
+
+    records.extend(_published_records(topic_key))
+    return records
+
+
+def filter_candidates(topic_key: str, candidates: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Remove exact-source and semantically duplicate candidates before Scout runs."""
+    existing = known_topics(topic_key)
+    accepted: list[dict] = []
+    skipped: list[dict] = []
+    used = used_links(topic_key)
+
+    for candidate in candidates:
+        title = str(candidate.get("title") or "").strip()
+        link = candidate.get("link")
+        canonical = _canonical_link(link)
+        if canonical and canonical in used:
+            skipped.append({"candidate": candidate, "reason": "이미 시도했거나 검수된 원문 링크"})
+            continue
+
+        duplicate = find_duplicate_topic(title, link, [*existing, *accepted])
+        if duplicate:
+            skipped.append({"candidate": candidate, "reason": duplicate["reason"],
+                            "matched_title": duplicate.get("title")})
+            continue
+
+        accepted.append({"title": title, "link": link})
+        # Keep the original candidate itself in the returned list.
+    # 'accepted' above is the topic index used to detect duplicates. Recover
+    # original candidates by their source URL so metadata is not lost.
+    accepted_links = {_canonical_link(item.get("link")) for item in accepted}
+    accepted_titles = {item.get("title") for item in accepted}
+    kept = [
+        candidate for candidate in candidates
+        if (_canonical_link(candidate.get("link")) in accepted_links
+            or (not candidate.get("link") and candidate.get("title") in accepted_titles))
+    ]
+    return kept, skipped
+
+
+def clear_attempt(topic_key: str, link: str) -> bool:
+    """Explicitly allow one failed source to be retried after a manual review."""
+    data = _load_attempts()
+    entries = data.get(topic_key, [])
+    normalized = _canonical_link(link)
+    updated = [item for item in entries if _canonical_link(item.get("link")) != normalized]
+    if len(updated) == len(entries):
+        return False
+    data[topic_key] = updated
+    _save_json(ATTEMPT_HISTORY_PATH, data)
+    return True
