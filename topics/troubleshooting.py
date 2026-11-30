@@ -28,7 +28,10 @@ MIN_ANSWER_CHARS = 80   # 답변 본문이 이보다 짧으면 해결 단서가 
 
 
 def _gather_candidates() -> list:
-    candidates = stackoverflow_seed_candidates(exclude_links=history.used_links(KEY))
+    candidates = stackoverflow_seed_candidates(
+        exclude_links=history.used_links(KEY),
+        existing_topics=history.known_topics(KEY),
+    )
     if TROUBLESHOOTING_USE_GITHUB:
         candidates += github_issue_common_errors(limit=5)
     return candidates
