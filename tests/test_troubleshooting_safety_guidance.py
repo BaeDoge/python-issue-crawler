@@ -7,7 +7,7 @@ from topics.troubleshooting import SPEC
 
 
 class TroubleshootingSafetyGuidanceTests(unittest.TestCase):
-    def test_windows_path_changes_distinguish_temporary_and_persistent_steps(self):
+    def test_system_changes_preserve_existing_values_and_explain_scope(self):
         guidance = " ".join(
             [
                 SPEC.reviewer_checklist,
@@ -17,7 +17,8 @@ class TroubleshootingSafetyGuidanceTests(unittest.TestCase):
         )
 
         self.assertIn("python -m pip", guidance)
-        self.assertIn("python -m pip", guidance)
+        self.assertIn("임시 세션", guidance)
+        self.assertIn("되돌리는 방법", guidance)
         self.assertIn("영구", guidance)
         self.assertIn("기존", guidance)
 
