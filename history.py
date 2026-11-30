@@ -247,7 +247,8 @@ def known_topics(topic_key: str) -> list[dict]:
 def filter_candidates(topic_key: str, candidates: list[dict]) -> tuple[list[dict], list[dict]]:
     """Remove exact-source and semantically duplicate candidates before Scout runs."""
     existing = known_topics(topic_key)
-    accepted: list[dict] = []
+    accepted_records: list[dict] = []
+    kept: list[dict] = []
     skipped: list[dict] = []
     used = used_links(topic_key)
 
@@ -259,23 +260,17 @@ def filter_candidates(topic_key: str, candidates: list[dict]) -> tuple[list[dict
             skipped.append({"candidate": candidate, "reason": "이미 시도했거나 검수된 원문 링크"})
             continue
 
-        duplicate = find_duplicate_topic(title, link, [*existing, *accepted])
+        duplicate = find_duplicate_topic(title, link, [*existing, *accepted_records])
         if duplicate:
             skipped.append({"candidate": candidate, "reason": duplicate["reason"],
                             "matched_title": duplicate.get("title")})
             continue
 
-        accepted.append({"title": title, "link": link})
-        # Keep the original candidate itself in the returned list.
-    # 'accepted' above is the topic index used to detect duplicates. Recover
-    # original candidates by their source URL so metadata is not lost.
-    accepted_links = {_canonical_link(item.get("link")) for item in accepted}
-    accepted_titles = {item.get("title") for item in accepted}
-    kept = [
-        candidate for candidate in candidates
-        if (_canonical_link(candidate.get("link")) in accepted_links
-            or (not candidate.get("link") and candidate.get("title") in accepted_titles))
-    ]
+        kept.append(candidate)
+        accepted_records.append({"title": title, "link": link})
+        if canonical:
+            used.add(canonical)
+
     return kept, skipped
 
 
