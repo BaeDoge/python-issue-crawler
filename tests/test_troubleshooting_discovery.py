@@ -76,6 +76,34 @@ class TroubleshootingDiscoveryTests(unittest.TestCase):
         ))
 
 
+    def test_broad_discovery_persists_and_rotates_page_cursors(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from urllib.parse import parse_qs, urlparse
+        import config
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(config, "OUTPUT_DIR", Path(temp_dir)), patch.object(
+                web, "_get_json", return_value={"items": []}
+            ) as get_json:
+                first_page, first = web._broad_discovery_page("activity")
+                second_page, second = web._broad_discovery_page("activity")
+
+            self.assertEqual((first_page, second_page), (1, 2))
+            self.assertEqual(first, [])
+            self.assertEqual(second, [])
+            first_query = parse_qs(urlparse(get_json.call_args_list[0].args[0]).query)
+            second_query = parse_qs(urlparse(get_json.call_args_list[1].args[0]).query)
+            self.assertEqual(first_query["pagesize"], ["100"])
+            self.assertEqual(first_query["page"], ["1"])
+            self.assertEqual(second_query["page"], ["2"])
+            state = json.loads(
+                (Path(temp_dir) / "troubleshooting_discovery_state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(state["activity"], 3)
+
+
     @patch.object(troubleshooting.net, "get_text")
     def test_pandas_topic_receives_current_official_cow_document(self, get_text):
         get_text.return_value = (
