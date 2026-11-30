@@ -88,7 +88,7 @@ class TroubleshootingDiscoveryTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(config, "OUTPUT_DIR", Path(temp_dir)), patch.object(
-                web, "_get_json", return_value={"items": []}
+                web, "_get_json", return_value={"items": [], "has_more": True}
             ) as get_json:
                 first_page, first = web._broad_discovery_page("activity")
                 second_page, second = web._broad_discovery_page("activity")
