@@ -249,6 +249,9 @@ def _broad_discovery_page(lane: str) -> tuple[int, list[dict] | None]:
     except (ValueError, OSError):
         state = {}
 
+    if state.get(f"{lane}_exhausted"):
+        return max(1, int(state.get(lane, 25) or 25)), []
+
     page = max(1, min(25, int(state.get(lane, 1) or 1)))
     params = {
         "order": "desc",
@@ -274,8 +277,14 @@ def _broad_discovery_page(lane: str) -> tuple[int, list[dict] | None]:
     if data is None or not isinstance(data.get("items"), list):
         return page, None
 
-    # Anonymous API access is capped at page 25. Rotate to page 1 after that.
-    state[lane] = 1 if page >= 25 else page + 1
+    # Stack Exchange documents page 25 as the anonymous-access ceiling.
+    # Do not wrap to page 1 after the end; that would repeatedly rediscover old topics.
+    has_more = bool(data.get("has_more", False))
+    if page >= 25 or not has_more:
+        state[f"{lane}_exhausted"] = True
+        state[lane] = page
+    else:
+        state[lane] = page + 1
     state_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = state_path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
