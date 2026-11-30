@@ -129,7 +129,7 @@ def _has_placeholder_function(tree: ast.AST) -> bool:
 def _python_fence_kind_issue(body: str) -> str | None:
     """Explain common cases where a non-code example was mislabeled as Python."""
     lines = (body or "").splitlines()
-    if any(re.match(r"^\s*(?:>>>|\.\.\.)\s?", line) for line in lines):
+    if any(re.match(r"^\s*(?:>>>[ \t]+|\.\.\.[ \t]+)", line) for line in lines):
         return (
             "대화형 REPL 프롬프트(>>>)가 실행 코드와 섞여 있습니다. "
             "복사 실행할 코드만 python 블록에 두고, 대화형 입력은 pycon, 결과/traceback은 text 블록으로 분리할 것."
