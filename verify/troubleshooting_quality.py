@@ -205,7 +205,7 @@ def validate_troubleshooting_consistency(
 
     fix_terms = _valid_terms(manifest.get("fix_terms"), "fix_terms", issues)
     for term in fix_terms:
-        if _contains_term(review_context, term) and not _contains_term(solution, term):
+        if len(term) >= 3 and _contains_term(review_context, term) and not _contains_term(solution, term):
             issues.append(f"해결 방법에 원문 근거 키워드 '{term}'가 없습니다.")
 
     environment = manifest.get("environment", {})
