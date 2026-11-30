@@ -6,6 +6,7 @@ from topics.troubleshooting import SPEC
 from topics._common import _deterministic_check
 from verify.troubleshooting_quality import (
     validate_troubleshooting_consistency, normalize_troubleshooting_manifest,
+    prepare_troubleshooting_manifest,
 )
 
 
@@ -82,7 +83,7 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
         raw, sections, context = make_draft(source_quote="This invented explanation is not in source evidence.")
         issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
-        self.assertTrue(any("실제 질문/답변/공식 문서 근거" in issue for issue in issues))
+        self.assertTrue(any("실제로 수집한 질문/답변/공식 문서" in issue for issue in issues))
 
     def test_rejects_invented_identifier_in_fix(self):
         raw, sections, context = make_draft(
@@ -103,15 +104,16 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
         raw, sections, context = make_draft(error_signature="IndexError")
         issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
-        self.assertTrue(any("현상 섹션에 원문 오류 서명" in issue for issue in issues))
+        self.assertTrue(any("현상 섹션에 원문에서 확인된 오류명" in issue for issue in issues))
 
-    def test_rejects_source_supported_cause_term_missing_from_explanation(self):
-        raw, sections, context = make_draft(cause_terms=["dictionary"])
-        sections["원인"] = "A lookup fails when a requested key is absent."
+    def test_allows_korean_explanation_of_source_supported_english_cause(self):
+        raw, sections, context = make_draft(cause_terms=["dictionary", "missing"])
+        sections["원인"] = "딕셔너리에서 요청한 키가 존재하지 않으면 조회에 실패합니다."
 
-        issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
-
-        self.assertTrue(any("원인 설명에 원문 근거 키워드 'dictionary'" in issue for issue in issues))
+        self.assertEqual(
+            validate_troubleshooting_consistency(raw, sections, review_context=context),
+            [],
+        )
 
     def test_rejects_source_supported_fix_term_missing_from_solution(self):
         raw, sections, context = make_draft(
