@@ -45,7 +45,7 @@ def build_writer_agent(
         if long_form else COMMON_GUARDRAILS
     )
     style_guardrails += (
-        "\\n\\n공통 이미지 작성 규칙: 본문에 임의의 Markdown 이미지 URL, HTML img, Figure/Media/ImageGrid 등 이미지 요소를 직접 만들지 말 것. "
+        "\n\n공통 이미지 작성 규칙: 본문에 임의의 Markdown 이미지 URL, HTML img, Figure/Media/ImageGrid 등 이미지 요소를 직접 만들지 말 것. "
         "이미지는 원본 출처에서 추출한 뒤 별도 비전 검수기가 실제 픽셀과 문맥의 직접 관련성을 승인한 경우에만 시스템이 삽입한다. "
         "시각적 설명이 필요하면 이미지 URL을 지어내지 말고 flow 코드 블록, 표, 또는 텍스트로 표현할 것."
     )
