@@ -247,9 +247,14 @@ def known_topics(topic_key: str) -> list[dict]:
     return records
 
 
-def filter_candidates(topic_key: str, candidates: list[dict]) -> tuple[list[dict], list[dict]]:
+def filter_candidates(
+    topic_key: str,
+    candidates: list[dict],
+    *,
+    existing_records: list[dict] | None = None,
+) -> tuple[list[dict], list[dict]]:
     """Remove exact-source and semantically duplicate candidates before Scout runs."""
-    existing = known_topics(topic_key)
+    existing = existing_records if existing_records is not None else known_topics(topic_key)
     accepted_records: list[dict] = []
     kept: list[dict] = []
     skipped: list[dict] = []
