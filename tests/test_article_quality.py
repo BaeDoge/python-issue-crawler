@@ -81,8 +81,8 @@ class ArticleProseQualityTests(unittest.TestCase):
         content = (
             "문서에서 다음 문법을 설명합니다: "
             + chr(96) + "![example](https://example.com/a.png)" + chr(96)
-            + "\\n"
-            + fence + "markdown\\n![example](https://example.com/a.png)\\n" + fence
+            + "\n"
+            + fence + "markdown\n![example](https://example.com/a.png)\n" + fence
         )
         self.assertEqual(validate_unreviewed_images(content), [])
 
