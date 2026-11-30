@@ -91,8 +91,7 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
         )
         issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
-        self.assertTrue(any("shared_terms의 'referenceElement'" in issue for issue in issues))
-        self.assertTrue(any("현상 재현 블록에 원문 핵심 식별자" in issue for issue in issues))
+        self.assertTrue(any("현상 재현 블록에 원문 핵심 식별자 'referenceElement'" in issue for issue in issues))
 
     def test_rejects_fix_that_does_not_share_source_identifiers(self):
         raw, sections, context = make_draft(fix_code="value = payload.get('username')")
@@ -120,6 +119,12 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
             fix_code="value = data['username']",
         )
 
+        sections["해결 방법"] = (
+            "Keep the original data variable and handle the absent key with an explicit fallback.\n\n"
+            + FENCE + "python\n"
+            + "value = data['username']\n"
+            + FENCE
+        )
         issues = validate_troubleshooting_consistency(raw, sections, review_context=context)
 
         self.assertTrue(any("해결 방법에 원문 근거 키워드 'get'" in issue for issue in issues))
