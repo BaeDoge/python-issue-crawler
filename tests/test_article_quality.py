@@ -37,6 +37,21 @@ class ArticleProseQualityTests(unittest.TestCase):
         })
         self.assertEqual(issues, [])
 
+    def test_rejects_manual_reference_heading_inside_article_section(self):
+        issues = validate_article_prose({
+            "실험 결과": "결과를 설명합니다.\n\n---\n**출처 및 참고 자료**\n- 논문 원문: https://example.org/paper"
+        })
+        self.assertEqual(len(issues), 1)
+        self.assertIn("수동 출처", issues[0])
+
+    def test_ignores_reference_words_in_normal_prose_and_code(self):
+        fence = chr(96) * 3
+        issues = validate_article_prose({
+            "한계": "참고 자료를 확인할 때는 원문 버전도 함께 살펴보는 것이 좋습니다.",
+            "예시": fence + "text\n**출처 및 참고 자료**\n" + fence,
+        })
+        self.assertEqual(issues, [])
+
     def test_ignores_different_paragraphs(self):
         issues = validate_article_prose({
             "원인": "딕셔너리는 해시 가능한 키를 이용해 값을 조회합니다.",

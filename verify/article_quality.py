@@ -10,6 +10,9 @@ from verify.code_blocks import mask_fenced_code_blocks
 _INLINE_CODE_RE = re.compile(r"(?<!\x60)\x60+[^\x60\n]*?\x60+(?!\x60)")
 _URL_RE = re.compile(r"https?://\S+")
 _TAG_RE = re.compile(r"</?([A-Za-z][A-Za-z0-9._:-]*)(?:\s+[^<>]*?)?\s*/?>")
+_SOURCE_LABEL_RE = re.compile(
+    r"(?im)^\s*(?:\*\*|__)\s*(?:출처(?:\s*및\s*참고(?:\s*자료|\s*문헌))?|참고(?:\s*자료|문헌)|sources|references)\s*(?:\*\*|__)\s*:?\s*$"
+)
 
 
 def _paragraph_key(value: str) -> str:
@@ -33,6 +36,11 @@ def validate_article_prose(sections: dict[str, str]) -> list[str]:
 
     for section, content in (sections or {}).items():
         prose = mask_fenced_code_blocks(content or "")
+        if _SOURCE_LABEL_RE.search(prose):
+            issues.append(
+                f"'{section}' 섹션 안에 별도 출처 목록 제목이 있습니다. "
+                "출처는 발행기가 자동으로 추가하므로 본문 안의 수동 출처 제목과 목록을 제거할 것."
+            )
         for index, paragraph in enumerate(re.split(r"\n\s*\n", prose), 1):
             key = _paragraph_key(paragraph)
             if len(key) < 100 or len(key.split()) < 12:
