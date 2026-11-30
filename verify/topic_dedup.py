@@ -60,6 +60,8 @@ def canonical_source_url(value: str | None) -> str:
         if not parts.scheme or not parts.netloc:
             return str(value).strip().rstrip("/").casefold()
         host = parts.netloc.casefold()
+        if host.startswith("www."):
+            host = host[4:]
         path = parts.path.rstrip("/")
         if host in {"stackoverflow.com", "www.stackoverflow.com"}:
             match = re.match(r"(/questions/\d+)", path, re.IGNORECASE)
