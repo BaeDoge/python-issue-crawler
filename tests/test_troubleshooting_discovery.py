@@ -11,13 +11,13 @@ class TroubleshootingDiscoveryTests(unittest.TestCase):
     @patch.object(web, "TROUBLESHOOTING_SEEDS_PER_RUN", 1)
     @patch.object(web, "TROUBLESHOOTING_PER_SEED", 1)
     @patch.object(web.random, "shuffle", lambda items: None)
-    @patch.object(web, "stackoverflow_common_errors", return_value=[])
+    @patch.object(web, "_broad_discovery_page", return_value=(1, []))
     @patch.object(web, "stackoverflow_for_seed")
     def test_searches_more_seeds_and_skips_history(self, search, _broad):
         search.side_effect = [
             [{"title": "Old topic", "link": "https://stackoverflow.com/questions/1/old"}],
-            [{"title": "New topic A", "link": "https://stackoverflow.com/questions/2/new-a"}],
-            [{"title": "New topic B", "link": "https://stackoverflow.com/questions/3/new-b"}],
+            [{"title": "Pandas DataFrame KeyError when selecting a missing column", "link": "https://stackoverflow.com/questions/2/new-a"}],
+            [{"title": "Flask request.json returns None for an empty body", "link": "https://stackoverflow.com/questions/3/new-b"}],
         ]
         results = web.stackoverflow_seed_candidates(
             exclude_links={"https://stackoverflow.com/questions/1/old"}
@@ -73,6 +73,9 @@ class TroubleshootingDiscoveryTests(unittest.TestCase):
         ))
         self.assertFalse(web._looks_like_python_problem_title(
             "Python release party announcement"
+        ))
+        self.assertFalse(web._looks_like_python_problem_title(
+            "How do I merge two dictionaries in one expression?"
         ))
 
 
