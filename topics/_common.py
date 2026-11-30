@@ -513,7 +513,10 @@ def _refine_with_retries(*, writer_agent, critic_agent, initial_prompt: str,
 
 def run_topic(spec: TopicSpec) -> dict:
     discovered_candidates = spec.gather_candidates()
-    candidates, duplicate_skips = history.filter_candidates(spec.key, discovered_candidates)
+    existing_topics = history.known_topics(spec.key)
+    candidates, duplicate_skips = history.filter_candidates(
+        spec.key, discovered_candidates, existing_records=existing_topics
+    )
     if duplicate_skips:
         print(
             f"[{spec.key}] 중복 후보 {len(duplicate_skips)}개를 제외했습니다. "
@@ -538,18 +541,42 @@ def run_topic(spec: TopicSpec) -> dict:
          for c in candidates],
         ensure_ascii=False,
     )
+    prior_titles = list(dict.fromkeys(
+        str(item.get("title") or "").strip()
+        for item in existing_topics
+        if str(item.get("title") or "").strip()
+    ))[-120:]
+    prior_titles_text = "\n".join(f"- {title}" for title in prior_titles) or "(기존 게시글 없음)"
     scout_task = Task(
         description=(
-            f"{spec.scout_criteria}\n\n후보 목록(JSON):\n{candidates_text}\n\n"
-            "가장 적합한 후보 하나를 골라, 그 후보의 title 필드 값을 '정확히 그대로' 출력해라. "
-            "다른 설명은 붙이지 말고 title 텍스트만 출력해라."
+            f"{spec.scout_criteria}\n\n"
+            f"후보 목록(JSON):\n{candidates_text}\n\n"
+            "이미 발행했거나 검수 보류한 기존 주제 목록:\n"
+            f"{prior_titles_text}\n\n"
+            "중복 판정은 제목 문자열이 아니라 실제로 다루는 오류 원인과 해결 문제를 기준으로 해라. "
+            "표현·언어·라이브러리 표기만 다른 동일 문제는 선택하지 말 것. "
+            "반대로 같은 라이브러리를 사용하더라도 오류와 해결 방법이 서로 다른 독립 주제라면 선택해도 된다. "
+            "후보가 기존 주제와 의미상 중복이면 다른 후보를 고르고, 고유 후보가 없으면 정확히 "
+            "NO_UNIQUE_CANDIDATE만 출력해라.\n\n"
+            "고유 후보 하나를 선택하면 해당 후보의 title 필드 값을 정확히 그대로 출력해라. "
+            "다른 설명은 붙이지 말 것."
         ),
         expected_output="후보 목록 중 하나의 title 값 그대로",
         agent=scout,
     )
     Crew(agents=[scout], tasks=[scout_task], process=Process.sequential, verbose=True).kickoff()
     chosen_raw = _strip_think(str(scout_task.output.raw))
-    chosen = next((c for c in candidates if c["title"] in chosen_raw or chosen_raw in c["title"]), candidates[0])
+    if "NO_UNIQUE_CANDIDATE" in chosen_raw.upper():
+        print(
+            f"[{spec.key}] Scout가 기존 게시글과 의미상 중복되지 않는 후보가 없다고 판단했습니다. "
+            "이번 실행은 중단합니다."
+        )
+        return {"ok": False, "reason": "all_candidates_duplicate", "duplicate_skips": len(duplicate_skips)}
+    chosen = next((c for c in candidates if c["title"] == chosen_raw.strip()), None)
+    if chosen is None:
+        # Deterministic URL/title deduplication already ran; only fall back within
+        # that filtered candidate pool if the Scout response format is malformed.
+        chosen = candidates[0]
 
     chosen, ctx = _pick_candidate_with_context(spec, candidates, chosen)
     if not chosen:
