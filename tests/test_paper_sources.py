@@ -46,6 +46,12 @@ class PaperSourceTests(unittest.TestCase):
         )
         self.assertFalse(
             _is_developer_focused(
+                "The Role of Generative Artificial Intelligence in Korean Language Learning: Applications, Challenges, and Instructional Strategies",
+                "This conceptual review focuses on Korean language education, instructional strategies, and language learning.",
+            )
+        )
+        self.assertFalse(
+            _is_developer_focused(
                 "Social network theory and civic participation",
                 "We study network effects in communities and public institutions.",
             )
