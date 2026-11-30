@@ -28,7 +28,8 @@ class ImagePublicationTests(unittest.TestCase):
             rendered = Path(result["path"]).read_text(encoding="utf-8")
         self.assertEqual(result["image_files"], [])
         self.assertEqual(result["image_refs"], [])
-        self.assertNotIn("![](", rendered)
+        self.assertNotIn("unreviewed.png", rendered)
+        self.assertNotIn("/blogs/", rendered)
 
     def test_approved_image_is_inserted_and_english_alt_is_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
