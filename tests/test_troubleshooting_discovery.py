@@ -11,13 +11,13 @@ class TroubleshootingDiscoveryTests(unittest.TestCase):
     @patch.object(web, "TROUBLESHOOTING_SEEDS_PER_RUN", 1)
     @patch.object(web, "TROUBLESHOOTING_PER_SEED", 1)
     @patch.object(web.random, "shuffle", lambda items: None)
-    @patch.object(web, "stackoverflow_common_errors", return_value=[])
+    @patch.object(web, "_broad_discovery_page", return_value=(1, []))
     @patch.object(web, "stackoverflow_for_seed")
     def test_searches_more_seeds_and_skips_history(self, search, _broad):
         search.side_effect = [
             [{"title": "Old topic", "link": "https://stackoverflow.com/questions/1/old"}],
-            [{"title": "New topic A", "link": "https://stackoverflow.com/questions/2/new-a"}],
-            [{"title": "New topic B", "link": "https://stackoverflow.com/questions/3/new-b"}],
+            [{"title": "Pandas DataFrame KeyError when selecting a missing column", "link": "https://stackoverflow.com/questions/2/new-a"}],
+            [{"title": "Flask request.json returns None for an empty body", "link": "https://stackoverflow.com/questions/3/new-b"}],
         ]
         results = web.stackoverflow_seed_candidates(
             exclude_links={"https://stackoverflow.com/questions/1/old"}
@@ -43,6 +43,68 @@ class TroubleshootingDiscoveryTests(unittest.TestCase):
         self.assertEqual(search.call_args_list[0].kwargs["min_score"], web.TROUBLESHOOTING_MIN_SCORE)
         self.assertEqual(search.call_args_list[1].kwargs["min_score"], max(0, min(5, web.TROUBLESHOOTING_MIN_SCORE)))
         self.assertTrue(search.call_args_list[1].kwargs["relaxed_title"])
+
+
+    @patch.object(web, "TROUBLESHOOTING_BROAD_LANES", ("votes",))
+    @patch.object(web, "TROUBLESHOOTING_TARGET_CANDIDATES", 2)
+    @patch.object(web, "TROUBLESHOOTING_MAX_SEED_QUERIES", 0)
+    @patch.object(web, "TROUBLESHOOTING_SEEDS", [])
+    @patch.object(web, "_broad_discovery_page")
+    def test_broad_discovery_adds_unseeded_python_questions(self, broad):
+        broad.return_value = (3, [
+            {
+                "title": "Why does a generator get exhausted after one iteration?",
+                "link": "https://stackoverflow.com/questions/901/generator-exhausted",
+                "source": "StackOverflow",
+            },
+            {
+                "title": "How do mutable default arguments cause shared state?",
+                "link": "https://stackoverflow.com/questions/902/mutable-defaults",
+                "source": "StackOverflow",
+            },
+        ])
+        results = web.stackoverflow_seed_candidates()
+        self.assertEqual(len(results), 2)
+        self.assertEqual(broad.call_args.args[0], "votes")
+
+    def test_problem_title_filter_includes_behavior_questions(self):
+        self.assertTrue(web._looks_like_python_problem_title(
+            "Why does a generator get exhausted after one iteration?"
+        ))
+        self.assertFalse(web._looks_like_python_problem_title(
+            "Python release party announcement"
+        ))
+        self.assertFalse(web._looks_like_python_problem_title(
+            "How do I merge two dictionaries in one expression?"
+        ))
+
+
+    def test_broad_discovery_persists_and_rotates_page_cursors(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from urllib.parse import parse_qs, urlparse
+        import config
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(config, "OUTPUT_DIR", Path(temp_dir)), patch.object(
+                web, "_get_json", return_value={"items": [], "has_more": True}
+            ) as get_json:
+                first_page, first = web._broad_discovery_page("activity")
+                second_page, second = web._broad_discovery_page("activity")
+
+            self.assertEqual((first_page, second_page), (1, 2))
+            self.assertEqual(first, [])
+            self.assertEqual(second, [])
+            first_query = parse_qs(urlparse(get_json.call_args_list[0].args[0]).query)
+            second_query = parse_qs(urlparse(get_json.call_args_list[1].args[0]).query)
+            self.assertEqual(first_query["pagesize"], ["100"])
+            self.assertEqual(first_query["page"], ["1"])
+            self.assertEqual(second_query["page"], ["2"])
+            state = json.loads(
+                (Path(temp_dir) / "troubleshooting_discovery_state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(state["activity"], 3)
 
 
     @patch.object(troubleshooting.net, "get_text")

@@ -90,6 +90,69 @@ def normalize_topic_title(title: str) -> tuple[str, set[str]]:
     return normalized, tokens
 
 
+def find_related_topics(
+    title: str,
+    existing: list[dict],
+    *,
+    context: str = "",
+    limit: int = 2,
+) -> list[dict]:
+    """Retrieve a bounded set of likely prior topics for semantic Scout review.
+
+    Retrieval uses candidate question text and prior MDX symptom/cause/solution
+    summaries. It is only a prompt hint, never an automatic duplicate verdict.
+    """
+    if limit <= 0:
+        return []
+    candidate_title_norm, candidate_title_tokens = normalize_topic_title(title)
+    candidate_context_norm, candidate_context_tokens = normalize_topic_title(context)
+    candidate_tokens = candidate_title_tokens | candidate_context_tokens
+    candidate_norm = " ".join(sorted(candidate_tokens))
+    if not candidate_tokens:
+        return []
+
+    ranked: list[tuple[float, dict]] = []
+    seen: set[str] = set()
+    for record in existing:
+        old_title = str(record.get("title") or record.get("candidate_title") or "").strip()
+        old_context = str(record.get("topic_context") or "")
+        if not old_title:
+            continue
+        old_title_norm, old_title_tokens = normalize_topic_title(old_title)
+        old_context_norm, old_context_tokens = normalize_topic_title(old_context)
+        old_tokens = old_title_tokens | old_context_tokens
+        old_norm = " ".join(sorted(old_tokens))
+        if not old_norm or old_norm == candidate_norm:
+            continue
+
+        identity = old_title_norm or old_norm
+        if identity in seen:
+            continue
+        seen.add(identity)
+
+        common = candidate_tokens & old_tokens
+        union = candidate_tokens | old_tokens
+        jaccard = len(common) / len(union) if union else 0.0
+        containment = len(common) / min(len(candidate_tokens), len(old_tokens)) if common else 0.0
+        title_ratio = SequenceMatcher(None, candidate_title_norm, old_title_norm).ratio()
+        context_jaccard = (
+            len(candidate_context_tokens & old_context_tokens)
+            / len(candidate_context_tokens | old_context_tokens)
+            if candidate_context_tokens and old_context_tokens else 0.0
+        )
+        # Content overlap helps retrieve equivalent issues with different titles.
+        score = max(title_ratio, jaccard * 0.85, containment * 0.55, context_jaccard)
+        if common or title_ratio >= 0.12:
+            ranked.append((score, {
+                "title": old_title,
+                "topic_context": old_context[:240],
+                "score": round(score, 3),
+            }))
+
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    return [record for _, record in ranked[:limit]]
+
+
 def find_duplicate_topic(
     title: str,
     source_url: str | None,

@@ -118,5 +118,34 @@ class TopicHistoryTests(unittest.TestCase):
         self.assertFalse(history.is_used("troubleshooting", link))
 
 
+    def test_published_article_context_extracts_cause_and_solution(self):
+        fence = chr(96) * 3
+        mdx = "\n".join([
+            "---",
+            'title: "Generator exhaustion"',
+            'tag: "Troubleshooting"',
+            "---",
+            "## 현상",
+            "",
+            "A generator can only be consumed once.",
+            "## 원인",
+            "",
+            "The iterator state advances and becomes exhausted after iteration.",
+            fence + "python",
+            "next(items)",
+            fence,
+            "## 해결 방법",
+            "",
+            "Create a new generator or materialize values when reuse is required.",
+            "## 출처",
+            "",
+            "- Example: https://stackoverflow.com/questions/12/demo",
+        ])
+        context = history._topic_context_from_mdx(mdx)
+        self.assertIn("iterator state advances", context)
+        self.assertIn("Create a new generator", context)
+        self.assertNotIn("next(items)", context)
+
+
 if __name__ == "__main__":
     unittest.main()

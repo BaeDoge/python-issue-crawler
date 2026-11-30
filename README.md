@@ -253,14 +253,21 @@ The runner executes each selected code block in a separate Python child process 
 
 ## Troubleshooting consistency checks
 
-Troubleshooting notes include one hidden TROUBLESHOOTING_CHECKS JSON comment before the first section heading. It is consumed by the quality gate and is not copied into the published MDX.
+The application derives source evidence and error anchors from the retrieved question, accepted answer, and any official documentation. The Writer does not need to invent a hidden validation manifest or repeat source metadata in a special JSON comment.
 
-The manifest ties together:
-- source_quote: an exact, whitespace-normalized excerpt of at least 24 characters from the supplied question, accepted answer, or official documentation.
-- error_signature: the error class/message present in both the source evidence and the Symptom section.
-- reproduction_block_index and fix_block_index: zero-based indexes of the fenced blocks in the Symptom and Solution sections.
-- shared_terms: 1–3 original identifiers/command tokens that must appear in the source quote, reproduction block, and fix block.
-- cause_terms and fix_terms: technical anchors that must appear in both the supplied source context and the Cause/Solution sections.
-- environment: optional package/runtime version claims; each must be supported by the fetched source context and stated in the article.
+- The reproduction and correction must address the same reported problem.
+- Executable Python blocks are checked separately from REPL sessions, tracebacks, output, and diagrams.
+- Current-version claims must be supported by current official documentation when behavior may have changed.
+- The reviewer checks technical cause-and-fix consistency; harmless wording, identifier changes, and optional presentation differences are not standalone failure reasons.
 
 The English translation validator also checks that inline code, version strings, exception names, and command-line flags are preserved. This is a traceability guard, not a semantic proof that every possible environment is fixed; the reviewer still checks whether the repair actually addresses the reported cause.
+
+## Troubleshooting discovery and duplicate prevention
+
+- Troubleshooting discovery starts with targeted Python error seeds, then broadens to Stack Overflow's accepted-answer Python question corpus sorted by votes, recent activity, and creation date.
+- Broad searches request up to 100 items per page and keep per-sort page cursors in output_files/troubleshooting_discovery_state.json. Failed or duplicate-only pages are not treated as global topic exhaustion; later runs continue with another page.
+- Local history and published Korean/English MDX files are checked before the Scout call. The entire history is never appended to the prompt.
+- For each candidate, Scout receives only a bounded set of up to two likely related past topics. Retrieval uses the candidate question excerpt and compact symptom/cause/solution text extracted from existing MDX. These are comparison hints, not automatic duplicate verdicts.
+- Exact source links and strong title duplicates are blocked deterministically. Meaning-level comparison is then limited to the small related-topic set, so different errors in the same library can still be selected.
+- Stack Overflow is the primary troubleshooting discovery source in the current pipeline. The internet as a whole is not exhausted; adding new primary sources such as GitHub issues with confirmed fixes or official issue trackers is a separate source integration.
+
