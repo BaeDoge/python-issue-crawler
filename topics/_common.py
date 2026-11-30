@@ -512,11 +512,25 @@ def _refine_with_retries(*, writer_agent, critic_agent, initial_prompt: str,
             "review_error": review_error_seen or bool(best_result.get("review_error"))}
 
 def run_topic(spec: TopicSpec) -> dict:
-    candidates = [c for c in spec.gather_candidates() if not history.is_used(spec.key, c.get("link"))]
+    discovered_candidates = spec.gather_candidates()
+    candidates, duplicate_skips = history.filter_candidates(spec.key, discovered_candidates)
+    if duplicate_skips:
+        print(
+            f"[{spec.key}] 중복 후보 {len(duplicate_skips)}개를 제외했습니다. "
+            "기존 발행 글, 보류 초안, 이전 실행 이력을 함께 비교했습니다."
+        )
+        for item in duplicate_skips[:8]:
+            title = (item.get("candidate") or {}).get("title", "")
+            matched = item.get("matched_title")
+            suffix = f" (기존 주제: {matched})" if matched else ""
+            print(f"  - {title}: {item['reason']}{suffix}")
     if not candidates:
-        print(f"⚠️ [{spec.label}] 새로 다룰 후보가 없습니다 (소스 접속 실패이거나 이미 모두 다룬 소재). "
-              "네트워크/소스 설정을 확인하거나, 다시 쓰고 싶은 소재는 output_files/history.json에서 지워주세요.")
-        return {"ok": False, "reason": "no_candidates"}
+        reason = "all_candidates_duplicate" if discovered_candidates else "no_candidates"
+        print(
+            f"⚠️ [{spec.label}] 새로 작성할 수 있는 고유 후보가 없습니다. "
+            "동일 주제를 반복 생성하지 않도록 이번 실행은 중단합니다."
+        )
+        return {"ok": False, "reason": reason, "duplicate_skips": len(duplicate_skips)}
 
     scout = build_scout_agent(judging_criteria=spec.scout_criteria)
     candidates_text = json.dumps(
@@ -542,6 +556,7 @@ def run_topic(spec: TopicSpec) -> dict:
         print(f"⚠️ [{spec.label}] 어떤 후보도 상세 자료를 가져오지 못했습니다. 소스 접속/스크래핑 설정을 확인해주세요.")
         return {"ok": False, "reason": "no_context"}
 
+    history.mark_attempted(spec.key, chosen.get("link"), chosen["title"], status="drafting")
     context_text = ctx["context_text"]
     sources = ctx.get("sources") or ([{"platform": spec.label, "title": chosen["title"], "url": ctx["source_url"],
                                        "author": None}] if ctx.get("source_url") else [])
@@ -643,6 +658,7 @@ def run_topic(spec: TopicSpec) -> dict:
     if not data or not any(data["sections"].values()):
         print(f"⚠️ [{spec.label}] Writer가 형식에 맞는 글을 끝내 만들지 못해서 파일을 저장하지 않았습니다 "
               "(이 소재는 이력에 기록하지 않아 다음에 다시 시도할 수 있습니다). 위 로그 파일을 확인해주세요.")
+        history.update_attempt_status(spec.key, chosen.get("link"), chosen["title"], "writer_failed")
         return {"ok": False, "reason": "writer_failed", "chosen": chosen["title"]}
 
     refine_meta = {
@@ -730,11 +746,18 @@ def run_topic(spec: TopicSpec) -> dict:
 
     if wants_english and not en_path:
         print(
-            f"[{spec.key}] 영문판이 준비되지 않아 '{chosen['title']}'을 작성 이력에 기록하지 않습니다. "
-            "번역 문제를 해결한 뒤 같은 후보를 다시 시도할 수 있습니다."
+            f"[{spec.key}] 영문판이 준비되지 않아 '{chosen['title']}'의 발행을 보류합니다. "
+            "같은 소재가 다음 자동 실행에서 반복 선택되지 않도록 시도 이력에 보존합니다."
         )
-    else:
+        status = "review_failed" if not result["passed"] else "english_translation_failed"
+    elif result["passed"]:
         history.mark_used(spec.key, chosen.get("link"), chosen["title"])
+        status = "review_passed"
+    else:
+        status = "review_failed"
+
+    history.update_attempt_status(spec.key, chosen.get("link"), chosen["title"], status)
+    print(f"시도 이력: {status}")
 
     print(f"\n저장됨: {rendered['path']}")
     if result.get("attempts", 1) > 1:
