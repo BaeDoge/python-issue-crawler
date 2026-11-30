@@ -37,7 +37,7 @@ from verify.troubleshooting_quality import (
 from verify.algorithm_runtime import validate_and_run_algorithm_tests
 from verify.repository_paths import find_unverified_repository_paths as _find_unverified_repository_paths
 from verify.mdx import validate_mdx_markup
-from verify.article_quality import validate_article_prose
+from verify.article_quality import validate_article_prose, validate_unreviewed_images
 from topics.note_format import parse_note_text
 from output.note import render_note, render_note_en
 from topics.translate import translate_note
@@ -330,6 +330,7 @@ def _deterministic_check(
 
         issues.extend(validate_mdx_markup(draft_raw, allowed_components=MDX_ALLOWED_COMPONENTS))
         issues.extend(validate_article_prose(sections))
+        issues.extend(validate_unreviewed_images(draft_raw))
 
         all_text = title + " " + (data.get("summary", "") or "") + " " + json.dumps(sections, ensure_ascii=False)
         body_chars = sum(len((content or "").strip()) for _, content in section_items)
