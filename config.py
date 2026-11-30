@@ -75,7 +75,18 @@ QUALITY_ATTEMPTS = max(1, int(os.getenv("QUALITY_ATTEMPTS", "3")))
 MDX_ALLOWED_COMPONENTS = frozenset(
     item.strip() for item in os.getenv("MDX_ALLOWED_COMPONENTS", "").split(",") if item.strip()
 )
-llm_writer = _omni_llm(WRITER_MODEL, temperature=0.35, max_tokens=WRITER_MAX_TOKENS)
+# Qwen3.6 thinking-mode settings for technical writing: balanced creativity with coding precision.
+# Values can be overridden per environment when a different writer model is routed.
+WRITER_TEMPERATURE = float(os.getenv("OMNIROUTE_WRITER_TEMPERATURE", "0.6"))
+WRITER_TOP_P = float(os.getenv("OMNIROUTE_WRITER_TOP_P", "0.95"))
+WRITER_PRESENCE_PENALTY = float(os.getenv("OMNIROUTE_WRITER_PRESENCE_PENALTY", "0.0"))
+llm_writer = _omni_llm(
+    WRITER_MODEL,
+    temperature=WRITER_TEMPERATURE,
+    top_p=WRITER_TOP_P,
+    presence_penalty=WRITER_PRESENCE_PENALTY,
+    max_tokens=WRITER_MAX_TOKENS,
+)
 # English translation uses the writer model with a lower temperature; it is only called when an English target is configured.
 llm_translator = _omni_llm(WRITER_MODEL, temperature=0.2, max_tokens=WRITER_MAX_TOKENS)
 # More room prevents a thinking model from truncating structured review JSON after spending tokens on reasoning.
