@@ -100,17 +100,16 @@ class TopicHistoryTests(unittest.TestCase):
         }])
         with patcher:
             known = history.known_topics("troubleshooting")
+            titles = {item.get("title") for item in known}
+            self.assertIn("[트러블슈팅] Python list.sort() NoneType 오류", titles)
+            self.assertIn("Python list sort returns None", titles)
 
-        titles = {item.get("title") for item in known}
-        self.assertIn("[트러블슈팅] Python list.sort() NoneType 오류", titles)
-        self.assertIn("Python list sort returns None", titles)
-
-        kept, skipped = history.filter_candidates("troubleshooting", [{
-            "title": "Python 리스트 정렬 결과 NoneType 에러",
-            "link": "https://stackoverflow.com/questions/23/another",
-        }])
-        self.assertEqual(kept, [])
-        self.assertEqual(len(skipped), 1)
+            kept, skipped = history.filter_candidates("troubleshooting", [{
+                "title": "Python 리스트 정렬 결과 NoneType 에러",
+                "link": "https://stackoverflow.com/questions/23/another",
+            }])
+            self.assertEqual(kept, [])
+            self.assertEqual(len(skipped), 1)
 
     def test_clear_attempt_allows_manual_retry(self):
         link = "https://stackoverflow.com/questions/123/example"
