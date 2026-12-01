@@ -198,5 +198,26 @@ class TroubleshootingDiscoveryTests(unittest.TestCase):
         self.assertEqual(result["reason"], "generic_howto_without_observed_problem")
 
 
+    @patch.object(troubleshooting, "stackoverflow_answer_detail")
+    def test_build_context_skips_generic_howto_before_fetching_answer(self, answer_detail):
+        chosen = {
+            "title": "How do I make a flat list out of a list of lists?",
+            "link": "https://stackoverflow.com/questions/952914/how-do-i-make-a-flat-list-out-of-a-list-of-lists",
+            "body_excerpt": (
+                "I have a list containing several lists and want to combine "
+                "the elements into one list."
+            ),
+            "author": "question author",
+        }
+        result = troubleshooting._build_context(chosen)
+        self.assertEqual(result["context_text"], "")
+        self.assertFalse(result["topic_eligibility"]["eligible"])
+        self.assertEqual(
+            result["topic_eligibility"]["reason"],
+            "generic_howto_without_observed_problem",
+        )
+        answer_detail.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
