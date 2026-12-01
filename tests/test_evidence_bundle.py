@@ -107,6 +107,8 @@ class EvidenceBundleTests(unittest.TestCase):
         self.assertTrue(manifest["writer_verifier_shared"])
         self.assertEqual(manifest["source_count"], 1)
         self.assertEqual(manifest["context_chars"], len(first.shared_context))
+        self.assertEqual(manifest["deterministic_context_chars"], 0)
+        self.assertEqual(manifest["deterministic_context_sha256"], first.deterministic_context_sha256)
 
     def test_distinct_review_context_is_not_silently_dropped(self):
         bundle = EvidenceBundle.from_context(
@@ -165,6 +167,27 @@ class EvidenceBundleTests(unittest.TestCase):
         self.assertTrue(manifest["context_truncated"])
         self.assertEqual(manifest["prompt_text_chars"], len(prompt_text))
         self.assertEqual(manifest["prompt_text_sha256"], bundle.prompt_text_sha256)
+
+
+    def test_deterministic_validator_context_is_tracked_separately(self):
+        bundle = EvidenceBundle.from_context(
+            topic_key="troubleshooting",
+            topic_title="Example error",
+            context={
+                "context_text": "Writer and Verifier shared source excerpts.",
+                "review_context": "Narrow primary evidence used by deterministic checks.",
+                "sources": [],
+            },
+        )
+        manifest = bundle.to_manifest()
+        self.assertEqual(
+            manifest["deterministic_context_chars"],
+            len("Narrow primary evidence used by deterministic checks."),
+        )
+        self.assertNotEqual(
+            manifest["deterministic_context_sha256"],
+            manifest["context_sha256"],
+        )
 
 
 if __name__ == "__main__":
