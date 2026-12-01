@@ -216,6 +216,7 @@ class TroubleshootingDiscoveryTests(unittest.TestCase):
             result["topic_eligibility"]["reason"],
             "generic_howto_without_observed_problem",
         )
+        self.assertNotIn("evidence_excerpt", result["topic_eligibility"])
         answer_detail.assert_not_called()
 
 
