@@ -29,6 +29,32 @@ def _paragraph_key(value: str) -> str:
     return " ".join(prose.split())
 
 
+def validate_korean_polite_style(value: str) -> list[str]:
+    """Reject Korean plain-style sentence endings in generated article prose."""
+    prose = mask_fenced_code_blocks(value or "")
+    prose = re.sub(r"\{\/\*[\s\S]*?\*\/\}", " ", prose)
+    prose = re.sub(r"<!--.*?-->", " ", prose, flags=re.DOTALL)
+    prose = _INLINE_CODE_RE.sub(" ", prose)
+    prose = _URL_RE.sub(" ", prose)
+    prose = _TAG_RE.sub(" ", prose)
+    prose = re.sub(r"(?m)^\s{0,3}(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)", "", prose)
+
+    # '-습니다/-입니다' ends in '니다' and is intentionally excluded.
+    plain_ending = re.compile(r"(?<!니)다\s*[.!?。]?$")
+    issues = []
+    sentences = re.split(r"(?<=[.!?。])\s+|\n+", prose)
+    for sentence in sentences:
+        cleaned = sentence.strip().strip("*_~")
+        if cleaned and plain_ending.search(cleaned):
+            issues.append(
+                "한국어 문체가 존댓말로 통일되지 않았습니다. "
+                f"문장 끝을 '-습니다/-입니다'체로 수정할 것: …{cleaned[-70:]}"
+            )
+            if len(issues) >= 8:
+                break
+    return issues
+
+
 def validate_article_prose(sections: dict[str, str]) -> list[str]:
     """Reject exact repeated substantial prose paragraphs across sections."""
     seen: dict[str, tuple[str, int]] = {}
