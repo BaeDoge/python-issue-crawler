@@ -34,6 +34,8 @@ from sources.registry import (
     TROUBLESHOOTING_BROAD_LANES,
 )
 
+from verify.troubleshooting_eligibility import evaluate_troubleshooting_topic
+
 
 def _get_json(url: str, headers: dict | None = None, timeout: int = 12):
     """실패하면 원인을 화면에 출력하고 None (sources/net.py 참고)."""
@@ -88,6 +90,11 @@ def github_issue_common_errors(limit: int = 6) -> list:
         if (item.get("user") or {}).get("type") == "Bot":
             continue
         raw_body = item.get("body") or ""
+        eligibility = evaluate_troubleshooting_topic(
+            item.get("title", ""), raw_body, source_type="GitHubIssue"
+        )
+        if not eligibility["eligible"]:
+            continue
         out.append({
             "source": "GitHubIssue",
             "title": item.get("title", ""),
@@ -95,6 +102,7 @@ def github_issue_common_errors(limit: int = 6) -> list:
             "link": item.get("html_url"),
             "body_excerpt": raw_body[:1200],  # LLM 컨텍스트용 (에러 원문이 잘리지 않을 정도로)
             "raw_body": raw_body,              # 이미지 추출용 (원문 그대로)
+            "topic_eligibility": eligibility,
             "author": (item.get("user") or {}).get("login"),
             "meta": "{} · {} · {}".format(
                 (item.get("repository_url") or "").split("/repos/")[-1] or "repo?",
@@ -126,13 +134,20 @@ def stackoverflow_common_errors(limit: int = 6) -> list:
         if not item.get("title"):
             continue
         raw_body = item.get("body") or ""  # StackExchange filter=withbody는 HTML로 줌
+        body_text = _strip_html(raw_body)
+        eligibility = evaluate_troubleshooting_topic(
+            item.get("title", ""), body_text, source_type="StackOverflow"
+        )
+        if not eligibility["eligible"]:
+            continue
         out.append({
             "source": "StackOverflow",
             "title": item.get("title", ""),
             "signal": f"👀{item.get('view_count', 0)}",
             "link": item.get("link"),
-            "body_excerpt": _strip_html(raw_body)[:1200],
+            "body_excerpt": body_text[:1200],
             "raw_body": raw_body,
+            "topic_eligibility": eligibility,
             "author": (item.get("owner") or {}).get("display_name"),
             "meta": "StackOverflow · {} · score {}".format(
                 datetime.datetime.fromtimestamp(item.get("creation_date", 0)).year if item.get("creation_date") else "연도?",
@@ -179,14 +194,21 @@ def stackoverflow_for_seed(seed: str, limit: int = 4, min_score: int | None = No
         if len(out) >= limit:
             break
         raw_body = item.get("body") or ""
+        body_text = _strip_html(raw_body)
+        eligibility = evaluate_troubleshooting_topic(
+            title, body_text, source_type="StackOverflow"
+        )
+        if not eligibility["eligible"]:
+            continue
         year = datetime.datetime.fromtimestamp(item["creation_date"]).year if item.get("creation_date") else "연도?"
         out.append({
             "source": "StackOverflow",
             "title": title,
             "signal": f"👍{item.get('score', '?')} 👀{item.get('view_count', 0)}",
             "link": item.get("link"),
-            "body_excerpt": _strip_html(raw_body)[:1500],
+            "body_excerpt": body_text[:1500],
             "raw_body": raw_body,
+            "topic_eligibility": eligibility,
             "author": _unescape((item.get("owner") or {}).get("display_name")),
             "meta": f"StackOverflow · {year} · score {item.get('score', '?')} · seed: {seed}",
             "seed": seed,
@@ -207,31 +229,8 @@ def _looks_like_python_error_title(title: str) -> bool:
 
 
 def _looks_like_python_problem_title(title: str, body: str = "") -> bool:
-    """Keep both explicit exceptions and common Python behavior pitfalls."""
-    lower = (title or "").casefold()
-    title_signals = (
-        "error", "exception", "warning", "cannot import", "no module named",
-        "not callable", "not subscriptable", "not iterable", "has no attribute",
-        "list index out of range", "keyerror", "typeerror", "valueerror",
-        "attributeerror", "importerror", "modulenotfounderror", "syntaxerror",
-        "indentationerror", "unboundlocalerror", "unicode", "settingwithcopy",
-        "why does", "why is", "why do", "doesn't work",
-        "does not work", "not working", "unexpected", "fail", "failure",
-        "mutable", "default argument", "shallow copy", "deep copy", "generator",
-        "iterator", "iteration", "dictionary", "counter", "recursion", "scope",
-        "async", "await", "deadlock", "thread", "process", "encoding", "import",
-        "hash", "sort", "sorting", "memory", "performance", "path", "pip",
-    )
-    if any(signal in lower for signal in title_signals):
-        return True
-    body_lower = (body or "").casefold()
-    trouble_in_body = any(signal in body_lower for signal in (
-        "traceback", "exception", "runtimeerror", "typeerror", "valueerror",
-        "attributeerror", "modulenotfounderror", "unexpected behavior",
-        "unexpected behaviour", "does not work", "not working", "doesn't work",
-        "error", "failure", "failed", "problem", "issue", "incorrect result",
-    ))
-    return trouble_in_body
+    """Compatibility wrapper: a troubleshooting candidate needs an observable problem."""
+    return bool(evaluate_troubleshooting_topic(title, body).get("eligible"))
 
 
 def _broad_discovery_page(lane: str) -> tuple[int, list[dict] | None]:
@@ -300,7 +299,10 @@ def _broad_discovery_page(lane: str) -> tuple[int, list[dict] | None]:
         title = _unescape(item.get("title", ""))
         body = item.get("body") or ""
         body_text = _strip_html(body)
-        if not title or not _looks_like_python_problem_title(title, body_text):
+        eligibility = evaluate_troubleshooting_topic(
+            title, body_text, source_type="StackOverflow"
+        )
+        if not title or not eligibility["eligible"]:
             continue
         score = int(item.get("score") or 0)
         if lane != "votes" and score < 2:
@@ -319,6 +321,7 @@ def _broad_discovery_page(lane: str) -> tuple[int, list[dict] | None]:
             "author": _unescape((item.get("owner") or {}).get("display_name")),
             "meta": f"StackOverflow · {year} · score {score} · tags: {', '.join(tags[:6])} · broad:{lane}:page{page}",
             "seed": f"broad:{lane}",
+            "topic_eligibility": eligibility,
             "accepted_answer_id": item.get("accepted_answer_id"),
         })
     return page, candidates

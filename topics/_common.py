@@ -558,6 +558,7 @@ def run_topic(spec: TopicSpec) -> dict:
         scout_candidates.append({
             "title": candidate["title"],
             "problem_excerpt": str(candidate.get("body_excerpt") or "")[:360],
+            "issue_signals": (candidate.get("topic_eligibility") or {}).get("signals", []),
             "signal": candidate.get("signal"),
             "source": candidate.get("source"),
             "meta": candidate.get("meta"),
@@ -573,7 +574,9 @@ def run_topic(spec: TopicSpec) -> dict:
             "중복 판정하지 말 것. 실제 오류 원인과 해결 방법이 같은지 비교해라. "
             "기존 주제 전체 목록은 프롬프트에 넣지 않는다. 중복 여부가 명확한 후보는 선택하지 말고, "
             "서로 다른 문제인 후보는 같은 라이브러리를 사용해도 선택할 수 있다. "
-            "후보가 모두 중복이면 정확히 NO_UNIQUE_CANDIDATE만 출력해라.\n\n"
+            "후보가 모두 중복이면 정확히 NO_UNIQUE_CANDIDATE만 출력해라. "
+            "트러블슈팅 후보의 issue_signals는 원문 질문/이슈에서 확인된 문제 단서다. "
+            "단서가 약하거나 제목/본문이 단순 사용법 질문에 가까우면 선택하지 말 것.\n\n"
             "고유 후보 하나를 선택하면 해당 후보의 title 필드 값을 정확히 그대로 출력해라. "
             "다른 설명은 붙이지 말 것."
         ),
@@ -728,6 +731,7 @@ def run_topic(spec: TopicSpec) -> dict:
         "chosen_candidate": chosen["title"],
         "chosen_link": chosen.get("link"),
         "image_audit": ctx.get("image_audit", []),
+        "topic_eligibility": ctx.get("topic_eligibility", {}),
         "evidence_bundle": evidence_bundle.to_manifest(),
     }
 

@@ -75,6 +75,9 @@ class TroubleshootingDiscoveryTests(unittest.TestCase):
             "Python release party announcement"
         ))
         self.assertFalse(web._looks_like_python_problem_title(
+            "How do I make a flat list out of a list of lists?"
+        ))
+        self.assertFalse(web._looks_like_python_problem_title(
             "How do I merge two dictionaries in one expression?"
         ))
 
@@ -181,6 +184,40 @@ class TroubleshootingDiscoveryTests(unittest.TestCase):
         self.assertIn("채택 답변/해결 코멘트", result["review_context"])
         self.assertIn("Copy-on-Write was first introduced", result["review_context"])
         self.assertTrue(any(src["platform"] == "pandas 공식 문서" for src in result["sources"]))
+
+
+    def test_broad_discovery_rejects_generic_list_flattening_howto(self):
+        from verify.troubleshooting_eligibility import evaluate_troubleshooting_topic
+
+        result = evaluate_troubleshooting_topic(
+            "How do I make a flat list out of a list of lists?",
+            "I have a list containing several lists and want to combine the elements into one list.",
+            source_type="StackOverflow",
+        )
+        self.assertFalse(result["eligible"])
+        self.assertEqual(result["reason"], "generic_howto_without_observed_problem")
+
+
+    @patch.object(troubleshooting, "stackoverflow_answer_detail")
+    def test_build_context_skips_generic_howto_before_fetching_answer(self, answer_detail):
+        chosen = {
+            "title": "How do I make a flat list out of a list of lists?",
+            "link": "https://stackoverflow.com/questions/952914/how-do-i-make-a-flat-list-out-of-a-list-of-lists",
+            "body_excerpt": (
+                "I have a list containing several lists and want to combine "
+                "the elements into one list."
+            ),
+            "author": "question author",
+        }
+        result = troubleshooting._build_context(chosen)
+        self.assertEqual(result["context_text"], "")
+        self.assertFalse(result["topic_eligibility"]["eligible"])
+        self.assertEqual(
+            result["topic_eligibility"]["reason"],
+            "generic_howto_without_observed_problem",
+        )
+        self.assertNotIn("evidence_excerpt", result["topic_eligibility"])
+        answer_detail.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -222,6 +222,16 @@ uv run engine.py --topic paper-review --count 3
 - Failed official-document retrieval or extraction is logged; an official source is added to the article only when a usable excerpt was actually retrieved.
 
 
+## Troubleshooting topic eligibility
+
+- Troubleshooting candidates are screened against the original question/issue title and body before the Scout sees them.
+- The gate requires an observable problem signal: an exception/error, a failed operation, an incorrect or unexpected result, a concrete performance/resource symptom, or a specific undesirable behavior such as a generator being exhausted after one iteration.
+- Generic usage/how-to questions are excluded even when they contain broad technical words such as list, dictionary, generator, iteration, performance, problem, or issue.
+- The selected source is checked again before accepted answers, comments, images, or Writer prompts are assembled. An accepted answer cannot create a symptom that the original question did not report.
+- This gate does not require every valid troubleshooting topic to contain a named exception. Reproducible behavioral and performance problems remain eligible when the question describes the observed effect.
+- The decision reason and matched signal types are stored in .meta.json as topic_eligibility. Raw question text is not copied into that metadata field.
+- The gate is intentionally conservative: when the original question does not establish an actual failure/problem, the pipeline skips it instead of inventing a symptom. The next candidate is tried.
+
 ## Shared Evidence Bundle
 
 - 각 카테고리의 기존 수집기를 유지하면서 `sources/evidence.py`가 `context_text`, `review_context`, `verifier_context`와 출처 메타데이터를 공통 자료 묶음으로 정규화합니다.
