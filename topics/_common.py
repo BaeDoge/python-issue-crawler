@@ -37,7 +37,9 @@ from verify.troubleshooting_quality import (
 from verify.algorithm_runtime import validate_and_run_algorithm_tests
 from verify.repository_paths import find_unverified_repository_paths as _find_unverified_repository_paths
 from verify.mdx import validate_mdx_markup
-from verify.article_quality import (\n    validate_article_prose, validate_unreviewed_images, validate_korean_polite_style,\n)
+from verify.article_quality import (
+    validate_article_prose, validate_unreviewed_images, validate_korean_polite_style,
+)
 from sources.evidence import EvidenceBundle
 from topics.note_format import parse_note_text
 from output.note import render_note, render_note_en
@@ -187,7 +189,7 @@ def _writer_prompt(spec: TopicSpec, chosen_title: str, context_text: str) -> str
     )
     if spec.flexible_sections:
         shared_rules += (
-            "- 트러블슈팅·알고리즘 글과 같은 자연스러운 편한 존댓말로 쓸 것. '-습니다', '-해요'를 자연스럽게 섞고 "
+            "- 표준적인 정중한 '-습니다/-입니다' 문체로 통일하고, 구어체를 섞지 말 것. "
             "'-한다/-이다/-했다' 문장체나 반말은 쓰지 말 것\n"
             "- 독자에게 설명하듯 어렵지 않은 문장으로 쓸 것. 번역한 논문 초록 같은 딱딱한 문장과 상투적 서두를 피할 것\n"
             "- 제목은 일반 Markdown '## 제목'만 사용하고, '##' 자체를 굵게 감싸지 말 것\n"
@@ -206,18 +208,18 @@ def _writer_prompt(spec: TopicSpec, chosen_title: str, context_text: str) -> str
         )
 
     shared_rules += (
-        "MDX 편집 디자인 규칙:\\n"
-        "- 글을 제목과 긴 문단만 나열한 보고서처럼 만들지 않는다. 핵심 정보가 잘 보이도록 문단 길이, 인용문, 목록, 표, 코드 블록과 지원되는 컴포넌트를 조합한다.\\n"
-        "- 내용에 맞는 컴포넌트를 2~4종류 정도 선택한다. 억지로 채우지 말고 적합한 요소가 없다면 Markdown을 사용한다.\\n"
-        "- 핵심 주의·요약·실수하기 쉬운 조건에는 Callout을 사용한다. 순서가 있는 해결 절차에는 Steps/Step을 사용한다.\\n"
-        "- 명령 실행, 터미널 로그 또는 결과를 묶을 때는 Terminal을 사용한다. 대안의 장단점 비교에는 Compare/ComparePanel을 사용한다.\\n"
-        "- 실제로 확인한 파일 구조가 있을 때만 FileTree를 사용한다. 근거가 있는 수치와 시간 복잡도는 StatGrid/Stat으로 강조할 수 있다.\\n"
-        "- 실제 확인 항목이 있을 때 Checklist를 사용하고, 단계가 시간 순서일 때만 Timeline/TimelineItem을 사용한다.\\n"
-        "- 컴포넌트는 장식이 아니라 정보 구조를 돕는 용도로 쓴다. 같은 정보를 문단과 박스에서 중복하지 않는다.\\n"
-        "- 실제 수치가 확인된 경우에만 출처와 조건을 함께 표시한 Markdown 표 또는 Stat으로 정리한다. 수치나 단위를 추측하지 않는다.\\n"
-        "- 순서가 중요한 과정은 Steps 또는 번호 목록 중 하나로 표현하고 같은 흐름을 여러 방식으로 반복하지 않는다.\\n"
-        "- 이미지는 직접 만들거나 Markdown 이미지, HTML img, Figure/Media/ImageGrid로 삽입하지 않는다. 원본 이미지가 주제와 섹션에 직접 관련되고 별도 비전 검수를 통과한 경우에만 시스템이 자동으로 추가한다. 이미지가 없으면 없는 상태로 둔다.\\n"
-        "- 본문에서 중괄호를 문자 그대로 보여야 할 때는 인라인 코드/코드 블록으로 감싸거나 이스케이프하고, MDX JavaScript 표현식을 만들지 않는다.\\n"
+        "MDX 편집 디자인 규칙:\n"
+        "- 글을 제목과 긴 문단만 나열한 보고서처럼 만들지 않는다. 핵심 정보가 잘 보이도록 문단 길이, 인용문, 목록, 표, 코드 블록과 지원되는 컴포넌트를 조합한다.\n"
+        "- 내용에 맞는 컴포넌트를 2~4종류 정도 선택한다. 억지로 채우지 말고 적합한 요소가 없다면 Markdown을 사용한다.\n"
+        "- 핵심 주의·요약·실수하기 쉬운 조건에는 Callout을 사용한다. 순서가 있는 해결 절차에는 Steps/Step을 사용한다.\n"
+        "- 명령 실행, 터미널 로그 또는 결과를 묶을 때는 Terminal을 사용한다. 대안의 장단점 비교에는 Compare/ComparePanel을 사용한다.\n"
+        "- 실제로 확인한 파일 구조가 있을 때만 FileTree를 사용한다. 근거가 있는 수치와 시간 복잡도는 StatGrid/Stat으로 강조할 수 있다.\n"
+        "- 실제 확인 항목이 있을 때 Checklist를 사용하고, 단계가 시간 순서일 때만 Timeline/TimelineItem을 사용한다.\n"
+        "- 컴포넌트는 장식이 아니라 정보 구조를 돕는 용도로 쓴다. 같은 정보를 문단과 박스에서 중복하지 않는다.\n"
+        "- 실제 수치가 확인된 경우에만 출처와 조건을 함께 표시한 Markdown 표 또는 Stat으로 정리한다. 수치나 단위를 추측하지 않는다.\n"
+        "- 순서가 중요한 과정은 Steps 또는 번호 목록 중 하나로 표현하고 같은 흐름을 여러 방식으로 반복하지 않는다.\n"
+        "- 이미지는 직접 만들거나 Markdown 이미지, HTML img, Figure/Media/ImageGrid로 삽입하지 않는다. 원본 이미지가 주제와 섹션에 직접 관련되고 별도 비전 검수를 통과한 경우에만 시스템이 자동으로 추가한다. 이미지가 없으면 없는 상태로 둔다.\n"
+        "- 본문에서 중괄호를 문자 그대로 보여야 할 때는 인라인 코드/코드 블록으로 감싸거나 이스케이프하고, MDX JavaScript 표현식을 만들지 않는다.\n"
         + component_rule
     )
 

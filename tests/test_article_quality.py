@@ -1,6 +1,8 @@
 import unittest
 
-from verify.article_quality import (\n    validate_article_prose, validate_unreviewed_images, validate_korean_polite_style,\n)
+from verify.article_quality import (
+    validate_article_prose, validate_unreviewed_images, validate_korean_polite_style,
+)
 
 
 class ArticleProseQualityTests(unittest.TestCase):

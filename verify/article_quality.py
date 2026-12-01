@@ -32,17 +32,17 @@ def _paragraph_key(value: str) -> str:
 def validate_korean_polite_style(value: str) -> list[str]:
     """Reject Korean plain-style sentence endings in generated article prose."""
     prose = mask_fenced_code_blocks(value or "")
-    prose = re.sub(r"\\{/\\*[\\s\\S]*?\\*/\\}", " ", prose)
-    prose = re.sub(r"<!--[\\s\\S]*?-->", " ", prose)
+    prose = re.sub(r"\{\/\*[\s\S]*?\*\/\}", " ", prose)
+    prose = re.sub(r"<!--.*?-->", " ", prose, flags=re.DOTALL)
     prose = _INLINE_CODE_RE.sub(" ", prose)
     prose = _URL_RE.sub(" ", prose)
     prose = _TAG_RE.sub(" ", prose)
-    prose = re.sub(r"(?m)^\\s{0,3}(?:#{1,6}\\s+|>\\s*|[-*+]\\s+|\\d+[.)]\\s+)", "", prose)
+    prose = re.sub(r"(?m)^\s{0,3}(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)", "", prose)
 
     # '-습니다/-입니다' ends in '니다' and is intentionally excluded.
-    plain_ending = re.compile(r"(?<!니)다\\s*[.!?。]?$")
+    plain_ending = re.compile(r"(?<!니)다\s*[.!?。]?$")
     issues = []
-    sentences = re.split(r"(?<=[.!?。])\\s+|\\n+", prose)
+    sentences = re.split(r"(?<=[.!?。])\s+|\n+", prose)
     for sentence in sentences:
         cleaned = sentence.strip().strip("*_~")
         if cleaned and plain_ending.search(cleaned):
