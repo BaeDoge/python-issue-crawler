@@ -1,6 +1,6 @@
 import unittest
 
-from verify.article_quality import validate_article_prose, validate_unreviewed_images
+from verify.article_quality import (\n    validate_article_prose, validate_unreviewed_images, validate_korean_polite_style,\n)
 
 
 class ArticleProseQualityTests(unittest.TestCase):
@@ -58,6 +58,30 @@ class ArticleProseQualityTests(unittest.TestCase):
             "해결 방법": "키가 없을 수 있다면 get 메서드로 기본값을 지정할 수 있습니다.",
         })
         self.assertEqual(issues, [])
+
+    def test_rejects_plain_korean_sentence_endings(self):
+        issues = validate_korean_polite_style(
+            "이 연산은 배열을 순회한다.\\n누락된 값은 오류가 된다."
+        )
+        self.assertEqual(len(issues), 2)
+        self.assertIn("존댓말", issues[0])
+
+    def test_accepts_standard_polite_korean(self):
+        issues = validate_korean_polite_style(
+            "이 연산은 배열을 순회합니다.\\n누락된 값은 오류가 됩니다."
+        )
+        self.assertEqual(issues, [])
+
+    def test_ignores_code_and_inline_identifiers(self):
+        fence = chr(96) * 3
+        content = (
+            "이 함수는 입력을 확인합니다.\\n"
+            + fence + "python\\n"
+            + "def run():\\n    return '값이다'\\n"
+            + fence + "\\n"
+            + "변수명 " + chr(96) + "plain_style" + chr(96) + "은 코드 식별자입니다."
+        )
+        self.assertEqual(validate_korean_polite_style(content), [])
 
     def test_rejects_unreviewed_markdown_image(self):
         issues = validate_unreviewed_images(

@@ -72,10 +72,20 @@ WRITER_MAX_TOKENS = max(2048, int(os.getenv("OMNIROUTE_WRITER_MAX_TOKENS", "1000
 VERIFIER_MAX_TOKENS = max(1024, int(os.getenv("OMNIROUTE_VERIFIER_MAX_TOKENS", "6144")))
 # 검수 사이클 횟수. 장문 오픈소스 주제는 비용/지연 방지를 위해 별도로 최대 2회 시도를 사용합니다.
 QUALITY_ATTEMPTS = max(1, int(os.getenv("QUALITY_ATTEMPTS", "3")))
-# Only permit custom MDX components supported by every configured publishing target.
-MDX_ALLOWED_COMPONENTS = frozenset(
-    item.strip() for item in os.getenv("MDX_ALLOWED_COMPONENTS", "").split(",") if item.strip()
+# Shared MDX components supported by both nextjs-tech-blog and nextjs-portpolio.
+# Figure/Media/ImageGrid remain excluded: images are inserted only after visual review.
+_SHARED_MDX_COMPONENTS = (
+    "Callout", "Steps", "Step", "Compare", "ComparePanel", "Checklist",
+    "StatGrid", "Stat", "Terminal", "FileTree", "Timeline", "TimelineItem",
 )
+_mdx_components_raw = os.getenv("MDX_ALLOWED_COMPONENTS", "").strip()
+if _mdx_components_raw.casefold() == "none":
+    MDX_ALLOWED_COMPONENTS = frozenset()
+else:
+    _mdx_components = _mdx_components_raw or ",".join(_SHARED_MDX_COMPONENTS)
+    MDX_ALLOWED_COMPONENTS = frozenset(
+        item.strip() for item in _mdx_components.split(",") if item.strip()
+    )
 # Qwen3.6 thinking-mode settings for technical writing: balanced creativity with coding precision.
 # Values can be overridden per environment when a different writer model is routed.
 WRITER_TEMPERATURE = float(os.getenv("OMNIROUTE_WRITER_TEMPERATURE", "0.6"))
