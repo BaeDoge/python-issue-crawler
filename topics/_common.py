@@ -600,10 +600,18 @@ def run_topic(spec: TopicSpec) -> dict:
         return {"ok": False, "reason": "no_context"}
 
     history.mark_attempted(spec.key, chosen.get("link"), chosen["title"], status="drafting")
+    bundle_context = dict(ctx)
+    if not bundle_context.get("sources") and bundle_context.get("source_url"):
+        bundle_context["sources"] = [{
+            "platform": spec.label,
+            "title": chosen["title"],
+            "url": bundle_context["source_url"],
+            "author": None,
+        }]
     evidence_bundle = EvidenceBundle.from_context(
         topic_key=spec.key,
         topic_title=chosen["title"],
-        context=ctx,
+        context=bundle_context,
     )
     shared_evidence_text = evidence_bundle.render_for_prompt()
     sources = ctx.get("sources") or ([{"platform": spec.label, "title": chosen["title"], "url": ctx["source_url"],
