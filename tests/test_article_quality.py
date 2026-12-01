@@ -63,24 +63,24 @@ class ArticleProseQualityTests(unittest.TestCase):
 
     def test_rejects_plain_korean_sentence_endings(self):
         issues = validate_korean_polite_style(
-            "이 연산은 배열을 순회한다.\\n누락된 값은 오류가 된다."
+            "이 연산은 배열을 순회한다.\n누락된 값은 오류가 된다."
         )
         self.assertEqual(len(issues), 2)
         self.assertIn("존댓말", issues[0])
 
     def test_accepts_standard_polite_korean(self):
         issues = validate_korean_polite_style(
-            "이 연산은 배열을 순회합니다.\\n누락된 값은 오류가 됩니다."
+            "이 연산은 배열을 순회합니다.\n누락된 값은 오류가 됩니다."
         )
         self.assertEqual(issues, [])
 
     def test_ignores_code_and_inline_identifiers(self):
         fence = chr(96) * 3
         content = (
-            "이 함수는 입력을 확인합니다.\\n"
-            + fence + "python\\n"
-            + "def run():\\n    return '값이다'\\n"
-            + fence + "\\n"
+            "이 함수는 입력을 확인합니다.\n"
+            + fence + "python\n"
+            + "def run():\n    return '값이다'\n"
+            + fence + "\n"
             + "변수명 " + chr(96) + "plain_style" + chr(96) + "은 코드 식별자입니다."
         )
         self.assertEqual(validate_korean_polite_style(content), [])
