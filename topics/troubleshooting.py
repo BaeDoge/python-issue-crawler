@@ -96,11 +96,17 @@ def _build_context(chosen: dict) -> dict:
     # Re-check the original question/issue immediately before collecting answers,
     # images, or asking the Writer. An accepted answer cannot create a symptom
     # that the question itself never reported.
-    topic_eligibility = evaluate_troubleshooting_topic(
+    eligibility_result = evaluate_troubleshooting_topic(
         chosen.get("title", ""),
         chosen.get("body_excerpt", ""),
         source_type=platform,
     )
+    topic_eligibility = {
+        "eligible": eligibility_result["eligible"],
+        "reason": eligibility_result["reason"],
+        "signals": eligibility_result["signals"],
+        "source_type": eligibility_result["source_type"],
+    }
     if not topic_eligibility["eligible"]:
         print(
             f"[트러블슈팅 주제 부적합] '{str(chosen.get('title', ''))[:80]}': "
