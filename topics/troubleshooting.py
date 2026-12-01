@@ -4,7 +4,7 @@
 소재: sources/registry.py의 TROUBLESHOOTING_SEEDS(흔한 에러 목록)에서 무작위로 골라
 StackOverflow의 "채택 답변 + 높은 추천 수" Q&A를 후보로 삼습니다. 해결책이 없는 글을
 쓰게 되는 문제(예: "접근 권한 대기")를 막으려고 답변이 실제로 있는 후보만 씁니다.
-보조: 티스토리/velog의 한국어 글(설명·스크린샷)을 참고 자료로 덧붙입니다(선택, 실패해도 진행).
+보조: 티스토리/velog의 한국어 글은 정확한 주제 일치가 확인된 텍스트만 참고합니다. 이미지 후보로는 사용하지 않습니다.
 섹션: 현상 / 원인 / 해결 방법 / 다른 해결 방법 / 추가 참고사항
 출처는 글 맨 아래 "출처" 섹션에 한꺼번에 표기됩니다.
 """
@@ -161,14 +161,31 @@ def _build_context(chosen: dict) -> dict:
             "url": official_reference["url"],
         })
 
+    # 이미지 후보는 질문/이슈 원문과 해결 답변에서만 수집한다.
+    # 보조 블로그 이미지가 검색 결과 순서에 따라 현상/해결 섹션에 배정되던 경로를 제거한다.
     image_items = [
-        {"section": "현상", "raw_body": chosen.get("raw_body", ""), "source_url": link,
-         "platform": platform, "author": q_author},
-        {"section": "해결 방법", "raw_body": detail.get("raw_body", ""), "source_url": link,
-         "platform": platform, "author": a_author},
+        {
+            "section": "현상",
+            "raw_body": chosen.get("raw_body", ""),
+            "source_url": link,
+            "source_title": chosen.get("title", ""),
+            "context_text": chosen.get("body_excerpt", ""),
+            "platform": platform,
+            "author": q_author,
+        },
+        {
+            "section": "해결 방법",
+            "raw_body": detail.get("raw_body", ""),
+            "source_url": link,
+            "source_title": chosen.get("title", ""),
+            "context_text": answer_text,
+            "platform": platform,
+            "author": a_author,
+        },
     ]
 
-    # 한국어 블로그는 원문 질문/채택 답변과 오류 앵커가 맞는 자료만 보조로 사용한다.
+    # 한국어 블로그는 정확한 주제 제목과 본문 근거가 함께 일치할 때만
+    # 텍스트 보조 자료로 사용한다. 블로그에서 가져온 이미지는 Writer/Renderer에 전달하지 않는다.
     third_party = False
     blog_relevance_context = "\n".join([
         str(chosen.get("title", "")),
@@ -180,6 +197,7 @@ def _build_context(chosen: dict) -> dict:
             f"파이썬 {chosen['title']} 해결",
             max_articles=BLOG_MAX_ARTICLES,
             relevance_context=blog_relevance_context,
+            topic_title=chosen.get("title", ""),
         )
     except Exception as e:  # 네트워크/파싱 어떤 이유든 블로그 때문에 전체가 멈추면 안 됨
         print(f"[블로그 참고 자료 수집 실패, 건너뜀] {e}")
@@ -188,15 +206,20 @@ def _build_context(chosen: dict) -> dict:
         parts += ["", f"[한국어 블로그 참고 {n}: {art['platform']} - {art['title']}] (문장을 베끼지 말고 참고만)",
                   art["text"][:1800]]
         sources.append({"platform": art["platform"], "title": art["title"], "url": art["url"], "author": art["author"]})
-        if art["image_urls"]:
-            image_items.append({"section": "현상" if n == 1 else "해결 방법", "urls": art["image_urls"],
-                                "source_url": art["url"], "platform": art["platform"], "author": art["author"]})
         third_party = True
 
     slug_hint = "".join(ch for ch in chosen["title"] if ch.isalnum())[:20].lower() or "note"
-    images = capture_images(items=image_items, out_dir=OUTPUT_DIR / KEY / "images", slug_hint=slug_hint)
+    image_audit = []
+    images = capture_images(
+        items=image_items,
+        out_dir=OUTPUT_DIR / KEY / "images",
+        slug_hint=slug_hint,
+        topic_title=chosen.get("title", ""),
+        topic_context=blog_relevance_context,
+        audit=image_audit,
+    )
 
-    # Give the Verifier the same primary evidence as the Writer.
+    # Give the Verifier primary evidence plus clearly labeled secondary references.
     review_parts = [
         f"1차 출처 플랫폼: {platform}",
         f"1차 출처 제목: {chosen['title']}",
@@ -219,9 +242,25 @@ def _build_context(chosen: dict) -> dict:
             "현재 공식 문서 조회 상태: pandas 공식 Copy-on-Write 문서를 가져오지 못했다.",
             "따라서 Copy-on-Write의 최초 도입 버전이나 현재 기본값 전환 버전에 대한 단정은 근거가 없다. 해당 주장은 생략하거나 확인되지 않았다고 표시한다.",
         ]
+    # Deterministic troubleshooting checks use only primary/official evidence.
+    # The LLM Verifier additionally receives every secondary source shown to the Writer,
+    # explicitly marked as lower-priority, so unsupported claims can be traced.
     review_context = "\n\n".join(review_parts)
+    verifier_parts = list(review_parts)
+    for n, art in enumerate(articles, 1):
+        verifier_parts += [
+            "",
+            f"[보조 참고 자료 {n}: {art['platform']} - {art['title']}]",
+            f"URL: {art['url']}",
+            "주의: 이 자료는 제3자 보조 자료이며 1차 Q&A 및 공식 문서보다 우선하지 않습니다. "
+            "내용이 충돌하면 1차 Q&A의 당시 조건과 공식 문서의 현재 동작을 우선하고, "
+            "보조 자료만으로 핵심 기술 사실을 단정하지 마세요.",
+            art["text"][:1800],
+        ]
+    verifier_context = "\n\n".join(verifier_parts)
     return {"context_text": "\n".join(parts), "source_url": link, "sources": sources,
-            "images": images, "third_party": third_party, "review_context": review_context}
+            "images": images, "image_audit": image_audit, "third_party": third_party,
+            "review_context": review_context, "verifier_context": verifier_context}
 
 
 SPEC = TopicSpec(

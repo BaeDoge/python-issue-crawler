@@ -121,13 +121,24 @@ def render_note(
         slug = f"{slug}-{datetime.now():%H%M%S}"
         out_path = out_dir / f"{slug}.mdx"
 
-    # 이미지를 mdx 옆 public/blogs/로 복사하고, 실제로 복사된 것만 본문에 참조한다
+    # Renderer에서도 승인 이력을 다시 확인합니다. 호출자가 검수 전 이미지를 넘겨도 발행되지 않습니다.
     image_files = []
     section_images: dict = {}
-    for n, img in enumerate(images, 1):
+    for img in images:
+        review = img.get("vision_review") or {}
+        approved = (
+            review.get("approved") is True
+            and review.get("relevant") is True
+            and review.get("directly_relevant") is True
+            and bool(str(img.get("alt", "")).strip())
+            and bool(str(img.get("alt_en", "")).strip())
+        )
+        if not approved:
+            continue
         src_path = Path(img["local_path"])
         if not src_path.exists() or src_path.stat().st_size == 0:
             continue
+        n = len(image_files) + 1
         public_name = f"{slug}-{n}{src_path.suffix or '.png'}"
         bundle_path = out_dir / PUBLIC_IMAGE_DIR / public_name
         bundle_path.parent.mkdir(parents=True, exist_ok=True)
@@ -177,7 +188,8 @@ def render_note(
     }, ensure_ascii=False, indent=2), encoding="utf-8")
 
     image_refs = [
-        {"section": section, "url": image["url"], "alt": image.get("alt", section)}
+        {"section": section, "url": image["url"], "alt": image.get("alt", section),
+         "alt_en": image.get("alt_en", "")}
         for section, section_items in section_images.items()
         for image in section_items
     ]
@@ -215,7 +227,7 @@ def render_note_en(
     for ref in ko_result.get("image_refs", []):
         en_section = section_map.get(ref["section"], ref["section"])
         section_images.setdefault(en_section, []).append({
-            "url": ref["url"], "alt": f"{en_section} screenshot",
+            "url": ref["url"], "alt": ref.get("alt_en") or f"{en_section} screenshot",
         })
 
     frontmatter = (

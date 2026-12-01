@@ -56,3 +56,34 @@ def validate_article_prose(sections: dict[str, str]) -> list[str]:
                 seen[key] = (section, index)
 
     return issues[:8]
+
+_MARKDOWN_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)", re.IGNORECASE)
+_REFERENCE_IMAGE_RE = re.compile(r"!\[[^\]]*\]\[[^\]]*\]", re.IGNORECASE)
+_HTML_IMAGE_RE = re.compile(r"<\s*img\b", re.IGNORECASE)
+_UNVERIFIED_IMAGE_COMPONENT_RE = re.compile(
+    r"<\s*(?:Figure|Media|Image|ImageGrid)\b[^>]*(?:\bsrc\s*=|\bimages\s*=)",
+    re.IGNORECASE,
+)
+
+
+def validate_unreviewed_images(text: str) -> list[str]:
+    """
+    Reject image embeds authored directly by the LLM.
+    The renderer may add images only through the separate, vision-approved asset path.
+    """
+    prose = mask_fenced_code_blocks(text or "")
+    prose = re.sub(r"\{/\*.*?\*/\}", " ", prose, flags=re.DOTALL)
+    prose = re.sub(r"<!--.*?-->", " ", prose, flags=re.DOTALL)
+    prose = _INLINE_CODE_RE.sub(" ", prose)
+    issues = []
+    if _MARKDOWN_IMAGE_RE.search(prose) or _REFERENCE_IMAGE_RE.search(prose):
+        issues.append(
+            "본문에 검수되지 않은 Markdown 이미지가 있습니다. 이미지는 시스템의 비전 검수를 통과한 원본 자료만 렌더러가 삽입합니다. "
+            "이미지 문법을 제거하고 필요한 설명은 코드·표·flow 블록으로 표현할 것."
+        )
+    if _HTML_IMAGE_RE.search(prose) or _UNVERIFIED_IMAGE_COMPONENT_RE.search(prose):
+        issues.append(
+            "본문에 검수되지 않은 HTML/MDX 이미지 요소가 있습니다. 임의의 img, Figure, Media, ImageGrid 삽입을 제거할 것."
+        )
+    return issues
+

@@ -1,6 +1,6 @@
 import unittest
 
-from verify.article_quality import validate_article_prose
+from verify.article_quality import validate_article_prose, validate_unreviewed_images
 
 
 class ArticleProseQualityTests(unittest.TestCase):
@@ -58,6 +58,33 @@ class ArticleProseQualityTests(unittest.TestCase):
             "해결 방법": "키가 없을 수 있다면 get 메서드로 기본값을 지정할 수 있습니다.",
         })
         self.assertEqual(issues, [])
+
+    def test_rejects_unreviewed_markdown_image(self):
+        issues = validate_unreviewed_images(
+            "본문 설명입니다.\n\n![임의 이미지](https://example.com/unverified.png)"
+        )
+        self.assertEqual(len(issues), 1)
+        self.assertIn("검수되지 않은 Markdown 이미지", issues[0])
+
+    def test_rejects_unreviewed_html_and_mdx_image_components(self):
+        self.assertEqual(
+            len(validate_unreviewed_images('<img src="https://example.com/a.png" alt="a">')),
+            1,
+        )
+        self.assertEqual(
+            len(validate_unreviewed_images('<Figure src="https://example.com/a.png" />')),
+            1,
+        )
+
+    def test_ignores_image_syntax_inside_code_or_inline_code(self):
+        fence = chr(96) * 3
+        content = (
+            "문서에서 다음 문법을 설명합니다: "
+            + chr(96) + "![example](https://example.com/a.png)" + chr(96)
+            + "\n"
+            + fence + "markdown\n![example](https://example.com/a.png)\n" + fence
+        )
+        self.assertEqual(validate_unreviewed_images(content), [])
 
 
 if __name__ == "__main__":
