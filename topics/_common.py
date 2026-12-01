@@ -728,6 +728,7 @@ def run_topic(spec: TopicSpec) -> dict:
         "chosen_candidate": chosen["title"],
         "chosen_link": chosen.get("link"),
         "image_audit": ctx.get("image_audit", []),
+        "topic_eligibility": ctx.get("topic_eligibility", {}),
         "evidence_bundle": evidence_bundle.to_manifest(),
     }
 
