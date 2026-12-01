@@ -93,6 +93,8 @@ class EvidenceBundle:
     shared_context: str
     context_sha256: str
     source_manifest_sha256: str
+    deterministic_context_chars: int
+    deterministic_context_sha256: str
     prompt_text: str
     prompt_text_sha256: str
     context_truncated: bool
@@ -179,6 +181,11 @@ class EvidenceBundle:
             ))
 
         source_manifest = [source.to_dict() for source in sources]
+        deterministic_context = context.get("review_context")
+        if not isinstance(deterministic_context, str):
+            deterministic_context = ""
+        deterministic_context = deterministic_context.strip()
+        deterministic_context_hash = _digest(deterministic_context)
         context_hash = _digest(shared_context)
         source_hash = _digest(json.dumps(
             source_manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")
@@ -223,6 +230,8 @@ class EvidenceBundle:
             shared_context=shared_context,
             context_sha256=context_hash,
             source_manifest_sha256=source_hash,
+            deterministic_context_chars=len(deterministic_context),
+            deterministic_context_sha256=deterministic_context_hash,
             prompt_text=prompt_text,
             prompt_text_sha256=_digest(prompt_text),
             context_truncated=context_truncated,
@@ -243,6 +252,8 @@ class EvidenceBundle:
             "context_chars": len(self.shared_context),
             "context_sha256": self.context_sha256,
             "source_manifest_sha256": self.source_manifest_sha256,
+            "deterministic_context_chars": self.deterministic_context_chars,
+            "deterministic_context_sha256": self.deterministic_context_sha256,
             "prompt_text_chars": len(self.prompt_text),
             "prompt_text_sha256": self.prompt_text_sha256,
             "context_truncated": self.context_truncated,
