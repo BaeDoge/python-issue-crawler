@@ -38,6 +38,7 @@ from verify.algorithm_runtime import validate_and_run_algorithm_tests
 from verify.repository_paths import find_unverified_repository_paths as _find_unverified_repository_paths
 from verify.mdx import validate_mdx_markup
 from verify.article_quality import validate_article_prose, validate_unreviewed_images
+from sources.evidence import EvidenceBundle
 from topics.note_format import parse_note_text
 from output.note import render_note, render_note_en
 from topics.translate import translate_note
@@ -599,7 +600,12 @@ def run_topic(spec: TopicSpec) -> dict:
         return {"ok": False, "reason": "no_context"}
 
     history.mark_attempted(spec.key, chosen.get("link"), chosen["title"], status="drafting")
-    context_text = ctx["context_text"]
+    evidence_bundle = EvidenceBundle.from_context(
+        topic_key=spec.key,
+        topic_title=chosen["title"],
+        context=ctx,
+    )
+    shared_evidence_text = evidence_bundle.render_for_prompt()
     sources = ctx.get("sources") or ([{"platform": spec.label, "title": chosen["title"], "url": ctx["source_url"],
                                        "author": None}] if ctx.get("source_url") else [])
     images = ctx.get("images", [])
@@ -615,7 +621,7 @@ def run_topic(spec: TopicSpec) -> dict:
         long_form=bool(spec.long_form_guidance),
     )
 
-    prompt = _writer_prompt(spec, chosen["title"], context_text)
+    prompt = _writer_prompt(spec, chosen["title"], shared_evidence_text)
     expected = "'제목:'/'요약:' 줄 + '## 섹션명' 헤더로 구성된 마크다운 노트"
 
     result = _refine_with_retries(
@@ -633,7 +639,7 @@ def run_topic(spec: TopicSpec) -> dict:
         max_rounds=spec.max_rounds,
         log_prefix=f"[{spec.key}] ",
         stop_on_repeated_issues=bool(spec.long_form_guidance) or spec.key == "troubleshooting",
-        review_context=ctx.get("verifier_context", ctx.get("review_context", "")),
+        review_context=shared_evidence_text,
         revision_guidance=spec.revision_guidance,
     )
 
@@ -668,7 +674,7 @@ def run_topic(spec: TopicSpec) -> dict:
                     max_rounds=1,
                     log_prefix=f"[{spec.key}] [외부 최종 교정] ",
                     stop_on_repeated_issues=True,
-                    review_context=ctx.get("verifier_context", ctx.get("review_context", "")),
+                    review_context=shared_evidence_text,
                     revision_guidance=spec.revision_guidance,
                 )
                 if repaired.get("passed"):
@@ -714,6 +720,7 @@ def run_topic(spec: TopicSpec) -> dict:
         "chosen_candidate": chosen["title"],
         "chosen_link": chosen.get("link"),
         "image_audit": ctx.get("image_audit", []),
+        "evidence_bundle": evidence_bundle.to_manifest(),
     }
 
     title = data.get("title") or f"{spec.category_prefix} {chosen['title'][:40]}"
