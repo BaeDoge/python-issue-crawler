@@ -53,3 +53,4 @@ jobs:
           uv run python tests/test_blog_relevance.py
           uv run python tests/test_image_capture_quality.py
           uv run python tests/test_image_publication.py
+          uv run python tests/test_evidence_bundle.py
