@@ -41,19 +41,25 @@ def _classify_source(source: dict) -> tuple[str, int]:
     ).casefold()
     platform = _clean(source.get("platform")).casefold()
     title = _clean(source.get("title")).casefold()
-    joined = " ".join((explicit, platform, title))
+    # Prefer the explicit source type/platform. Titles are only a fallback signal:
+    # a GitHub project about documentation is not itself official documentation.
+    provenance = " ".join((explicit, platform))
 
-    if any(token in joined for token in ("tistory", "velog", "medium", "blog", "블로그")):
+    if any(token in provenance for token in ("tistory", "velog", "medium", "blog", "블로그")):
         return "secondary_article", 2
-    if any(token in joined for token in ("official", "공식 문서", "documentation", "docs")):
+    if (
+        any(token in provenance for token in ("official", "공식 문서", "documentation", "docs"))
+        or "공식 문서" in title
+        or "official documentation" in title
+    ):
         return "official_documentation", 1
-    if "stackoverflow" in joined or "stack overflow" in joined:
+    if "stackoverflow" in provenance or "stack overflow" in provenance:
         return "primary_qna", 1
-    if "leetcode" in joined:
+    if "leetcode" in provenance:
         return "primary_problem_statement", 1
-    if "openalex" in joined or "arxiv" in joined or "doi" in joined:
+    if any(token in provenance for token in ("openalex", "arxiv", "doi")):
         return "primary_research_metadata", 1
-    if "github" in joined:
+    if "github" in provenance:
         return "primary_repository", 1
     if platform:
         return "primary_source", 1
