@@ -19,6 +19,7 @@ from sources.web import (
 from sources import net
 from sources.blogs import blog_references
 from sources.images_capture import capture_images
+from verify.troubleshooting_eligibility import evaluate_troubleshooting_topic
 from topics._common import TopicSpec, run_topic
 
 KEY = "troubleshooting"
@@ -91,6 +92,24 @@ def _build_context(chosen: dict) -> dict:
     link = chosen.get("link", "")
     is_so = "stackoverflow.com" in link
     platform = "StackOverflow" if is_so else "GitHub"
+
+    # Re-check the original question/issue immediately before collecting answers,
+    # images, or asking the Writer. An accepted answer cannot create a symptom
+    # that the question itself never reported.
+    topic_eligibility = evaluate_troubleshooting_topic(
+        chosen.get("title", ""),
+        chosen.get("body_excerpt", ""),
+        source_type=platform,
+    )
+    if not topic_eligibility["eligible"]:
+        print(
+            f"[트러블슈팅 주제 부적합] '{str(chosen.get('title', ''))[:80]}': "
+            f"{topic_eligibility['reason']}"
+        )
+        return {
+            **empty,
+            "topic_eligibility": topic_eligibility,
+        }
 
     if is_so:
         detail = stackoverflow_answer_detail(link)
@@ -260,6 +279,7 @@ def _build_context(chosen: dict) -> dict:
     verifier_context = "\n\n".join(verifier_parts)
     return {"context_text": "\n".join(parts), "source_url": link, "sources": sources,
             "images": images, "image_audit": image_audit, "third_party": third_party,
+            "topic_eligibility": topic_eligibility,
             "review_context": review_context, "verifier_context": verifier_context}
 
 
@@ -271,10 +291,11 @@ SPEC = TopicSpec(
     section_names=SECTION_NAMES,
     gather_candidates=_gather_candidates,
     scout_criteria=(
-        "아래 후보는 파이썬 개발자들이 자주 만나는 에러에 대한 StackOverflow Q&A다(채택 답변 "
-        "있음). 판단 기준: (1) 초중급 개발자가 흔하게 만나는 에러인가 (2) 원인과 해결이 명확하고 "
-        "코드로 보여줄 수 있는가 (3) 특정 회사/서비스/개인 환경에만 해당하는 문제가 아닌가 "
-        "(4) 파이썬 3 기준으로 지금도 유효한가(meta의 연도 참고) (5) 추천 수(signal)가 높을수록 우선."
+        "아래 후보는 StackOverflow/GitHub에서 수집한 Python 문제 사례다. 먼저 원문 질문/이슈 자체에 "
+        "실제 오류, 실패, 예상과 다른 결과, 재현 가능한 동작 문제, 명시적인 성능/자원 증상이 있는지 확인한다. "
+        "정상적인 사용법·구현 방법·일반 개념을 묻는 질문은 선택하지 않는다. 채택 답변이 있다는 사실만으로 "
+        "트러블슈팅 소재가 되는 것은 아니다. 원문에 없는 느린 실행, 메모리 문제, 장애 증상을 만들어내지 말 것. "
+        "문제의 재현 조건과 해결 근거가 코드로 설명 가능하고 지금도 유효한 후보를 우선한다."
     ),
     writer_role="파이썬 트러블슈팅 노트 작성자",
     writer_goal="주어진 자료를 바탕으로 현상-원인-해결 구조의 명확한 파이썬 에러 해결 노트를 작성한다",
@@ -309,6 +330,8 @@ SPEC = TopicSpec(
     forbidden_phrases={"해결 방법": ("기다려야", "수정할 수 없", "해결할 수 없", "불가능합니다",
                                       "방법이 없", "코드 수정 불가")},
     extra_writer_rules=(
+        "- 현상에는 원문 질문/이슈에 실제로 나타난 실패·오류·예상 밖의 동작만 설명한다. 원문이 단순 사용법 질문이면 성능 병목이나 메모리 문제를 만들어내지 않는다.\n"
+        "- 원문에서 오류 메시지나 traceback이 확인되지 않으면 임의의 예외 메시지를 만들지 말고, 실제로 보고된 잘못된 동작과 입력/출력 차이만 재현한다.\n"
         "- 현상에는 원문 조건을 재현하는 최소 Python 코드와 오류 메시지를 분리해 제시한다. 오류 메시지/traceback은 text, 대화형 입력은 pycon 펜스를 사용한다.\n"
         "- 원인 설명은 실제 Python 또는 라이브러리 동작을 중심으로 작성하고, 설명용 의사코드를 Python 코드처럼 표시하지 않는다.\n"
         "- 해결 방법에는 필요한 import를 포함한 완전한 수정 코드를 넣고, 수정 후 기대 결과는 별도의 text 블록으로 구분한다.\n"
