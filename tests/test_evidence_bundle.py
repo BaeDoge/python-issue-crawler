@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from sources.evidence import EvidenceBundle
 
@@ -146,6 +147,24 @@ class EvidenceBundleTests(unittest.TestCase):
         self.assertNotIn("long source excerpt", str(manifest))
         self.assertIn("context_sha256", manifest)
         self.assertIn("source_manifest_sha256", manifest)
+
+
+    def test_prompt_context_is_bounded_and_same_for_writer_and_verifier(self):
+        long_context = "PRIMARY_EVIDENCE " + ("x" * 20000)
+        with patch.dict("os.environ", {"SHARED_EVIDENCE_MAX_PROMPT_CHARS": "8000"}):
+            bundle = EvidenceBundle.from_context(
+                topic_key="opensource",
+                topic_title="Large repository",
+                context={"context_text": long_context},
+            )
+        prompt_text = bundle.render_for_prompt()
+        self.assertLessEqual(len(prompt_text), 8000)
+        self.assertEqual(prompt_text, bundle.render_for_prompt())
+        self.assertTrue(bundle.context_truncated)
+        manifest = bundle.to_manifest()
+        self.assertTrue(manifest["context_truncated"])
+        self.assertEqual(manifest["prompt_text_chars"], len(prompt_text))
+        self.assertEqual(manifest["prompt_text_sha256"], bundle.prompt_text_sha256)
 
 
 if __name__ == "__main__":
