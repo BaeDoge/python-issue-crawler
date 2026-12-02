@@ -73,6 +73,21 @@ def _load_attempts() -> dict:
     return _load_json(ATTEMPT_HISTORY_PATH, fallback=LEGACY_ATTEMPT_HISTORY_PATH)
 
 
+def migrate_legacy_ledgers() -> list[Path]:
+    """Copy both legacy ledgers into state/ once, preserving their source files."""
+    migrated = []
+    for destination, legacy in (
+        (HISTORY_PATH, LEGACY_HISTORY_PATH),
+        (ATTEMPT_HISTORY_PATH, LEGACY_ATTEMPT_HISTORY_PATH),
+    ):
+        if destination.exists() or not legacy.exists():
+            continue
+        value = _load_json(legacy)
+        _save_json(destination, value)
+        migrated.append(destination)
+    return migrated
+
+
 def _canonical_title(title: str | None) -> str:
     return re.sub(r"[^0-9a-z가-힣]+", "", str(title or "").casefold())
 
@@ -118,6 +133,8 @@ def _upsert_topic_record(path: Path, topic_key: str, link: str | None, title: st
                          *, status: str | None = None) -> None:
     if not link and not title:
         return
+    if path in {HISTORY_PATH, ATTEMPT_HISTORY_PATH}:
+        migrate_legacy_ledgers()
     fallback = (
         LEGACY_HISTORY_PATH if path == HISTORY_PATH
         else LEGACY_ATTEMPT_HISTORY_PATH if path == ATTEMPT_HISTORY_PATH
