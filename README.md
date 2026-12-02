@@ -323,13 +323,14 @@ The English translation validator also checks that inline code, version strings,
 
 ```bash
 uv run engine.py --status
+uv run engine.py --status --status-refresh
 uv run engine.py --status --status-json
 uv run engine.py --status --status-json logs/content_status_20261202.json
 ```
 
 상태 보고서는 `OUTPUT_DIR/<주제>/*.mdx`의 로컬 초안과 `PUBLISH_TARGETS`에 지정한 각 저장소를 대조합니다. 한국어 검수 미통과, 영문 MDX 누락, 대상 저장소 미반영, 커밋 후 원격 미반영 등을 구분하고 발행 대상 저장소 내부의 동일 소재 중복을 표시합니다. 서로 다른 대상 블로그에 같은 글이 복제된 것은 정상 미러링으로 분류하며 중복 오류로 세지 않습니다.
 
-Git 판정은 대상 저장소의 현재 작업 트리, `HEAD`, 마지막으로 fetch된 `origin/<branch>` 참조를 로컬에서 읽습니다. 이 명령은 원격 fetch를 실행하지 않으며 Vercel 빌드/배포 완료까지 확인하지는 않습니다.
+Git 판정은 대상 저장소의 작업 트리, `HEAD`, `origin/<branch>`의 파일 목록을 대조합니다. 기본 `--status`는 원격 fetch를 하지 않고 마지막으로 가져온 참조를 사용합니다. 최신 원격 브랜치까지 확인하려면 `--status-refresh`를 추가하세요. 이 옵션은 원격 객체와 추적 참조만 갱신하며 checkout이나 작업 트리 변경은 하지 않습니다. Git push 여부는 확인할 수 있지만 Vercel 빌드/배포 완료까지 확인하지는 않습니다.
 
 ### 생성 소재 이력
 
