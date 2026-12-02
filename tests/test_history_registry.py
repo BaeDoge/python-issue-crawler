@@ -75,3 +75,7 @@ class HistoryRegistryTests(unittest.TestCase):
         data = json.loads(self.attempt_path.read_text(encoding="utf-8"))
         self.assertEqual(len(data["paper-review"]), 1)
         self.assertEqual(data["paper-review"][0]["status"], "review_failed")
+
+
+if __name__ == "__main__":
+    unittest.main()
