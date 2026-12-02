@@ -421,6 +421,8 @@ def _article_status(article: dict, target_states: list[dict], english_required: 
 
     if required and all(item.get("state") == "origin_ref" for item in required):
         return "remote_ref", "모든 발행 대상의 로컬 origin 추적 브랜치에서 파일 확인"
+    if required and all(item.get("state") == "duplicate_exists_remote" for item in required):
+        return "duplicate_exists_remote", "동일 소재가 발행 대상에 다른 slug로 이미 존재함"
     if required and all(item.get("state") in {"origin_ref", "committed"} for item in required):
         return "committed_not_pushed", "대상 저장소에는 커밋됐지만 origin 추적 브랜치 반영은 확인되지 않음"
     if any(item.get("state") != "missing" for item in required):
@@ -540,6 +542,7 @@ def build_status_report() -> dict:
             "skipped_no_publish": "발행 생략",
             "publish_failed": "발행 실패",
             "remote_ref": "발행 브랜치 반영 확인",
+            "duplicate_exists_remote": "동일 소재가 다른 경로로 이미 발행됨",
             "committed_not_pushed": "커밋 완료 / 원격 반영 미확인",
             "partially_published": "일부 대상만 반영",
             "not_published": "미발행",
@@ -717,8 +720,19 @@ def print_status_report(report: dict) -> None:
     print(f"초안 파일이 없는 시도 이력: {summary['attempts_without_draft']}건")
     print("-" * 72)
 
+    if report["target_posts"]:
+        print("\n[현재 PUBLISH_TARGETS에서 확인한 게시글]")
+        for item in report["target_posts"]:
+            print(
+                f"- {item['target']} / {item['topic']} / {item['locale'].upper()}: "
+                f"{item['title']} [{item['file_state']['state']}]"
+            )
+            print(f"  {item['relative_path']}")
+    else:
+        print("\n[발행 대상 게시글] 확인된 파일 없음")
+
     if report["unpublished_posts"]:
-        print("[로컬에서 생성했지만 모든 발행 대상에 반영되지 않은 글]")
+        print("\n[로컬에서 생성했지만 모든 발행 대상에 반영되지 않은 글]")
         for item in report["unpublished_posts"]:
             print(f"- [{item['topic']}] {item['title']}")
             print(f"  상태: {item['status_label']} — {item['reason']}")
