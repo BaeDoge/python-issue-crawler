@@ -56,3 +56,5 @@ jobs:
           uv run python tests/test_image_publication.py
           uv run python tests/test_evidence_bundle.py
           uv run python tests/test_troubleshooting_eligibility.py
+          uv run python tests/test_history_registry.py
+          uv run python tests/test_status_report.py
