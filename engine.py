@@ -30,8 +30,9 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from datetime import datetime
 
-from config import HOLD_THIRD_PARTY, PUBLISH_TARGETS
+from config import AUTO_PUSH, HOLD_THIRD_PARTY, LOG_DIR, PUBLISH_TARGETS
 from topics import TOPICS, topic_choices
 from publish.git_publish import publish_note
 
@@ -51,6 +52,11 @@ def _parse_args():
                         help="OmniRoute를 통해 역할별/추가 지정 모델의 실제 생성 호출을 테스트")
     parser.add_argument("--publish-draft", metavar="MDX_PATH",
                         help="이미 생성된(보류 중인) mdx 초안을 포트폴리오 레포에 발행")
+    parser.add_argument("--status", action="store_true",
+                        help="로컬 초안, PUBLISH_TARGETS 게시글, 중복 소재 및 이력 Git 추적 상태를 점검")
+    parser.add_argument("--status-json", nargs="?", const="",
+                        metavar="PATH",
+                        help="상태 점검 결과를 JSON으로 저장 (경로 생략 시 logs/content_status_latest.json)")
     return parser.parse_args()
 
 
@@ -67,6 +73,55 @@ def _resolve_via_inquirer() -> str:
     return choice.split("(")[-1].rstrip(")")
 
 
+
+def _publication_status(publish_result: dict) -> str:
+    targets = publish_result.get("targets") or []
+    if publish_result.get("ok"):
+        if targets and all(item.get("pushed") for item in targets):
+            return "pushed"
+        if targets and all(item.get("committed") or item.get("ok") for item in targets):
+            return "committed_or_already_present"
+        return "published"
+    if any(item.get("committed") for item in targets):
+        return "partial_publish_failure"
+    return "publish_failed"
+
+
+def _save_publication_state(meta_path, status: str, *,
+                            publish_result: dict | None = None,
+                            reason: str = "") -> None:
+    """Persist why a generated local note was or was not sent to publish targets."""
+    if not meta_path:
+        return
+    path = Path(meta_path)
+    if not path.is_file():
+        return
+    try:
+        meta = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(meta, dict):
+            raise ValueError("메타데이터 최상위 값이 JSON 객체가 아닙니다.")
+        target_rows = []
+        for item in (publish_result or {}).get("targets", []) or []:
+            target_rows.append({
+                "target": item.get("target", ""),
+                "ok": bool(item.get("ok")),
+                "committed": bool(item.get("committed")),
+                "pushed": bool(item.get("pushed")),
+                "stage": item.get("stage", ""),
+                "message": item.get("message", ""),
+            })
+        meta["publication"] = {
+            "status": status,
+            "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "auto_push": AUTO_PUSH,
+            "reason": reason,
+            "targets": target_rows,
+        }
+        path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"발행 상태를 메타데이터에 기록하지 못했습니다: {path} ({exc})")
+
+
 def run_one(topic_key: str, publish: bool) -> dict:
     print(f"\n{'=' * 60}\n[{topic_key}] 생성 시작\n{'=' * 60}")
     result = TOPICS[topic_key].run()
@@ -75,6 +130,10 @@ def run_one(topic_key: str, publish: bool) -> dict:
         return result
 
     if result.get("english_translation_failed"):
+        _save_publication_state(
+            result.get("meta_path"), "blocked_english_translation",
+            reason="필수 영문 MDX가 준비되지 않아 이중언어 발행을 보류했습니다.",
+        )
         print(f"[{topic_key}] 한국어 검수는 통과했지만 영문 번역이 준비되지 않아 발행을 보류합니다.")
         for attempt in result.get("english_translation_diagnostics", []):
             if not attempt.get("passed"):
@@ -82,10 +141,18 @@ def run_one(topic_key: str, publish: bool) -> dict:
         return result
 
     if not publish:
+        _save_publication_state(
+            result.get("meta_path"), "skipped_no_publish",
+            reason="--no-publish 옵션으로 발행 단계를 실행하지 않았습니다.",
+        )
         print(f"[{topic_key}] --no-publish 옵션으로 발행은 건너뜀. 파일: {result['path']}")
         return result
 
     if not result.get("passed"):
+        _save_publication_state(
+            result.get("meta_path"), "blocked_review",
+            reason="한국어 검수 또는 최종 MDX 검증을 통과하지 못했습니다.",
+        )
         print(f"[{topic_key}] ⚠️ 검증을 최종 통과하지 못한 결과물입니다. "
               "자동 발행을 건너뛰고 로컬 파일만 남깁니다 — 직접 검토 후 수동으로 올려주세요.")
         print(f"파일: {result['path']}")
@@ -96,12 +163,20 @@ def run_one(topic_key: str, publish: bool) -> dict:
               "원저작자 허가를 받으신 뒤 아래 명령으로 발행해주세요:")
         print(f"  uv run pipeline/engine.py --publish-draft \"{result['path']}\"")
         result["held_for_permission"] = True
+        _save_publication_state(
+            result.get("meta_path"), "held_for_permission",
+            reason="제3자 자료의 사용 허가 확인 전까지 자동 발행을 보류합니다.",
+        )
         return result
 
     pub = publish_note(result["path"], title=result.get("title", ""), content_type=topic_key,
                        image_files=result.get("image_files"))
     print(f"[{topic_key}] 발행 결과:\n{pub['message']}")
     result["publish"] = pub
+    _save_publication_state(
+        result.get("meta_path"), _publication_status(pub), publish_result=pub,
+        reason=pub.get("message", ""),
+    )
     return result
 
 
@@ -120,12 +195,28 @@ def publish_draft(mdx_path: str) -> dict:
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     pub = publish_note(path, title=meta.get("title", ""), content_type=meta.get("content_type", "note"),
                        image_files=meta.get("image_files", []))
+    _save_publication_state(
+        meta_path, _publication_status(pub), publish_result=pub,
+        reason=pub.get("message", ""),
+    )
     print(f"발행 결과:\n{pub['message']}")
     return pub
 
 
 def main():
     args = _parse_args()
+
+    if args.status or args.status_json is not None:
+        from status_report import build_status_report, print_status_report, write_status_json
+        report = build_status_report()
+        print_status_report(report)
+        if args.status_json is not None:
+            destination = args.status_json or None
+            saved = write_status_json(report, destination)
+            print(f"JSON 보고서 저장: {saved}")
+        if any(item.get("kind") == "history_integrity" for item in report.get("errors", [])):
+            raise SystemExit("소재 이력 파일이 손상되었습니다. 원본을 보존하고 JSON을 복구해주세요.")
+        return
 
     if args.diagnose:
         from diagnose import run_diagnose
