@@ -119,14 +119,7 @@ def _canonical_link(link: str | None) -> str:
 
 def is_used(topic_key: str, link: str | None) -> bool:
     normalized = _canonical_link(link)
-    if not normalized:
-        return False
-    history_items = _load().get(topic_key, [])
-    attempt_items = _load_attempts().get(topic_key, [])
-    return any(
-        _canonical_link(item.get("link")) == normalized
-        for item in [*history_items, *attempt_items]
-    )
+    return bool(normalized and normalized in used_links(topic_key))
 
 
 def _upsert_topic_record(path: Path, topic_key: str, link: str | None, title: str,
