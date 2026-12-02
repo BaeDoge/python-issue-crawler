@@ -14,12 +14,22 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from config import OUTPUT_DIR, PUBLISH_TARGETS
+from config import OUTPUT_DIR, PROJECT_ROOT, PUBLISH_TARGETS
 from verify.topic_dedup import canonical_source_url, find_duplicate_topic
 
 
-HISTORY_PATH = OUTPUT_DIR / "history.json"
-ATTEMPT_HISTORY_PATH = OUTPUT_DIR / "attempt_history.json"
+# The durable topic ledger lives in the repository so it can be versioned and
+# shared across workstations. Existing output_files ledgers are read as a
+# migration fallback and copied into state/ on the next write.
+STATE_DIR = PROJECT_ROOT / "state"
+HISTORY_PATH = STATE_DIR / "history.json"
+ATTEMPT_HISTORY_PATH = STATE_DIR / "attempt_history.json"
+LEGACY_HISTORY_PATH = OUTPUT_DIR / "history.json"
+LEGACY_ATTEMPT_HISTORY_PATH = OUTPUT_DIR / "attempt_history.json"
+
+
+class HistoryIntegrityError(ValueError):
+    """Raised when a topic ledger is malformed; never silently reset history."""
 
 _TOPIC_TAGS = {
     "troubleshooting": {"troubleshooting", "트러블슈팅"},
@@ -30,14 +40,22 @@ _TOPIC_TAGS = {
 _SOURCE_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)]+)\)")
 
 
-def _load_json(path: Path) -> dict:
-    if not path.exists():
+def _load_json(path: Path, *, fallback: Path | None = None) -> dict:
+    source = path if path.exists() else fallback if fallback and fallback.exists() else None
+    if source is None:
         return {}
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-        return value if isinstance(value, dict) else {}
-    except (ValueError, OSError):
-        return {}
+        value = json.loads(source.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as exc:
+        raise HistoryIntegrityError(
+            f"소재 이력 파일을 읽을 수 없습니다: {source} ({type(exc).__name__}: {exc}). "
+            "원본을 보존하고 JSON을 복구한 뒤 다시 실행해주세요."
+        ) from exc
+    if not isinstance(value, dict):
+        raise HistoryIntegrityError(
+            f"소재 이력 파일의 최상위 값은 JSON 객체여야 합니다: {source}"
+        )
+    return value
 
 
 def _save_json(path: Path, value: dict) -> None:
@@ -48,11 +66,50 @@ def _save_json(path: Path, value: dict) -> None:
 
 
 def _load() -> dict:
-    return _load_json(HISTORY_PATH)
+    return _load_json(HISTORY_PATH, fallback=LEGACY_HISTORY_PATH)
 
 
 def _load_attempts() -> dict:
-    return _load_json(ATTEMPT_HISTORY_PATH)
+    return _load_json(ATTEMPT_HISTORY_PATH, fallback=LEGACY_ATTEMPT_HISTORY_PATH)
+
+
+def migrate_legacy_ledgers() -> list[Path]:
+    """Copy both legacy ledgers into state/ once, preserving their source files."""
+    migrated = []
+    for destination, legacy in (
+        (HISTORY_PATH, LEGACY_HISTORY_PATH),
+        (ATTEMPT_HISTORY_PATH, LEGACY_ATTEMPT_HISTORY_PATH),
+    ):
+        if destination.exists() or not legacy.exists():
+            continue
+        value = _load_json(legacy)
+        _save_json(destination, value)
+        migrated.append(destination)
+    return migrated
+
+
+def _canonical_title(title: str | None) -> str:
+    return re.sub(r"[^0-9a-z가-힣]+", "", str(title or "").casefold())
+
+
+def history_snapshot() -> dict:
+    """Return both ledgers and the exact storage paths currently supplying them."""
+    return {
+        "history": _load(),
+        "attempts": _load_attempts(),
+        "history_path": str(HISTORY_PATH),
+        "attempt_history_path": str(ATTEMPT_HISTORY_PATH),
+        "history_source_path": str(
+            HISTORY_PATH if HISTORY_PATH.exists()
+            else LEGACY_HISTORY_PATH if LEGACY_HISTORY_PATH.exists()
+            else HISTORY_PATH
+        ),
+        "attempt_history_source_path": str(
+            ATTEMPT_HISTORY_PATH if ATTEMPT_HISTORY_PATH.exists()
+            else LEGACY_ATTEMPT_HISTORY_PATH if LEGACY_ATTEMPT_HISTORY_PATH.exists()
+            else ATTEMPT_HISTORY_PATH
+        ),
+    }
 
 
 def _canonical_link(link: str | None) -> str:
@@ -76,12 +133,29 @@ def _upsert_topic_record(path: Path, topic_key: str, link: str | None, title: st
                          *, status: str | None = None) -> None:
     if not link and not title:
         return
-    data = _load_json(path)
+    if path in {HISTORY_PATH, ATTEMPT_HISTORY_PATH}:
+        migrate_legacy_ledgers()
+    fallback = (
+        LEGACY_HISTORY_PATH if path == HISTORY_PATH
+        else LEGACY_ATTEMPT_HISTORY_PATH if path == ATTEMPT_HISTORY_PATH
+        else None
+    )
+    data = _load_json(path, fallback=fallback)
     entries = data.setdefault(topic_key, [])
     normalized = _canonical_link(link)
+    title_key = _canonical_title(title)
     existing = next(
-        (item for item in entries
-         if normalized and _canonical_link(item.get("link")) == normalized),
+        (
+            item for item in entries
+            if (
+                normalized
+                and _canonical_link(item.get("link")) == normalized
+            ) or (
+                title_key
+                and not _canonical_link(item.get("link"))
+                and _canonical_title(item.get("title")) == title_key
+            )
+        ),
         None,
     )
     now = datetime.now().isoformat(timespec="seconds")
@@ -326,6 +400,7 @@ def filter_candidates(
 
 def clear_attempt(topic_key: str, link: str) -> bool:
     """Explicitly allow one failed source to be retried after a manual review."""
+    migrate_legacy_ledgers()
     data = _load_attempts()
     entries = data.get(topic_key, [])
     normalized = _canonical_link(link)

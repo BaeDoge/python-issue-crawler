@@ -1,0 +1,999 @@
+"""Read-only audit of local drafts, configured publish targets, and source ledgers.
+
+The audit intentionally does not fetch remotes or alter target repositories. Git
+publication checks use the local HEAD and the cached origin/<branch> ref, when
+available, so the report can distinguish workspace files, committed files, and
+files present in the last-fetched remote-tracking snapshot.
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from collections import defaultdict
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import history
+from config import AUTO_PUSH, LOG_DIR, OUTPUT_DIR, PROJECT_ROOT, PUBLISH_TARGETS
+
+
+_CATEGORY_DIR = {
+    "algorithm": "algorithm",
+    "troubleshooting": "troubleshooting",
+    "paper-review": "paper",
+    "paper": "paper",
+    "opensource": "opensource",
+}
+_MARKDOWN_LINK_RE = re.compile(r"\[[^\]]*\]\((https?://[^)\s]+)\)")
+_TITLE_PREFIX_RE = re.compile(r"^\s*\[[^\]]+\]\s*")
+_SOURCE_HEADINGS = re.compile(
+    r"(?im)^##\s+(?:출처|sources|references|참고문헌|참고자료)\s*$"
+)
+
+
+def _norm_tag(value: str) -> str:
+    return re.sub(r"[\s_-]+", "", str(value or "").casefold())
+
+
+def _norm_title(value: str) -> str:
+    value = _TITLE_PREFIX_RE.sub("", str(value or ""))
+    return re.sub(r"[^0-9a-z가-힣]+", "", value.casefold())
+
+
+def _primary_source_url(urls: list[str]) -> str:
+    """Select a source identifier likely to identify the problem/paper itself."""
+    for url in urls:
+        try:
+            parts = urlsplit(url)
+        except ValueError:
+            continue
+        host = (parts.hostname or "").casefold().removeprefix("www.")
+        path = (parts.path or "").casefold()
+        if (
+            (host == "stackoverflow.com" and re.search(r"/questions/\d+", path))
+            or (
+                host == "github.com"
+                and re.search(r"/(issues|pull)/\d+", path)
+            )
+            or (host == "leetcode.com" and path.startswith("/problems/"))
+            or (host == "arxiv.org" and path.startswith("/abs/"))
+            or host in {"doi.org", "dx.doi.org"}
+            or (host == "openalex.org" and path.startswith("/w"))
+        ):
+            return history._canonical_link(url)
+    return ""
+
+
+def _source_urls(content: str) -> list[str]:
+    match = _SOURCE_HEADINGS.search(content or "")
+    source_text = content[match.end():] if match else content or ""
+    return [url.rstrip(".,;") for url in _MARKDOWN_LINK_RE.findall(source_text)]
+
+
+def _identity(topic: str, title: str, urls: list[str], explicit_url: str = "") -> str:
+    source = history._canonical_link(explicit_url) or _primary_source_url(urls)
+    if not source and urls:
+        # Source lists are emitted in evidence order; the first item is the
+        # original candidate for sources without a recognizable platform URL.
+        source = history._canonical_link(urls[0])
+    if source:
+        return f"{topic}|source:{source}"
+    title_key = _norm_title(title)
+    return f"{topic}|title:{title_key}" if title_key else f"{topic}|slug"
+
+
+def _read_text(path: Path) -> tuple[str, str | None]:
+    try:
+        return path.read_text(encoding="utf-8"), None
+    except (OSError, UnicodeError) as exc:
+        return "", f"{type(exc).__name__}: {exc}"
+
+
+def _load_json(path: Path) -> tuple[dict, str | None]:
+    if not path.exists():
+        return {}, None
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {}, f"{type(exc).__name__}: {exc}"
+    if not isinstance(value, dict):
+        return {}, "최상위 JSON 값이 객체가 아닙니다."
+    return value, None
+
+
+def _local_articles() -> tuple[list[dict], list[dict]]:
+    articles: list[dict] = []
+    errors: list[dict] = []
+    if not OUTPUT_DIR.exists():
+        return articles, errors
+
+    for topic_dir in sorted(path for path in OUTPUT_DIR.iterdir() if path.is_dir()):
+        topic = topic_dir.name
+        for mdx_path in sorted(topic_dir.glob("*.mdx")):
+            if mdx_path.parent.name == "en":
+                continue
+            content, read_error = _read_text(mdx_path)
+            if read_error:
+                errors.append({"path": str(mdx_path), "error": read_error})
+                continue
+
+            meta_path = mdx_path.with_name(mdx_path.stem + ".meta.json")
+            meta, meta_error = _load_json(meta_path)
+            if meta_error:
+                errors.append({"path": str(meta_path), "error": meta_error})
+            title = str(meta.get("title") or history._frontmatter_value(content, "title") or mdx_path.stem)
+            candidate_title = str(meta.get("chosen_candidate") or title)
+            sources = meta.get("sources") if isinstance(meta.get("sources"), list) else []
+            source_urls = [
+                str(item.get("url"))
+                for item in sources
+                if isinstance(item, dict) and item.get("url")
+            ]
+            source_urls.extend(_source_urls(content))
+            source_urls = list(dict.fromkeys(source_urls))
+            chosen_link = str(meta.get("chosen_link") or "")
+            if not chosen_link and isinstance(meta.get("evidence_bundle"), dict):
+                chosen_link = str(meta["evidence_bundle"].get("primary_source_url") or "")
+
+            en_path = topic_dir / "en" / mdx_path.name
+            translation = meta.get("english_translation") if isinstance(meta.get("english_translation"), dict) else {}
+            publication = meta.get("publication") if isinstance(meta.get("publication"), dict) else {}
+            articles.append({
+                "topic": topic,
+                "title": title,
+                "candidate_title": candidate_title,
+                "slug": mdx_path.stem,
+                "path": str(mdx_path),
+                "meta_path": str(meta_path) if meta_path.exists() else "",
+                "meta": meta,
+                "review_passed": meta.get("review_passed"),
+                "translation_status": translation.get("status", ""),
+                "translation": translation,
+                "english_path": str(en_path),
+                "english_exists": en_path.is_file(),
+                "publication": publication,
+                "source_urls": source_urls,
+                "primary_source_url": chosen_link or _primary_source_url(source_urls),
+                "topic_context": history._topic_context_from_mdx(content),
+                "identity": _identity(topic, title, source_urls, chosen_link),
+                "published_at": history._frontmatter_value(content, "publishedAt"),
+            })
+    return articles, errors
+
+
+def _target_roots(target: dict, topic: str) -> tuple[Path, Path | None, Path, Path | None]:
+    repo = Path(target["repo_path"]).expanduser()
+    category = _CATEGORY_DIR.get(topic, topic)
+    ko_rel = Path(target["posts_dir"])
+    if target.get("category_subdirs"):
+        ko_rel /= category
+    en_rel = None
+    if target.get("en_posts_dir"):
+        en_rel = Path(target["en_posts_dir"])
+        if target.get("category_subdirs"):
+            en_rel /= category
+    return repo / ko_rel, (repo / en_rel if en_rel else None), ko_rel, en_rel
+
+
+def _run_git(repo: Path, *args: str) -> tuple[str, bool]:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "", False
+    return (result.stdout or "").strip(), result.returncode == 0
+
+
+def _refresh_target_branch(repo: Path, branch: str) -> dict:
+    """Update only origin/<branch>; this does not checkout or modify the worktree."""
+    if not (repo / ".git").exists():
+        return {"attempted": True, "ok": False, "error": f"{repo} is not a Git repository"}
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo), "fetch", "--quiet", "origin", branch],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=90,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"attempted": True, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "git fetch failed").strip()
+        return {"attempted": True, "ok": False, "error": detail}
+    return {"attempted": True, "ok": True, "error": ""}
+
+
+def _git_snapshot(repo: Path, branch: str, rel_roots: list[Path]) -> dict:
+    empty = {
+        "available": False,
+        "head": "",
+        "origin_ref": f"origin/{branch}",
+        "origin_ref_sha": "",
+        "head_paths": set(),
+        "origin_paths": set(),
+        "dirty_paths": set(),
+    }
+    if not (repo / ".git").exists():
+        return empty
+
+    head, head_ok = _run_git(repo, "rev-parse", "--verify", "HEAD")
+    if not head_ok:
+        return empty
+
+    roots = [root.as_posix() for root in rel_roots if root is not None]
+    head_text, tree_ok = _run_git(repo, "ls-tree", "-r", "--name-only", "HEAD", "--", *roots)
+    origin_ref = f"origin/{branch}"
+    origin_sha, origin_ok = _run_git(repo, "rev-parse", "--verify", "--quiet", origin_ref)
+    origin_text, origin_tree_ok = ("", False)
+    if origin_ok:
+        origin_text, origin_tree_ok = _run_git(
+            repo, "ls-tree", "-r", "--name-only", origin_ref, "--", *roots
+        )
+
+    status_text, status_ok = _run_git(repo, "status", "--porcelain=v1", "--untracked-files=all")
+    dirty_paths = set()
+    if status_ok:
+        for line in status_text.splitlines():
+            if len(line) < 4:
+                continue
+            value = line[3:].strip()
+            if " -> " in value:
+                value = value.rsplit(" -> ", 1)[-1]
+            dirty_paths.add(value.strip('"'))
+
+    return {
+        "available": True,
+        "head": head,
+        "origin_ref": origin_ref,
+        "origin_ref_sha": origin_sha if origin_ok else "",
+        "head_paths": set(head_text.splitlines()) if tree_ok else set(),
+        "origin_paths": set(origin_text.splitlines()) if origin_tree_ok else set(),
+        "origin_tree_available": bool(origin_ok and origin_tree_ok),
+        "dirty_paths": dirty_paths,
+    }
+
+
+def _file_state(repo: Path, destination: Path, git: dict) -> dict:
+    try:
+        rel = destination.relative_to(repo).as_posix()
+    except ValueError:
+        rel = destination.as_posix()
+    exists = destination.is_file()
+    in_head = bool(git.get("available") and rel in git.get("head_paths", set()))
+    in_origin = bool(git.get("origin_tree_available") and rel in git.get("origin_paths", set()))
+    dirty = bool(git.get("available") and rel in git.get("dirty_paths", set()))
+
+    if in_origin:
+        state = "origin_ref"
+    elif in_head:
+        state = "committed"
+    elif exists:
+        state = "working_tree_only"
+    else:
+        state = "missing"
+    return {
+        "path": str(destination),
+        "relative_path": rel,
+        "exists": exists,
+        "committed": in_head,
+        "origin_ref_contains": in_origin,
+        "working_tree_dirty": dirty,
+        "state": state,
+    }
+
+
+def _matches_topic(path: Path, content: str, topic: str, category_subdirs: bool) -> bool:
+    tag = history._frontmatter_value(content, "tag")
+    expected = {_norm_tag(value) for value in history._expected_tags(topic)}
+    if tag:
+        return _norm_tag(tag) in expected
+    if category_subdirs:
+        return True
+    expected_dirs = {
+        "troubleshooting": {"troubleshooting"},
+        "algorithm": {"algorithm"},
+        "paper-review": {"paper", "paper-review"},
+        "opensource": {"opensource", "open-source"},
+    }.get(topic, set())
+    return bool({part.casefold() for part in path.parts} & expected_dirs)
+
+
+def _scan_target_posts(target: dict, topics: list[str], git: dict) -> tuple[list[dict], list[dict]]:
+    """Inventory target posts from origin/<branch>, HEAD, and the working tree."""
+    repo = Path(target["repo_path"]).expanduser()
+    records: list[dict] = []
+    errors: list[dict] = []
+    if not repo.exists():
+        return records, errors
+
+    locale_roots = []
+    for topic in topics:
+        ko_root, en_root, ko_rel, en_rel = _target_roots(target, topic)
+        locale_roots.append(("ko", ko_root, ko_rel, topic))
+        if en_root is not None and en_rel is not None:
+            locale_roots.append(("en", en_root, en_rel, topic))
+
+    candidates: set[tuple[str, str, str]] = set()
+    tracked_paths = (
+        set(git.get("origin_paths", set()))
+        | set(git.get("head_paths", set()))
+    )
+    for locale, root, rel_root, topic in locale_roots:
+        if root.exists():
+            for path in root.rglob("*.mdx"):
+                if any(part in {".git", "node_modules", ".next"} for part in path.parts):
+                    continue
+                if locale == "ko" and en_root is not None:
+                    try:
+                        path.relative_to(en_root)
+                        continue
+                    except ValueError:
+                        pass
+                try:
+                    relative = path.relative_to(repo).as_posix()
+                except ValueError:
+                    continue
+                candidates.add((locale, topic, relative))
+
+        root_prefix = rel_root.as_posix().rstrip("/")
+        english_prefix = en_rel.as_posix().rstrip("/") if en_rel is not None else ""
+        for relative in tracked_paths:
+            if locale == "ko" and english_prefix and (
+                relative == english_prefix or relative.startswith(english_prefix + "/")
+            ):
+                continue
+            if (
+                relative.endswith(".mdx")
+                and (relative == root_prefix or relative.startswith(root_prefix + "/"))
+            ):
+                candidates.add((locale, topic, relative))
+
+    for locale, topic, relative in sorted(candidates):
+        path = repo / Path(relative)
+        if any(part in {".git", "node_modules", ".next"} for part in Path(relative).parts):
+            continue
+
+        in_origin = relative in git.get("origin_paths", set())
+        in_head = relative in git.get("head_paths", set())
+        revision = (
+            f"{git.get('origin_ref')}:{relative}" if in_origin
+            else f"HEAD:{relative}" if in_head
+            else ""
+        )
+        if revision and git.get("available"):
+            content, read_error = _read_git_file(repo, revision)
+        elif path.is_file():
+            content, read_error = _read_text(path)
+        else:
+            content, read_error = "", "파일 내용을 작업 트리/로컬 Git 객체에서 읽지 못했습니다."
+
+        if read_error:
+            errors.append({"path": str(path), "error": read_error})
+            continue
+        if not _matches_topic(path, content, topic, bool(target.get("category_subdirs"))):
+            continue
+
+        title = history._frontmatter_value(content, "title") or path.stem
+        source_urls = _source_urls(content)
+        file_state = _file_state(repo, path, git)
+        records.append({
+            "target": target["name"],
+            "topic": topic,
+            "locale": locale,
+            "title": title,
+            "slug": path.stem,
+            "path": str(path),
+            "relative_path": file_state["relative_path"],
+            "identity": _identity(topic, title, source_urls),
+            "source_urls": source_urls,
+            "primary_source_url": _primary_source_url(source_urls),
+            "topic_context": history._topic_context_from_mdx(content),
+            "file_state": file_state,
+        })
+    return records, errors
+
+
+def _read_git_file(repo: Path, revision_path: str) -> tuple[str, str | None]:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo), "show", revision_path],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "", f"{type(exc).__name__}: {exc}"
+    if result.returncode != 0:
+        return "", (result.stderr or f"git show failed for {revision_path}").strip()
+    return result.stdout, None
+
+
+def _history_git_status(path: Path, project_root: Path) -> dict:
+    result = {
+        "path": str(path),
+        "exists": path.is_file(),
+        "tracked": False,
+        "ignored": False,
+        "working_tree": "missing" if not path.exists() else "unknown",
+    }
+    if not path.exists():
+        return result
+    try:
+        relative = path.resolve().relative_to(project_root.resolve()).as_posix()
+    except ValueError:
+        result["working_tree"] = "outside_project_repository"
+        return result
+
+    _, tracked = _run_git(project_root, "ls-files", "--error-unmatch", relative)
+    _, ignored = _run_git(project_root, "check-ignore", "-q", "--no-index", relative)
+    status, status_ok = _run_git(
+        project_root, "status", "--porcelain=v1", "--untracked-files=all", "--", relative
+    )
+    result["tracked"] = tracked
+    result["ignored"] = ignored
+    if status_ok and status:
+        result["working_tree"] = "modified_or_untracked"
+    elif tracked:
+        result["working_tree"] = "clean"
+    elif ignored:
+        result["working_tree"] = "ignored"
+    else:
+        result["working_tree"] = "untracked"
+    return result
+
+
+def _ledger_duplicates(data: dict, ledger_name: str) -> list[dict]:
+    duplicates: list[dict] = []
+    for topic, entries in data.items():
+        if not isinstance(entries, list):
+            continue
+        grouped: dict[str, list[dict]] = defaultdict(list)
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            link_key = history._canonical_link(item.get("link"))
+            title_key = _norm_title(item.get("title"))
+            key = f"link:{link_key}" if link_key else f"title:{title_key}" if title_key else ""
+            if key:
+                grouped[key].append(item)
+        for key, matches in grouped.items():
+            if len(matches) > 1:
+                duplicates.append({
+                    "ledger": ledger_name,
+                    "topic": topic,
+                    "identity": key,
+                    "count": len(matches),
+                    "titles": [item.get("title", "") for item in matches],
+                    "statuses": [item.get("status", "") for item in matches],
+                })
+    return duplicates
+
+
+def _article_status(article: dict, target_states: list[dict], english_required: bool) -> tuple[str, str]:
+    if article.get("review_passed") is False:
+        return "review_failed", "한국어 검수 또는 최종 MDX 검증 미통과"
+    if article.get("review_passed") is None:
+        return "review_unknown", "메타데이터에 검수 결과가 없어 자동 판정할 수 없음"
+    if english_required and not article.get("english_exists"):
+        translation_status = article.get("translation_status")
+        if translation_status in {"failed", "not_attempted_review_failed"}:
+            return "english_missing", "영문 번역 실패 또는 검수 미통과로 영문 MDX가 없음"
+        return "english_missing", "이중언어 발행 대상이지만 로컬 영문 MDX가 없음"
+    if not target_states:
+        return "no_targets", "PUBLISH_TARGETS가 비어 있어 발행 대상을 확인할 수 없음"
+
+    publication = article.get("publication") or {}
+    publication_status = publication.get("status", "")
+    if publication_status == "held_for_permission":
+        return "held_for_permission", publication.get("reason") or "제3자 자료의 사용 허가 확인 대기"
+    if publication_status == "skipped_no_publish":
+        return "skipped_no_publish", publication.get("reason") or "--no-publish 옵션으로 발행을 생략함"
+
+    required = []
+    for target in target_states:
+        required.append(target["ko"])
+        if target.get("en") is not None:
+            required.append(target["en"])
+
+    if required and all(item.get("state") == "origin_ref" for item in required):
+        return "remote_ref", "모든 발행 대상의 로컬 origin 추적 브랜치에서 파일 확인"
+    if required and all(item.get("state") == "duplicate_exists_remote" for item in required):
+        return "duplicate_exists_remote", "동일 소재가 발행 대상에 다른 slug로 이미 존재함"
+    if required and all(item.get("state") in {"origin_ref", "committed"} for item in required):
+        return "committed_not_pushed", "대상 저장소에는 커밋됐지만 origin 추적 브랜치 반영은 확인되지 않음"
+    if any(item.get("state") != "missing" for item in required):
+        return "partially_published", "일부 대상 또는 작업 트리에만 파일이 존재함"
+    if publication_status in {"publish_failed", "partial_publish_failure"}:
+        return "publish_failed", publication.get("reason") or "게시 과정에서 오류가 발생함"
+    return "not_published", "발행 대상 저장소에서 게시글 파일을 찾지 못함"
+
+
+def _build_target_states(
+    article: dict,
+    targets: list[dict],
+    target_git: dict[str, dict],
+    target_posts: list[dict],
+) -> list[dict]:
+    result = []
+    topic = article["topic"]
+    for target in targets:
+        repo = Path(target["repo_path"]).expanduser()
+        ko_root, en_root, ko_rel, en_rel = _target_roots(target, topic)
+        ko_path = ko_root / f"{article['slug']}.mdx"
+        git = target_git.get(target["name"], {})
+        ko_state = _file_state(repo, ko_path, git)
+        en_state = _file_state(repo, en_root / f"{article['slug']}.mdx", git) if en_root else None
+
+        # If an identical source already exists under another slug, expose it as
+        # a likely duplicate instead of treating the expected destination as empty.
+        for locale, state in (("ko", ko_state), ("en", en_state)):
+            if state is None or state["exists"]:
+                continue
+            matches = [
+                item for item in target_posts
+                if item["target"] == target["name"]
+                and item["topic"] == topic
+                and item["locale"] == locale
+                and item["identity"] == article["identity"]
+            ]
+            if matches:
+                state["same_topic_other_paths"] = [item["path"] for item in matches]
+                if any(item["file_state"]["state"] == "origin_ref" for item in matches):
+                    state["state"] = "duplicate_exists_remote"
+                elif any(item["file_state"]["state"] == "committed" for item in matches):
+                    state["state"] = "duplicate_exists_committed"
+                else:
+                    state["state"] = "duplicate_exists_workspace"
+
+        result.append({
+            "target": target["name"],
+            "repo_path": str(repo),
+            "branch": target["branch"],
+            "ko": ko_state,
+            "en": en_state,
+        })
+    return result
+
+
+def _semantic_duplicate_pairs(
+    items: list[dict],
+    group_by: tuple[str, ...],
+    scope: str,
+) -> list[dict]:
+    """Find likely duplicate topics using the same conservative rules as candidate filtering."""
+    grouped: dict[tuple, list[dict]] = defaultdict(list)
+    for item in items:
+        grouped[tuple(item.get(key, "") for key in group_by)].append(item)
+
+    duplicates: list[dict] = []
+    for group_key, rows in grouped.items():
+        seen_records: list[dict] = []
+        seen_items: list[dict] = []
+        for item in sorted(rows, key=lambda row: (row.get("path", ""), row.get("title", ""))):
+            duplicate = history.find_duplicate_topic(
+                item.get("title", ""),
+                item.get("primary_source_url"),
+                seen_records,
+            )
+            if duplicate:
+                matched = next(
+                    (
+                        previous for previous in reversed(seen_items)
+                        if previous.get("title") == duplicate.get("title")
+                        and (
+                            not duplicate.get("link")
+                            or history._canonical_link(previous.get("primary_source_url"))
+                            == history._canonical_link(duplicate.get("link"))
+                        )
+                    ),
+                    None,
+                )
+                if matched and matched.get("identity") != item.get("identity"):
+                    duplicates.append({
+                        "scope": scope,
+                        "group": list(group_key),
+                        "reason": duplicate.get("reason", "유사한 주제"),
+                        "score": duplicate.get("score"),
+                        "existing": {
+                            "title": matched.get("title", ""),
+                            "path": matched.get("path", ""),
+                        },
+                        "duplicate": {
+                            "title": item.get("title", ""),
+                            "path": item.get("path", ""),
+                        },
+                    })
+            seen_records.append({
+                "title": item.get("title", ""),
+                "link": item.get("primary_source_url"),
+                "topic_context": item.get("topic_context", ""),
+            })
+            seen_items.append(item)
+    return duplicates
+
+
+def build_status_report(*, refresh_remote: bool = False) -> dict:
+    """Audit local state; optionally fetch origin refs before checking target posts."""
+    errors: list[dict] = []
+    try:
+        snapshot = history.history_snapshot()
+        history_data = snapshot.get("history", {})
+        attempts_data = snapshot.get("attempts", {})
+    except history.HistoryIntegrityError as exc:
+        snapshot = {
+            "history": {},
+            "attempts": {},
+            "history_path": str(history.HISTORY_PATH),
+            "attempt_history_path": str(history.ATTEMPT_HISTORY_PATH),
+            "history_source_path": str(history.HISTORY_PATH),
+            "attempt_history_source_path": str(history.ATTEMPT_HISTORY_PATH),
+        }
+        history_data, attempts_data = {}, {}
+        errors.append({"kind": "history_integrity", "error": str(exc)})
+
+    local_posts, local_errors = _local_articles()
+    errors.extend({"kind": "local_file", **item} for item in local_errors)
+    topic_keys = sorted({
+        *history_data.keys(),
+        *attempts_data.keys(),
+        *(item["topic"] for item in local_posts),
+        "troubleshooting", "algorithm", "paper-review", "opensource",
+    } - {"paper"})
+
+    target_git: dict[str, dict] = {}
+    target_fetch: dict[str, dict] = {}
+    target_posts: list[dict] = []
+    for target in PUBLISH_TARGETS:
+        repo = Path(target["repo_path"]).expanduser()
+        if refresh_remote:
+            target_fetch[target["name"]] = _refresh_target_branch(
+                repo, str(target.get("branch", "main"))
+            )
+            if not target_fetch[target["name"]]["ok"]:
+                errors.append({
+                    "kind": "target_fetch",
+                    "target": target["name"],
+                    "error": target_fetch[target["name"]]["error"],
+                })
+        else:
+            target_fetch[target["name"]] = {
+                "attempted": False, "ok": None, "error": ""
+            }
+        roots = []
+        for topic in topic_keys:
+            _, _, ko_rel, en_rel = _target_roots(target, topic)
+            roots.append(ko_rel)
+            if en_rel is not None:
+                roots.append(en_rel)
+        git = _git_snapshot(repo, str(target.get("branch", "main")), list(dict.fromkeys(roots)))
+        target_git[target["name"]] = git
+        records, target_errors = _scan_target_posts(target, topic_keys, git)
+        target_posts.extend(records)
+        errors.extend({"kind": "target_file", "target": target["name"], **item} for item in target_errors)
+
+    target_states_by_slug = {}
+    for article in local_posts:
+        states = _build_target_states(article, PUBLISH_TARGETS, target_git, target_posts)
+        status, reason = _article_status(
+            article,
+            states,
+            english_required=any(bool(target.get("en_posts_dir")) for target in PUBLISH_TARGETS),
+        )
+        article["target_states"] = states
+        article["status"] = status
+        article["status_label"] = {
+            "review_failed": "검수 미통과",
+            "review_unknown": "검수 상태 불명",
+            "english_missing": "영문 문서 미보유",
+            "no_targets": "발행 대상 없음",
+            "held_for_permission": "제3자 자료 확인 대기",
+            "skipped_no_publish": "발행 생략",
+            "publish_failed": "발행 실패",
+            "remote_ref": "발행 브랜치 반영 확인",
+            "duplicate_exists_remote": "동일 소재가 다른 경로로 이미 발행됨",
+            "committed_not_pushed": "커밋 완료 / 원격 반영 미확인",
+            "partially_published": "일부 대상만 반영",
+            "not_published": "미발행",
+        }.get(status, status)
+        article["reason"] = reason
+        article["is_published"] = status == "remote_ref"
+        target_states_by_slug[(article["topic"], article["slug"])] = states
+
+    # A single article copied to multiple configured repositories is an expected
+    # mirror. A duplicate warning is raised only when the same identity occurs
+    # more than once inside one target and one locale.
+    grouped_posts: dict[tuple[str, str, str, str], list[dict]] = defaultdict(list)
+    mirror_groups: dict[tuple[str, str, str], list[dict]] = defaultdict(list)
+    for item in target_posts:
+        grouped_posts[(item["target"], item["topic"], item["locale"], item["identity"])].append(item)
+        mirror_groups[(item["topic"], item["locale"], item["identity"])].append(item)
+
+    local_groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for item in local_posts:
+        local_groups[(item["topic"], item["identity"])].append(item)
+    local_duplicates = [
+        {
+            "topic": topic,
+            "identity": identity,
+            "count": len(items),
+            "posts": [{"title": item["title"], "path": item["path"]} for item in items],
+        }
+        for (topic, identity), items in local_groups.items()
+        if len({item["slug"] for item in items}) > 1
+    ]
+
+    published_duplicates = []
+    for (target_name, topic, locale, identity), items in grouped_posts.items():
+        unique_paths = {item["relative_path"] for item in items}
+        if len(unique_paths) > 1:
+            published_duplicates.append({
+                "target": target_name,
+                "topic": topic,
+                "locale": locale,
+                "identity": identity,
+                "count": len(unique_paths),
+                "posts": [{"title": item["title"], "path": item["path"]} for item in items],
+            })
+
+    expected_mirrors = []
+    for (topic, locale, identity), items in mirror_groups.items():
+        target_names = {item["target"] for item in items}
+        if len(target_names) > 1 and not any(
+            group["topic"] == topic and group["locale"] == locale and group["identity"] == identity
+            for group in published_duplicates
+        ):
+            expected_mirrors.append({
+                "topic": topic,
+                "locale": locale,
+                "identity": identity,
+                "targets": sorted(target_names),
+                "count": len(items),
+            })
+
+    ledger_duplicates = (
+        _ledger_duplicates(history_data, "history.json")
+        + _ledger_duplicates(attempts_data, "attempt_history.json")
+    )
+    possible_duplicate_posts = (
+        _semantic_duplicate_pairs(local_posts, ("topic",), "local")
+        + _semantic_duplicate_pairs(
+            target_posts, ("target", "topic", "locale"), "publish_target"
+        )
+    )
+
+    local_identity_keys = {item["identity"] for item in local_posts}
+    target_identity_keys = {item["identity"] for item in target_posts}
+    attempts_without_draft = []
+    for topic, entries in attempts_data.items():
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            identity = _identity(topic, str(entry.get("title") or ""), [], str(entry.get("link") or ""))
+            if identity in local_identity_keys or identity in target_identity_keys:
+                continue
+            if not entry.get("link"):
+                candidate_key = _norm_title(entry.get("title", ""))
+                if candidate_key and any(
+                    post["topic"] == topic
+                    and _norm_title(post.get("candidate_title", "")) == candidate_key
+                    for post in local_posts
+                ):
+                    continue
+            status = str(entry.get("status") or "unknown")
+            reason = {
+                "writer_failed": "Writer 실패로 MDX 파일이 만들어지지 않았을 가능성",
+                "drafting": "작성 도중 중단됐거나 상태 갱신 전에 종료된 기록",
+                "in_progress": "작성 단계가 완료되지 않은 기록",
+                "review_failed": "검수 미통과 기록이며 현재 로컬 초안을 찾지 못함",
+                "english_translation_failed": "영문 번역 실패 기록이며 현재 로컬 초안을 찾지 못함",
+                "review_passed": "검수 통과 이력은 있지만 현재 로컬 초안/발행 파일을 찾지 못함",
+            }.get(status, f"현재 로컬 초안이나 발행 대상에서 찾지 못함 (상태: {status})")
+            attempts_without_draft.append({
+                "topic": topic,
+                "title": entry.get("title", ""),
+                "link": entry.get("link", ""),
+                "status": status,
+                "at": entry.get("at", ""),
+                "reason": reason,
+            })
+
+    history_git = [
+        _history_git_status(Path(snapshot["history_source_path"]), PROJECT_ROOT),
+        _history_git_status(Path(snapshot["attempt_history_source_path"]), PROJECT_ROOT),
+    ]
+    canonical_git = [
+        _history_git_status(Path(snapshot["history_path"]), PROJECT_ROOT),
+        _history_git_status(Path(snapshot["attempt_history_path"]), PROJECT_ROOT),
+    ]
+
+    unpublished = [item for item in local_posts if not item["is_published"]]
+    summary = {
+        "local_korean_posts": len(local_posts),
+        "local_review_failed": sum(item["status"] == "review_failed" for item in local_posts),
+        "local_english_missing": sum(item["status"] == "english_missing" for item in local_posts),
+        "published_to_all_cached_origin_refs": sum(item["is_published"] for item in local_posts),
+        "local_not_confirmed_published": len(unpublished),
+        "target_posts": len(target_posts),
+        "local_duplicates": len(local_duplicates),
+        "published_duplicates": len(published_duplicates),
+        "possible_duplicate_posts": len(possible_duplicate_posts),
+        "expected_cross_target_mirrors": len(expected_mirrors),
+        "ledger_duplicates": len(ledger_duplicates),
+        "attempts_without_draft": len(attempts_without_draft),
+        "integrity_errors": sum(item.get("kind") == "history_integrity" for item in errors),
+    }
+
+    return {
+        "generated_at": __import__("datetime").datetime.now().astimezone().isoformat(timespec="seconds"),
+        "mode": "remote_refreshed_audit" if refresh_remote else "cached_local_audit_no_remote_fetch",
+        "auto_push": AUTO_PUSH,
+        "publish_targets": [
+            {
+                "name": target["name"],
+                "repo_path": str(Path(target["repo_path"]).expanduser()),
+                "branch": target.get("branch", "main"),
+                "english_required": bool(target.get("en_posts_dir")),
+                "git_available": bool(target_git.get(target["name"], {}).get("available")),
+                "origin_ref": target_git.get(target["name"], {}).get("origin_ref", ""),
+                "origin_ref_sha": target_git.get(target["name"], {}).get("origin_ref_sha", ""),
+                "origin_ref_checked": bool(target_git.get(target["name"], {}).get("origin_tree_available")),
+                "fetch": target_fetch.get(target["name"], {}),
+                "dirty_path_count": len(target_git.get(target["name"], {}).get("dirty_paths", set())),
+            }
+            for target in PUBLISH_TARGETS
+        ],
+        "summary": summary,
+        "local_posts": local_posts,
+        "unpublished_posts": unpublished,
+        "target_posts": target_posts,
+        "local_duplicates": local_duplicates,
+        "published_duplicates": published_duplicates,
+        "possible_duplicate_posts": possible_duplicate_posts,
+        "expected_cross_target_mirrors": expected_mirrors,
+        "ledger_duplicates": ledger_duplicates,
+        "attempts_without_draft": attempts_without_draft,
+        "history_storage": {
+            "history_path": snapshot["history_path"],
+            "attempt_history_path": snapshot["attempt_history_path"],
+            "active_history_source": snapshot["history_source_path"],
+            "active_attempt_source": snapshot["attempt_history_source_path"],
+            "active_source_git": history_git,
+            "canonical_git": canonical_git,
+            "history_records": sum(len(v) for v in history_data.values() if isinstance(v, list)),
+            "attempt_records": sum(len(v) for v in attempts_data.values() if isinstance(v, list)),
+        },
+        "errors": errors,
+    }
+
+
+def print_status_report(report: dict) -> None:
+    summary = report["summary"]
+    print("\n" + "=" * 72)
+    print("콘텐츠 상태 점검 (로컬 파일 + PUBLISH_TARGETS)")
+    print("=" * 72)
+    print(f"로컬 한국어 초안: {summary['local_korean_posts']}편")
+    print(f"발행 대상 게시글: {summary['target_posts']}개 파일")
+    print(f"모든 origin 추적 브랜치 반영 확인: {summary['published_to_all_cached_origin_refs']}편")
+    print(f"미발행/반영 미확인 로컬 초안: {summary['local_not_confirmed_published']}편")
+    print(f"검수 미통과: {summary['local_review_failed']}편 / 영문 미보유: {summary['local_english_missing']}편")
+    print(f"로컬 초안 내부 중복: {summary['local_duplicates']}건")
+    print(f"발행 대상 저장소 내부 중복: {summary['published_duplicates']}건")
+    print(f"정규화 기준 유사 주제 중복 의심: {summary['possible_duplicate_posts']}건")
+    print(f"대상 저장소 간 동일 글 복제(정상): {summary['expected_cross_target_mirrors']}건")
+    print(f"이력 파일 내부 중복: {summary['ledger_duplicates']}건")
+    print(f"초안 파일이 없는 시도 이력: {summary['attempts_without_draft']}건")
+    print("-" * 72)
+
+    if report["target_posts"]:
+        print("\n[현재 PUBLISH_TARGETS에서 확인한 게시글]")
+        for item in report["target_posts"]:
+            print(
+                f"- {item['target']} / {item['topic']} / {item['locale'].upper()}: "
+                f"{item['title']} [{item['file_state']['state']}]"
+            )
+            print(f"  {item['relative_path']}")
+    else:
+        print("\n[발행 대상 게시글] 확인된 파일 없음")
+
+    if report["unpublished_posts"]:
+        print("\n[로컬에서 생성했지만 모든 발행 대상에 반영되지 않은 글]")
+        for item in report["unpublished_posts"]:
+            print(f"- [{item['topic']}] {item['title']}")
+            print(f"  상태: {item['status_label']} — {item['reason']}")
+            print(f"  파일: {item['path']}")
+            for target in item.get("target_states", []):
+                ko = target["ko"]["state"]
+                en = target["en"]["state"] if target.get("en") else "미요구"
+                print(f"  대상 {target['target']}: KO={ko}, EN={en}")
+    else:
+        print("[미발행 로컬 초안] 없음")
+
+    if report["attempts_without_draft"]:
+        print("\n[생성 시도 이력에는 있지만 초안/발행 파일이 없는 소재]")
+        for item in report["attempts_without_draft"]:
+            print(f"- [{item['topic']}] {item['title']} ({item['status']})")
+            print(f"  {item['reason']}")
+            if item.get("link"):
+                print(f"  원문: {item['link']}")
+
+    if report["local_duplicates"]:
+        print("\n[로컬 초안 내부 중복 의심]")
+        for group in report["local_duplicates"]:
+            print(f"- {group['topic']}: {group['count']}개")
+            for post in group["posts"]:
+                print(f"  {post['title']} — {post['path']}")
+
+    if report["published_duplicates"]:
+        print("\n[발행 대상 저장소 내부 중복 의심]")
+        for group in report["published_duplicates"]:
+            print(f"- {group['target']} / {group['topic']} / {group['locale']}: {group['count']}개")
+            for post in group["posts"]:
+                print(f"  {post['title']} — {post['path']}")
+
+    if report["possible_duplicate_posts"]:
+        print("\n[제목/핵심 단어 기준 중복 의심]")
+        for group in report["possible_duplicate_posts"]:
+            print(f"- {group['scope']} / {group['group']}: {group['reason']} (점수 {group['score']})")
+            print(f"  기존: {group['existing']['title']} — {group['existing']['path']}")
+            print(f"  의심: {group['duplicate']['title']} — {group['duplicate']['path']}")
+
+    if report["ledger_duplicates"]:
+        print("\n[소재 이력 JSON 내부 중복]")
+        for group in report["ledger_duplicates"]:
+            print(f"- {group['ledger']} / {group['topic']} / {group['identity']} ({group['count']}건)")
+
+    print("\n[소재 목록 저장 위치 및 Git 추적]")
+    storage = report["history_storage"]
+    print(f"- 검수 이력: {storage['history_path']}")
+    print(f"- 시도 이력: {storage['attempt_history_path']}")
+    for label, item in zip(("검수 이력", "시도 이력"), storage["active_source_git"]):
+        if item["tracked"]:
+            state = "Git 추적 중"
+        elif item["ignored"]:
+            state = "Git ignore 대상"
+        elif item["exists"]:
+            state = "아직 Git 미추적"
+        else:
+            state = "파일 없음"
+        print(f"  현재 읽는 {label}: {state} / {item['path']}")
+    for item in storage["canonical_git"]:
+        state = (
+            "Git 추적 중" if item["tracked"]
+            else "Git ignore 대상" if item["ignored"]
+            else "아직 Git 미추적" if item["exists"]
+            else "다음 기록 때 생성 예정"
+        )
+        print(f"  새 저장 위치 {Path(item['path']).name}: {state}")
+    print("  참고: 게시 여부는 로컬 origin/<branch> 참조 기준입니다. Git push 이후 사이트 빌드/배포 완료까지 확인하지는 않습니다.")
+    if report["mode"] == "remote_refreshed_audit":
+        print("  원격 fetch를 요청했습니다. 대상별 결과는 JSON의 publish_targets[].fetch에서 확인할 수 있습니다.")
+    else:
+        print("  기본 점검은 fetch 없이 캐시된 origin 참조만 확인합니다. 최신 원격 상태가 필요하면 --status-refresh를 추가하세요.")
+
+    if report["errors"]:
+        print("\n[점검 중 오류]")
+        for item in report["errors"]:
+            print(f"- {item}")
+    print("=" * 72)
+
+
+def write_status_json(report: dict, destination: str | Path | None = None) -> Path:
+    path = Path(destination) if destination else LOG_DIR / "content_status_latest.json"
+    if not path.is_absolute():
+        path = PROJECT_ROOT / path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=list), encoding="utf-8")
+    return path
