@@ -37,6 +37,7 @@ from verify.troubleshooting_quality import (
 from verify.algorithm_runtime import validate_and_run_algorithm_tests
 from verify.repository_paths import find_unverified_repository_paths as _find_unverified_repository_paths
 from verify.mdx import validate_mdx_markup
+from verify.rich_mdx import validate_rich_mdx_components
 from verify.article_quality import (
     validate_article_prose, validate_unreviewed_images, validate_korean_polite_style,
 )
@@ -208,17 +209,23 @@ def _writer_prompt(spec: TopicSpec, chosen_title: str, context_text: str) -> str
         )
 
     shared_rules += (
-        "MDX 편집 디자인 규칙:\n"
-        "- 글을 제목과 긴 문단만 나열한 보고서처럼 만들지 않는다. 핵심 정보가 잘 보이도록 문단 길이, 인용문, 목록, 표, 코드 블록과 지원되는 컴포넌트를 조합한다.\n"
-        "- 내용에 맞는 컴포넌트를 2~4종류 정도 선택한다. 억지로 채우지 말고 적합한 요소가 없다면 Markdown을 사용한다.\n"
-        "- 핵심 주의·요약·실수하기 쉬운 조건에는 Callout을 사용한다. 순서가 있는 해결 절차에는 Steps/Step을 사용한다.\n"
-        "- 명령 실행, 터미널 로그 또는 결과를 묶을 때는 Terminal을 사용한다. 대안의 장단점 비교에는 Compare/ComparePanel을 사용한다.\n"
-        "- 실제로 확인한 파일 구조가 있을 때만 FileTree를 사용한다. 근거가 있는 수치와 시간 복잡도는 StatGrid/Stat으로 강조할 수 있다.\n"
-        "- 실제 확인 항목이 있을 때 Checklist를 사용하고, 단계가 시간 순서일 때만 Timeline/TimelineItem을 사용한다.\n"
-        "- 컴포넌트는 장식이 아니라 정보 구조를 돕는 용도로 쓴다. 같은 정보를 문단과 박스에서 중복하지 않는다.\n"
-        "- 실제 수치가 확인된 경우에만 출처와 조건을 함께 표시한 Markdown 표 또는 Stat으로 정리한다. 수치나 단위를 추측하지 않는다.\n"
-        "- 순서가 중요한 과정은 Steps 또는 번호 목록 중 하나로 표현하고 같은 흐름을 여러 방식으로 반복하지 않는다.\n"
-        "- 이미지는 직접 만들거나 Markdown 이미지, HTML img, Figure/Media/ImageGrid로 삽입하지 않는다. 원본 이미지가 주제와 섹션에 직접 관련되고 별도 비전 검수를 통과한 경우에만 시스템이 자동으로 추가한다. 이미지가 없으면 없는 상태로 둔다.\n"
+        "MDX 편집 디자인 규칙 — 아래 지침은 발행 품질 기준이다:\n"
+        "- 제목과 긴 문단만 반복하는 평문 보고서를 만들지 않는다. 짧은 문단, 굵은 강조, 목록, 표와 MDX 시각 컴포넌트를 조합해 독자가 핵심을 빠르게 훑을 수 있게 한다.\n"
+        "- 각 글에는 제목이 있는 Callout을 최소 1개 넣어 가장 중요한 원인, 결론, 주의사항 또는 핵심 통찰을 강조한다. 단순히 '참고'라고 쓰지 말고 의미 있는 제목을 붙인다.\n"
+        "- Callout 외에도 내용에 맞는 서로 다른 구조 컴포넌트를 최소 1종류 더 사용한다. 전체적으로 보통 3~5개의 컴포넌트 블록을 목표로 하되, 장식처럼 반복하지 않는다.\n"
+        "- 컴포넌트는 아래 API와 속성을 정확히 지킨다. 지원하지 않는 속성이나 자체 제작한 JSX 이름을 만들지 않는다.\n"
+        "- Callout: <Callout type=\"info|tip|warning|success|important\" title=\"짧은 제목\">본문</Callout>. type과 title은 의미에 맞게 선택한다.\n"
+        "- 단계형 절차: <Steps><Step title=\"1단계 행동\">설명</Step><Step title=\"2단계 행동\">설명</Step></Steps>. Step은 반드시 Steps 안에 두고 각 Step에 title을 붙인다.\n"
+        "- 대안 비교: <Compare><ComparePanel title=\"대안 A\" tone=\"good|bad|info|neutral\">설명</ComparePanel><ComparePanel title=\"대안 B\">설명</ComparePanel></Compare>. ComparePanel은 Compare 안에 두고 title을 사용한다. label/description 속성은 지원하지 않는다.\n"
+        "- 검증된 수치나 복잡도: <StatGrid><Stat value=\"O(N)\" label=\"시간 복잡도\" detail=\"한 번 순회\"></Stat><Stat value=\"O(1)\" label=\"공간 복잡도\" detail=\"추가 공간\"></Stat></StatGrid>. value와 label을 모두 지정하고 근거가 없는 수치는 만들지 않는다.\n"
+        "- 명령 실행이나 실제 출력을 보여줄 때는 <Terminal title=\"실행 예시\"> 안에 언어가 지정된 코드/출력 펜스를 넣는다. 실행하지 않은 결과를 성공한 것처럼 꾸며내지 않는다.\n"
+        "- 실제 저장소 파일 구조를 확인했을 때만 <FileTree title=\"프로젝트 구조\">를 쓴다. 실제 파일 경로와 확인된 내용만 표시한다.\n"
+        "- 확인 항목이 독자에게 도움이 될 때는 <Checklist> 안에 Markdown 체크박스 목록을 사용한다. 시간 순서나 버전 변화가 핵심일 때만 Timeline/TimelineItem을 사용한다.\n"
+        "- 주제별 권장 조합: 트러블슈팅은 Callout+Steps+Terminal 또는 Compare, 알고리즘은 Callout+StatGrid+Compare, 오픈소스는 Callout+FileTree/StatGrid/Timeline, 논문은 Callout+StatGrid/Compare/Timeline을 우선 고려한다. 근거가 없으면 생략한다.\n"
+        "- 핵심 용어·결론·주의사항을 본문 중 최소 두 곳에서 **굵게 강조**한다. 문단 전체를 굵게 처리하지 않는다.\n"
+        "- 같은 설명을 본문과 박스에서 중복하지 않는다. 각 컴포넌트는 실제 정보 구조를 보완해야 한다.\n"
+        "- Callout을 Markdown 인용문, '> Callout:', '> [!NOTE]'로 흉내 내지 않는다. 반드시 실제 <Callout> 컴포넌트를 사용한다.\n"
+        "- 이미지 URL, HTML img, Figure/Media/ImageGrid를 직접 만들지 않는다. 원본 이미지가 글과 섹션에 직접 관련되고 별도 비전 검수를 통과했을 때만 시스템이 삽입한다.\n"
         "- 본문에서 중괄호를 문자 그대로 보여야 할 때는 인라인 코드/코드 블록으로 감싸거나 이스케이프하고, MDX JavaScript 표현식을 만들지 않는다.\n"
         + component_rule
     )
@@ -337,6 +344,7 @@ def _deterministic_check(
             issues.extend(consistency_issues)
 
         issues.extend(validate_mdx_markup(draft_raw, allowed_components=MDX_ALLOWED_COMPONENTS))
+        issues.extend(validate_rich_mdx_components(draft_raw))
         issues.extend(validate_article_prose(sections))
         issues.extend(validate_unreviewed_images(draft_raw))
 

@@ -65,6 +65,73 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         }
         self.assertEqual(_fixed_translation_issues(spec, ko, en), [])
 
+    def test_fixed_translation_preserves_rich_mdx_components(self):
+        spec = SimpleNamespace(
+            key="algorithm",
+            category_prefix_en="[Coding Test]",
+            section_names=("풀이",),
+            section_names_en=("Solution",),
+        )
+        ko_body = (
+            '<Callout type="warning" title="주의사항">\n'
+            '**핵심 원인**을 먼저 확인합니다.\n'
+            '</Callout>\n'
+            '<Steps>\n'
+            '  <Step title="입력 확인">입력값을 확인합니다.</Step>\n'
+            '  <Step title="결과 확인">결과를 확인합니다.</Step>\n'
+            '</Steps>\n'
+            '**추가 확인**이 필요합니다.'
+        )
+        en_body = (
+            '<Callout type="warning" title="Important note">\n'
+            '**Check the core cause** first.\n'
+            '</Callout>\n'
+            '<Steps>\n'
+            '  <Step title="Check input">Validate the input.</Step>\n'
+            '  <Step title="Check result">Validate the result.</Step>\n'
+            '</Steps>\n'
+            '**An additional check** is required.'
+        )
+        ko = {
+            "title": "[코딩테스트] Two Sum",
+            "summary": "풀이를 정리합니다.",
+            "sections": {"풀이": ko_body},
+        }
+        en = {
+            "title": "[Coding Test] Two Sum",
+            "summary": "A solution walkthrough.",
+            "sections": {"Solution": en_body},
+        }
+        self.assertEqual(_fixed_translation_issues(spec, ko, en), [])
+
+    def test_fixed_translation_rejects_invalid_component_attributes(self):
+        spec = SimpleNamespace(
+            key="algorithm",
+            category_prefix_en="[Coding Test]",
+            section_names=("풀이",),
+            section_names_en=("Solution",),
+        )
+        ko_body = (
+            '<Callout type="warning" title="주의사항">\n'
+            '**핵심 원인**입니다.\n'
+            '</Callout>\n'
+            '<Compare><ComparePanel title="대안 A">설명</ComparePanel>'
+            '<ComparePanel title="대안 B">설명</ComparePanel></Compare>\n'
+            '**추가 확인**이 필요합니다.'
+        )
+        en_body = (
+            '<Callout type="warning" title="Important note">\n'
+            '**Core cause**.\n'
+            '</Callout>\n'
+            '<Compare><ComparePanel label="Option A">Option A</ComparePanel>'
+            '<ComparePanel label="Option B">Option B</ComparePanel></Compare>\n'
+            '**Further checks** are needed.'
+        )
+        ko = {"title": "[코딩테스트] Example", "summary": "요약", "sections": {"풀이": ko_body}}
+        en = {"title": "[Coding Test] Example", "summary": "Summary", "sections": {"Solution": en_body}}
+        issues = _fixed_translation_issues(spec, ko, en)
+        self.assertTrue(any("title 속성" in issue for issue in issues))
+
     def test_rejects_changed_links_for_non_troubleshooting_topic(self):
         spec = SimpleNamespace(
             key="algorithm",
