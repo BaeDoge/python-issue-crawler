@@ -283,53 +283,102 @@ def _matches_topic(path: Path, content: str, topic: str, category_subdirs: bool)
 
 
 def _scan_target_posts(target: dict, topics: list[str], git: dict) -> tuple[list[dict], list[dict]]:
+    """Inventory target posts from origin/<branch>, HEAD, and the working tree."""
     repo = Path(target["repo_path"]).expanduser()
     records: list[dict] = []
     errors: list[dict] = []
     if not repo.exists():
         return records, errors
 
+    locale_roots = []
     for topic in topics:
         ko_root, en_root, ko_rel, en_rel = _target_roots(target, topic)
-        locale_roots = [("ko", ko_root, ko_rel)]
+        locale_roots.append(("ko", ko_root, ko_rel, topic))
         if en_root is not None and en_rel is not None:
-            locale_roots.append(("en", en_root, en_rel))
+            locale_roots.append(("en", en_root, en_rel, topic))
 
-        for locale, root, rel_root in locale_roots:
-            if not root.exists():
-                continue
-            for path in sorted(root.rglob("*.mdx")):
+    candidates: set[tuple[str, str, str]] = set()
+    tracked_paths = (
+        set(git.get("origin_paths", set()))
+        | set(git.get("head_paths", set()))
+    )
+    for locale, root, rel_root, topic in locale_roots:
+        if root.exists():
+            for path in root.rglob("*.mdx"):
                 if any(part in {".git", "node_modules", ".next"} for part in path.parts):
                     continue
-                if locale == "ko" and en_root is not None:
-                    try:
-                        path.relative_to(en_root)
-                        continue
-                    except ValueError:
-                        pass
-                content, read_error = _read_text(path)
-                if read_error:
-                    errors.append({"path": str(path), "error": read_error})
+                try:
+                    relative = path.relative_to(repo).as_posix()
+                except ValueError:
                     continue
-                if not _matches_topic(path, content, topic, bool(target.get("category_subdirs"))):
-                    continue
+                candidates.add((locale, topic, relative))
 
-                title = history._frontmatter_value(content, "title") or path.stem
-                source_urls = _source_urls(content)
-                file_state = _file_state(repo, path, git)
-                records.append({
-                    "target": target["name"],
-                    "topic": topic,
-                    "locale": locale,
-                    "title": title,
-                    "slug": path.stem,
-                    "path": str(path),
-                    "relative_path": file_state["relative_path"],
-                    "identity": _identity(topic, title, source_urls),
-                    "source_urls": source_urls,
-                    "file_state": file_state,
-                })
+        root_prefix = rel_root.as_posix().rstrip("/")
+        for relative in tracked_paths:
+            if (
+                relative.endswith(".mdx")
+                and (relative == root_prefix or relative.startswith(root_prefix + "/"))
+            ):
+                candidates.add((locale, topic, relative))
+
+    for locale, topic, relative in sorted(candidates):
+        path = repo / Path(relative)
+        if any(part in {".git", "node_modules", ".next"} for part in Path(relative).parts):
+            continue
+
+        in_origin = relative in git.get("origin_paths", set())
+        in_head = relative in git.get("head_paths", set())
+        revision = (
+            f"{git.get('origin_ref')}:{relative}" if in_origin
+            else f"HEAD:{relative}" if in_head
+            else ""
+        )
+        if revision and git.get("available"):
+            content, read_error = _read_git_file(repo, revision)
+        elif path.is_file():
+            content, read_error = _read_text(path)
+        else:
+            content, read_error = "", "파일 내용을 작업 트리/로컬 Git 객체에서 읽지 못했습니다."
+
+        if read_error:
+            errors.append({"path": str(path), "error": read_error})
+            continue
+        if not _matches_topic(path, content, topic, bool(target.get("category_subdirs"))):
+            continue
+
+        title = history._frontmatter_value(content, "title") or path.stem
+        source_urls = _source_urls(content)
+        file_state = _file_state(repo, path, git)
+        records.append({
+            "target": target["name"],
+            "topic": topic,
+            "locale": locale,
+            "title": title,
+            "slug": path.stem,
+            "path": str(path),
+            "relative_path": file_state["relative_path"],
+            "identity": _identity(topic, title, source_urls),
+            "source_urls": source_urls,
+            "file_state": file_state,
+        })
     return records, errors
+
+
+def _read_git_file(repo: Path, revision_path: str) -> tuple[str, str | None]:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo), "show", revision_path],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "", f"{type(exc).__name__}: {exc}"
+    if result.returncode != 0:
+        return "", (result.stderr or f"git show failed for {revision_path}").strip()
+    return result.stdout, None
 
 
 def _history_git_status(path: Path, project_root: Path) -> dict:
