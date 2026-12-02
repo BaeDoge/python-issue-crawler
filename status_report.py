@@ -328,6 +328,12 @@ def _scan_target_posts(target: dict, topics: list[str], git: dict) -> tuple[list
             for path in root.rglob("*.mdx"):
                 if any(part in {".git", "node_modules", ".next"} for part in path.parts):
                     continue
+                if locale == "ko" and en_root is not None:
+                    try:
+                        path.relative_to(en_root)
+                        continue
+                    except ValueError:
+                        pass
                 try:
                     relative = path.relative_to(repo).as_posix()
                 except ValueError:
@@ -335,7 +341,12 @@ def _scan_target_posts(target: dict, topics: list[str], git: dict) -> tuple[list
                 candidates.add((locale, topic, relative))
 
         root_prefix = rel_root.as_posix().rstrip("/")
+        english_prefix = en_rel.as_posix().rstrip("/") if en_rel is not None else ""
         for relative in tracked_paths:
+            if locale == "ko" and english_prefix and (
+                relative == english_prefix or relative.startswith(english_prefix + "/")
+            ):
+                continue
             if (
                 relative.endswith(".mdx")
                 and (relative == root_prefix or relative.startswith(root_prefix + "/"))
@@ -574,8 +585,8 @@ def build_status_report(*, refresh_remote: bool = False) -> dict:
         *history_data.keys(),
         *attempts_data.keys(),
         *(item["topic"] for item in local_posts),
-        *(_CATEGORY_DIR.keys()),
-    })
+        "troubleshooting", "algorithm", "paper-review", "opensource",
+    } - {"paper"})
 
     target_git: dict[str, dict] = {}
     target_fetch: dict[str, dict] = {}
