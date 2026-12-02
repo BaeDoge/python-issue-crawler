@@ -33,26 +33,29 @@ MIN_ANSWER_CHARS = 80   # 답변 본문이 이보다 짧으면 해결 단서가 
 
 
 def _gather_candidates() -> list:
-    candidates = stackoverflow_seed_candidates(
+    seed_candidates = stackoverflow_seed_candidates(
         exclude_links=history.used_links(KEY),
         existing_topics=history.known_topics(KEY),
     )
-
-    # Add independent broad searches even when seed discovery returns a usable
-    # batch. The common-error endpoint and closed GitHub issues increase source
-    # diversity; the shared history filter still rejects approved duplicates.
     broad_candidates = stackoverflow_common_errors(limit=8)
-    candidates.extend(broad_candidates)
-    if broad_candidates:
-        print(f"[트러블슈팅 후보] Stack Overflow 공통 오류 검색 {len(broad_candidates)}개 추가")
+    github_candidates = (
+        github_issue_common_errors(limit=TROUBLESHOOTING_GITHUB_MAX_CANDIDATES)
+        if TROUBLESHOOTING_USE_GITHUB else []
+    )
 
-    if TROUBLESHOOTING_USE_GITHUB:
-        github_candidates = github_issue_common_errors(
-            limit=TROUBLESHOOTING_GITHUB_MAX_CANDIDATES
-        )
-        candidates.extend(github_candidates)
-        if github_candidates:
-            print(f"[트러블슈팅 후보] GitHub closed issue 보조 후보 {len(github_candidates)}개 추가")
+    # Interleave discovery sources so the first Scout window is not monopolized
+    # by one source, while retaining extra candidates as a fallback pool.
+    pools = [seed_candidates, broad_candidates, github_candidates]
+    candidates = []
+    for index in range(max((len(pool) for pool in pools), default=0)):
+        for pool in pools:
+            if index < len(pool):
+                candidates.append(pool[index])
+
+    print(
+        f"[트러블슈팅 후보] Stack Overflow 시드/전체 검색 {len(seed_candidates)}개, "
+        f"일반 오류 검색 {len(broad_candidates)}개, GitHub closed issue {len(github_candidates)}개"
+    )
     return candidates
 
 PANDAS_COW_DOC_URL = "https://pandas.pydata.org/docs/user_guide/copy_on_write.html"
