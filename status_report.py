@@ -152,6 +152,8 @@ def _local_articles() -> tuple[list[dict], list[dict]]:
                 "english_exists": en_path.is_file(),
                 "publication": publication,
                 "source_urls": source_urls,
+                "primary_source_url": chosen_link or _primary_source_url(source_urls),
+                "topic_context": history._topic_context_from_mdx(content),
                 "identity": _identity(topic, title, source_urls, chosen_link),
                 "published_at": history._frontmatter_value(content, "publishedAt"),
             })
@@ -391,6 +393,8 @@ def _scan_target_posts(target: dict, topics: list[str], git: dict) -> tuple[list
             "relative_path": file_state["relative_path"],
             "identity": _identity(topic, title, source_urls),
             "source_urls": source_urls,
+            "primary_source_url": _primary_source_url(source_urls),
+            "topic_context": history._topic_context_from_mdx(content),
             "file_state": file_state,
         })
     return records, errors
@@ -560,6 +564,63 @@ def _build_target_states(
     return result
 
 
+def _semantic_duplicate_pairs(
+    items: list[dict],
+    group_by: tuple[str, ...],
+    scope: str,
+) -> list[dict]:
+    """Find likely duplicate topics using the same conservative rules as candidate filtering."""
+    grouped: dict[tuple, list[dict]] = defaultdict(list)
+    for item in items:
+        grouped[tuple(item.get(key, "") for key in group_by)].append(item)
+
+    duplicates: list[dict] = []
+    for group_key, rows in grouped.items():
+        seen_records: list[dict] = []
+        seen_items: list[dict] = []
+        for item in sorted(rows, key=lambda row: (row.get("path", ""), row.get("title", ""))):
+            duplicate = history.find_duplicate_topic(
+                item.get("title", ""),
+                item.get("primary_source_url"),
+                seen_records,
+            )
+            if duplicate:
+                matched = next(
+                    (
+                        previous for previous in reversed(seen_items)
+                        if previous.get("title") == duplicate.get("title")
+                        and (
+                            not duplicate.get("link")
+                            or history._canonical_link(previous.get("primary_source_url"))
+                            == history._canonical_link(duplicate.get("link"))
+                        )
+                    ),
+                    None,
+                )
+                if matched and matched.get("identity") != item.get("identity"):
+                    duplicates.append({
+                        "scope": scope,
+                        "group": list(group_key),
+                        "reason": duplicate.get("reason", "유사한 주제"),
+                        "score": duplicate.get("score"),
+                        "existing": {
+                            "title": matched.get("title", ""),
+                            "path": matched.get("path", ""),
+                        },
+                        "duplicate": {
+                            "title": item.get("title", ""),
+                            "path": item.get("path", ""),
+                        },
+                    })
+            seen_records.append({
+                "title": item.get("title", ""),
+                "link": item.get("primary_source_url"),
+                "topic_context": item.get("topic_context", ""),
+            })
+            seen_items.append(item)
+    return duplicates
+
+
 def build_status_report(*, refresh_remote: bool = False) -> dict:
     """Audit local state; optionally fetch origin refs before checking target posts."""
     errors: list[dict] = []
@@ -702,6 +763,12 @@ def build_status_report(*, refresh_remote: bool = False) -> dict:
         _ledger_duplicates(history_data, "history.json")
         + _ledger_duplicates(attempts_data, "attempt_history.json")
     )
+    possible_duplicate_posts = (
+        _semantic_duplicate_pairs(local_posts, ("topic",), "local")
+        + _semantic_duplicate_pairs(
+            target_posts, ("target", "topic", "locale"), "publish_target"
+        )
+    )
 
     local_identity_keys = {item["identity"] for item in local_posts}
     target_identity_keys = {item["identity"] for item in target_posts}
@@ -752,6 +819,7 @@ def build_status_report(*, refresh_remote: bool = False) -> dict:
         "target_posts": len(target_posts),
         "local_duplicates": len(local_duplicates),
         "published_duplicates": len(published_duplicates),
+        "possible_duplicate_posts": len(possible_duplicate_posts),
         "expected_cross_target_mirrors": len(expected_mirrors),
         "ledger_duplicates": len(ledger_duplicates),
         "attempts_without_draft": len(attempts_without_draft),
@@ -783,6 +851,7 @@ def build_status_report(*, refresh_remote: bool = False) -> dict:
         "target_posts": target_posts,
         "local_duplicates": local_duplicates,
         "published_duplicates": published_duplicates,
+        "possible_duplicate_posts": possible_duplicate_posts,
         "expected_cross_target_mirrors": expected_mirrors,
         "ledger_duplicates": ledger_duplicates,
         "attempts_without_draft": attempts_without_draft,
@@ -812,6 +881,7 @@ def print_status_report(report: dict) -> None:
     print(f"검수 미통과: {summary['local_review_failed']}편 / 영문 미보유: {summary['local_english_missing']}편")
     print(f"로컬 초안 내부 중복: {summary['local_duplicates']}건")
     print(f"발행 대상 저장소 내부 중복: {summary['published_duplicates']}건")
+    print(f"정규화 기준 유사 주제 중복 의심: {summary['possible_duplicate_posts']}건")
     print(f"대상 저장소 간 동일 글 복제(정상): {summary['expected_cross_target_mirrors']}건")
     print(f"이력 파일 내부 중복: {summary['ledger_duplicates']}건")
     print(f"초안 파일이 없는 시도 이력: {summary['attempts_without_draft']}건")
@@ -862,6 +932,13 @@ def print_status_report(report: dict) -> None:
             print(f"- {group['target']} / {group['topic']} / {group['locale']}: {group['count']}개")
             for post in group["posts"]:
                 print(f"  {post['title']} — {post['path']}")
+
+    if report["possible_duplicate_posts"]:
+        print("\n[제목/핵심 단어 기준 중복 의심]")
+        for group in report["possible_duplicate_posts"]:
+            print(f"- {group['scope']} / {group['group']}: {group['reason']} (점수 {group['score']})")
+            print(f"  기존: {group['existing']['title']} — {group['existing']['path']}")
+            print(f"  의심: {group['duplicate']['title']} — {group['duplicate']['path']}")
 
     if report["ledger_duplicates"]:
         print("\n[소재 이력 JSON 내부 중복]")
