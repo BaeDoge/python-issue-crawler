@@ -400,6 +400,7 @@ def filter_candidates(
 
 def clear_attempt(topic_key: str, link: str) -> bool:
     """Explicitly allow one failed source to be retried after a manual review."""
+    migrate_legacy_ledgers()
     data = _load_attempts()
     entries = data.get(topic_key, [])
     normalized = _canonical_link(link)
