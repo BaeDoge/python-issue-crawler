@@ -48,6 +48,7 @@ jobs:
           uv run python tests/test_troubleshooting_translation_consistency.py
           uv run python tests/test_mdx_quality.py
           uv run python tests/test_article_quality.py
+          uv run python tests/test_rich_mdx.py
           uv run python tests/test_translation_anchor_quality.py
           uv run python tests/test_paper_sources.py
           uv run python tests/test_blog_relevance.py
