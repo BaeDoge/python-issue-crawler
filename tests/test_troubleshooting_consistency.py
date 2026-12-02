@@ -36,9 +36,16 @@ def make_draft(*, source_quote=SOURCE_QUOTE, shared_terms=None, cause_terms=None
         + "value = data['username']\n"
         + FENCE
     )
-    cause = "A dictionary lookup raises an exception when the requested key is not present."
+    cause = (
+        "A dictionary lookup raises an exception when the requested **key is missing**. "
+        '<Callout type="warning" title="Missing-key condition">'
+        "The lookup must define how an absent key is handled."
+        "</Callout>"
+    )
     solution = (
-        "Use get to handle the missing key while keeping the original data variable.\n\n"
+        "Use **get()** to handle the missing key while keeping the original data variable.\n\n"
+        "<Steps><Step title=\"Read the optional key\">Check for the key without raising an exception.</Step>"
+        "<Step title=\"Choose the default\">Return a value that matches the application's behavior.</Step></Steps>\n\n"
         + FENCE + "python\n"
         + fix_code + "\n"
         + FENCE
@@ -48,7 +55,7 @@ def make_draft(*, source_quote=SOURCE_QUOTE, shared_terms=None, cause_terms=None
         "원인": cause,
         "해결 방법": solution,
         "다른 해결 방법": "Check key membership before indexing when a separate branch is needed.",
-        "추가 참고사항": "Choose a default value only when it matches the application's intended behavior.",
+        "추가 참고사항": "Choose a **default value** only when it matches the application's intended behavior.",
     }
     raw = (
         "{/* TROUBLESHOOTING_CHECKS\n"
@@ -320,7 +327,8 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
             + FENCE + "\n\n"
             + FENCE + "text\nRuntimeError: maximum recursion depth exceeded\n" + FENCE + "\n\n"
             + "## 원인\n"
-            + "self.__dict__ 역시 일반 속성 조회이므로 __getattribute__를 다시 호출하고, 이 과정이 반복되며 재귀 깊이 제한에 도달합니다.\n\n"
+            + "self.__dict__ 역시 일반 속성 조회이므로 __getattribute__를 다시 호출하고, 이 과정이 반복되며 **재귀 깊이 제한**에 도달합니다.\n"
+            + '<Callout type="warning" title="재귀 호출의 원인">self.__dict__ 조회가 같은 메서드에 다시 진입합니다.</Callout>\n\n"
             + "## 해결 방법\n"
             + "기본 속성 조회가 필요할 때는 object.__getattribute__를 직접 호출해 재진입을 피합니다.\n\n"
             + FENCE + "python\n"
@@ -335,7 +343,9 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
             + "    def __getattr__(self, name):\n        if name == 'other':\n            return 0\n        raise AttributeError(name)\n"
             + FENCE + "\n\n"
             + "## 추가 참고사항\n"
-            + "__getattribute__는 모든 일반 속성 조회에서 호출되지만 __getattr__은 기본 조회가 실패했을 때만 호출됩니다. 두 메서드의 호출 시점을 구분해 사용해야 합니다."
+            + "__getattribute__는 모든 일반 속성 조회에서 호출되지만 __getattr__은 기본 조회가 실패했을 때만 호출됩니다. **두 메서드의 호출 시점**을 구분해 사용해야 합니다.\n"
+            + '<Steps><Step title="일반 속성 조회">object.__getattribute__로 기본 조회를 수행합니다.</Step>'
+            + '<Step title="누락 속성 처리">__getattr__에서 존재하지 않는 속성만 처리합니다.</Step></Steps>'
         )
         checker = _deterministic_check(SPEC, review_context=context)
         result = checker(raw)

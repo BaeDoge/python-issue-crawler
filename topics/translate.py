@@ -223,15 +223,14 @@ def _flexible_translation_prompt(spec, ko: dict) -> str:
         "- Translate the actual section headings supplied below. Do not replace them with a generic fixed outline.\n"
         "- Preserve exactly the same number and order of sections. Do not merge, split, add, or omit sections.\n"
         "- Every output heading MUST begin with its matching marker, exactly '[SECTION N] ', followed by a concise English heading.\n"
-        "- Keep executable code blocks (Python, shell, JSON, etc.) exactly as written. For fenced 'flow' diagrams only, translate visible labels into English while preserving every line and arrow connector in the same order.\n"        "- Preserve all custom MDX component opening/closing tags and all attribute names and values exactly as the Korean source. Translate only prose inside component bodies.\n"
+        "- Keep executable code blocks (Python, shell, JSON, etc.) exactly as written. For fenced 'flow' diagrams only, translate visible labels into English while preserving every line and arrow connector in the same order.\n"
+        "- Preserve every custom MDX component opening/closing tag and all attribute names and values exactly as the Korean source. Translate only visible prose inside component bodies.\n"
         "- Do not remove components, rename attributes, alter type/tone values, or replace a real Callout with a Markdown blockquote.\n"
         "- Translate the actual subject/problem name in the title. Never use generic placeholders such as Core Keywords, Core Keyword, Overview, or Key Concepts.\n"
         "- Do not add facts, examples, metrics, or claims. Translate only the supplied content.\n"
         "- Use clear, natural English. No Korean characters outside code blocks.\n"
         f"- The title must start with '{spec.category_prefix_en}'.\n"
-        "- Keep links, URLs, identifiers, filenames, model names, and technical terms accurate.\n\n
-        "- Preserve all custom MDX component opening/closing tags and all attribute names and values exactly as the Korean source. Translate only prose inside component bodies.\n"
-        "- Do not remove components, rename attributes, alter type/tone values, or replace a real Callout with a Markdown blockquote.\n        
+        "- Keep links, URLs, identifiers, filenames, model names, and technical terms accurate.\n\n"
         "Output only this format, with no preface:\n"
         f"Title: {spec.category_prefix_en} ...\nSummary: one sentence\n\n"
         f"{output_sections}\n\n--- SOURCE ---\n"
@@ -251,6 +250,8 @@ def _fixed_translation_prompt(spec, ko: dict) -> str:
         "Translate the following Korean developer note into natural English.\n\n"
         "Rules:\n"
         "- Keep executable code blocks exactly as is. In fenced 'flow' diagrams, translate visible labels but preserve line count and arrow connectors. Never change commands, error messages, filenames, or identifiers.\n"
+        "- Preserve every custom MDX component opening/closing tag and all attribute names and values exactly as the Korean source. Translate only visible prose inside component bodies.\n"
+        "- Do not remove components, rename attributes, alter type/tone values, or replace a real Callout with a Markdown blockquote.\n"
         "- Translate the actual subject/problem name in the title. Never use generic placeholders such as Core Keywords, Core Keyword, Overview, or Key Concepts.\n"
         "- Do not add or remove information. Keep the same number of code blocks in every section.\n"
         f"- The title must start with '{spec.category_prefix_en}'.\n"
@@ -258,7 +259,8 @@ def _fixed_translation_prompt(spec, ko: dict) -> str:
         "- Write concise English. No Korean characters outside code.\n\n"
         "Output format (nothing else):\n"
         f"Title: {spec.category_prefix_en} ...\nSummary: one sentence\n\n"
-        f"{output_sections}\n\n--- SOURCE ---\n{_ko_markdown(spec, ko)}"
+        f"{output_sections}\n\n--- SOURCE ---\n"
+        f"{_ko_markdown(spec, ko)}"
     )
 
 
