@@ -1,5 +1,6 @@
 import json
 import tempfile
+from datetime import datetime, timedelta
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -29,9 +30,17 @@ class TopicHistoryTests(unittest.TestCase):
             patcher.stop()
         self.temp.cleanup()
 
+    def age_failed_attempt(self, topic, link, minutes=31):
+        data = history._load_attempts()
+        for item in data.get(topic, []):
+            if history._canonical_link(item.get("link")) == history._canonical_link(link):
+                item["last_attempt_at"] = (datetime.now() - timedelta(minutes=minutes)).isoformat()
+        history._save_json(history.ATTEMPT_HISTORY_PATH, data)
+
     def test_failed_attempt_can_be_retried_on_later_runs(self):
         link = "https://stackoverflow.com/questions/123/example"
         history.mark_attempted("troubleshooting", link, "NumPy array element-wise Boolean operation", "review_failed")
+        self.age_failed_attempt("troubleshooting", link)
 
         self.assertFalse(history.is_used("troubleshooting", link))
         self.assertNotIn(history._canonical_link(link), history.used_links("troubleshooting"))
@@ -49,6 +58,9 @@ class TopicHistoryTests(unittest.TestCase):
             "https://stackoverflow.com/questions/1/first",
             "NumPy 배열 원소별 불리언 연산 오류",
             "review_failed",
+        )
+        self.age_failed_attempt(
+            "troubleshooting", "https://stackoverflow.com/questions/1/first"
         )
         kept, skipped = history.filter_candidates("troubleshooting", [{
             "title": "NumPy 배열 요소별 논리 연산 오류",
