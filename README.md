@@ -315,3 +315,29 @@ The English translation validator also checks that inline code, version strings,
 - Exact source links and strong title duplicates are blocked deterministically. Meaning-level comparison is then limited to the small related-topic set, so different errors in the same library can still be selected.
 - Stack Overflow is the primary troubleshooting discovery source in the current pipeline. The internet as a whole is not exhausted; adding new primary sources such as GitHub issues with confirmed fixes or official issue trackers is a separate source integration.
 
+
+
+## 콘텐츠 발행 상태와 소재 이력 점검
+
+생성 파이프라인의 현재 상태는 다음 명령으로 조회할 수 있습니다.
+
+```bash
+uv run engine.py --status
+uv run engine.py --status --status-json
+uv run engine.py --status --status-json logs/content_status_20261202.json
+```
+
+상태 보고서는 `OUTPUT_DIR/<주제>/*.mdx`의 로컬 초안과 `PUBLISH_TARGETS`에 지정한 각 저장소를 대조합니다. 한국어 검수 미통과, 영문 MDX 누락, 대상 저장소 미반영, 커밋 후 원격 미반영 등을 구분하고 발행 대상 저장소 내부의 동일 소재 중복을 표시합니다. 서로 다른 대상 블로그에 같은 글이 복제된 것은 정상 미러링으로 분류하며 중복 오류로 세지 않습니다.
+
+Git 판정은 대상 저장소의 현재 작업 트리, `HEAD`, 마지막으로 fetch된 `origin/<branch>` 참조를 로컬에서 읽습니다. 이 명령은 원격 fetch를 실행하지 않으며 Vercel 빌드/배포 완료까지 확인하지는 않습니다.
+
+### 생성 소재 이력
+
+- `state/history.json`: 한국어 검수를 통과한 원문 소재 이력
+- `state/attempt_history.json`: 작성 시도한 모든 소재 이력. 검수 미통과, Writer 실패, 영문 번역 실패도 기록합니다.
+- 기존 `output_files/history.json`과 `output_files/attempt_history.json`이 있으면 다음 이력 기록 때 기존 항목을 보존하면서 `state/`로 옮깁니다.
+- 실패한 시도도 기본적으로 자동 후보에서 제외됩니다. 이는 동일 소재의 반복 생성을 막기 위한 정책이며, 실패한 소재를 다시 사용하려면 실패 원인과 기존 초안을 먼저 확인한 뒤 이력을 명시적으로 정리해야 합니다.
+- 소재 이력 JSON은 이 파이프라인 Git 저장소에서 버전 관리할 수 있도록 `state/`에 저장합니다. 생성 실행 중 파일은 자동 커밋/푸시되지 않으므로 다른 PC와 공유하려면 변경된 JSON을 검토한 후 직접 커밋하고 푸시해야 합니다.
+- 이력 JSON이 손상되면 빈 이력으로 간주해 중복 생성을 허용하지 않습니다. 파이프라인을 중단하고 원본 파일을 복구하도록 오류를 표시합니다.
+
+상태 점검은 파일을 삭제하거나 발행 작업을 실행하지 않는 읽기 전용 기능입니다.
