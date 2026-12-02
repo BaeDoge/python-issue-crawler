@@ -11,7 +11,10 @@ StackOverflow의 "채택 답변 + 높은 추천 수" Q&A를 후보로 삼습니�
 
 from config import OUTPUT_DIR
 import history
-from sources.registry import TROUBLESHOOTING_USE_GITHUB, BLOG_MAX_ARTICLES
+from sources.registry import (
+    TROUBLESHOOTING_USE_GITHUB, TROUBLESHOOTING_GITHUB_MAX_CANDIDATES,
+    BLOG_MAX_ARTICLES,
+)
 from sources.web import (
     stackoverflow_seed_candidates, github_issue_common_errors,
     stackoverflow_answer_detail, github_issue_comments_detail, _strip_html,
@@ -33,8 +36,15 @@ def _gather_candidates() -> list:
         exclude_links=history.used_links(KEY),
         existing_topics=history.known_topics(KEY),
     )
-    if TROUBLESHOOTING_USE_GITHUB:
-        candidates += github_issue_common_errors(limit=5)
+    if TROUBLESHOOTING_USE_GITHUB and len(candidates) < 36:
+        github_limit = min(
+            TROUBLESHOOTING_GITHUB_MAX_CANDIDATES,
+            max(0, 36 - len(candidates)),
+        )
+        if github_limit:
+            github_candidates = github_issue_common_errors(limit=github_limit)
+            candidates.extend(github_candidates)
+            print(f"[트러블슈팅 후보] GitHub closed issue 보조 후보 {len(github_candidates)}개 추가")
     return candidates
 
 
