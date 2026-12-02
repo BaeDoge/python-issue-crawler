@@ -17,6 +17,8 @@ class TopicHistoryTests(unittest.TestCase):
             patch.object(history, "OUTPUT_DIR", self.output_dir),
             patch.object(history, "HISTORY_PATH", self.output_dir / "history.json"),
             patch.object(history, "ATTEMPT_HISTORY_PATH", self.output_dir / "attempt_history.json"),
+            patch.object(history, "LEGACY_HISTORY_PATH", self.output_dir / "legacy_history.json"),
+            patch.object(history, "LEGACY_ATTEMPT_HISTORY_PATH", self.output_dir / "legacy_attempt_history.json"),
             patch.object(history, "PUBLISH_TARGETS", []),
         ]
         for patcher in self.patchers:
