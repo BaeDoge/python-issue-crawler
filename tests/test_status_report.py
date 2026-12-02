@@ -1,7 +1,9 @@
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 import history
@@ -229,6 +231,53 @@ class ContentStatusReportTests(unittest.TestCase):
 
         report = status_report.build_status_report()
         self.assertEqual(report["summary"]["attempts_without_draft"], 0)
+
+    def test_console_output_is_summary_only_and_details_are_written_to_output_reports(self):
+        slug = "do-not-print-title"
+        ko = self.output / "troubleshooting" / f"{slug}.mdx"
+        write_mdx(ko, "[트러블슈팅] 이 제목은 콘솔에 출력되면 안 됩니다")
+        meta = {
+            "content_type": "troubleshooting",
+            "title": "[트러블슈팅] 이 제목은 콘솔에 출력되면 안 됩니다",
+            "review_passed": False,
+            "chosen_link": "https://stackoverflow.com/questions/333/example",
+        }
+        ko.with_name(f"{slug}.meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        report = status_report.build_status_report()
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            status_report.print_status_report(report)
+
+        console = output.getvalue()
+        self.assertIn("검수 미통과 1편", console)
+        self.assertNotIn("이 제목은 콘솔에 출력되면 안 됩니다", console)
+
+        paths = status_report.write_status_files(report)
+        self.assertTrue(paths["markdown"].is_file())
+        self.assertTrue(paths["json"].is_file())
+        self.assertTrue(paths["latest_markdown"].is_file())
+        self.assertTrue(paths["latest_json"].is_file())
+        detail = paths["markdown"].read_text(encoding="utf-8")
+        self.assertIn("이 제목은 콘솔에 출력되면 안 됩니다", detail)
+        self.assertIn("미발행 또는 반영 미확인 게시글", detail)
+
+    def test_report_counts_failed_attempts_as_retryable(self):
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "attempt_history.json").write_text(
+            json.dumps({
+                "troubleshooting": [{
+                    "title": "Retryable topic",
+                    "link": "https://stackoverflow.com/questions/999/retry",
+                    "status": "review_failed",
+                    "attempt_count": 1,
+                }]
+            }),
+            encoding="utf-8",
+        )
+        report = status_report.build_status_report()
+        self.assertEqual(report["summary"]["retryable_attempts"], 1)
+        self.assertEqual(report["retryable_attempts"][0]["title"], "Retryable topic")
 
 
 if __name__ == "__main__":
