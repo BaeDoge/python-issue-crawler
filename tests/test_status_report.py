@@ -146,3 +146,7 @@ class ContentStatusReportTests(unittest.TestCase):
         row = next(item for item in report["local_posts"] if item["slug"] == slug)
         self.assertEqual(row["status"], "not_published")
         self.assertIn(row, report["unpublished_posts"])
+
+
+if __name__ == "__main__":
+    unittest.main()
