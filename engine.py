@@ -58,16 +58,22 @@ def _parse_args():
                         help="상태 점검 전에 각 PUBLISH_TARGETS의 origin/<branch>를 fetch (작업 트리/브랜치는 변경하지 않음)")
     parser.add_argument("--status-json", nargs="?", const="",
                         metavar="PATH",
-                        help="상태 점검 결과를 JSON으로 저장 (경로 생략 시 logs/content_status_latest.json)")
+                        help="상태 점검 상세 JSON을 추가 저장 (경로 생략 시 output_files/reports/content_status_latest.json)")
     return parser.parse_args()
 
 
 def _resolve_via_inquirer() -> str:
     import inquirer
-    choice = inquirer.list_input(
-        "어떤 걸 생성할까요?",
-        choices=[f"{label} ({key})" for key, label in topic_choices()] + ["트러블슈팅 + 알고리즘 (both)", "전체 주제 (all)"],
+    choices = (
+        [f"{label} ({key})" for key, label in topic_choices()]
+        + [
+            "트러블슈팅 + 알고리즘 (both)",
+            "전체 주제 (all)",
+            "게시글 상태 점검 (status)",
+            "게시글 상태 점검 + 원격 새로고침 (status-refresh)",
+        ]
     )
+    choice = inquirer.list_input("어떤 작업을 할까요?", choices=choices)
     if choice.startswith("트러블슈팅 + 알고리즘"):
         return "both"
     if choice.startswith("전체 주제"):
@@ -205,19 +211,37 @@ def publish_draft(mdx_path: str) -> dict:
     return pub
 
 
+
+def run_status_report(*, refresh_remote: bool = False, json_destination=None) -> dict:
+    from status_report import (
+        build_status_report,
+        print_status_report,
+        write_status_files,
+        write_status_json,
+    )
+
+    report = build_status_report(refresh_remote=refresh_remote)
+    files = write_status_files(report)
+    print_status_report(report)
+    print(f"상세 보고서: {files['markdown']}")
+    print(f"JSON 보고서: {files['json']}")
+    if json_destination is not None:
+        custom_path = write_status_json(report, json_destination or None)
+        if custom_path.resolve() != files["latest_json"].resolve():
+            print(f"추가 JSON 보고서: {custom_path}")
+    if any(item.get("kind") == "history_integrity" for item in report.get("errors", [])):
+        raise SystemExit("소재 이력 파일이 손상되었습니다. 원본을 보존하고 JSON을 복구해주세요.")
+    return report
+
+
 def main():
     args = _parse_args()
 
     if args.status or args.status_refresh or args.status_json is not None:
-        from status_report import build_status_report, print_status_report, write_status_json
-        report = build_status_report(refresh_remote=args.status_refresh)
-        print_status_report(report)
-        if args.status_json is not None:
-            destination = args.status_json or None
-            saved = write_status_json(report, destination)
-            print(f"JSON 보고서 저장: {saved}")
-        if any(item.get("kind") == "history_integrity" for item in report.get("errors", [])):
-            raise SystemExit("소재 이력 파일이 손상되었습니다. 원본을 보존하고 JSON을 복구해주세요.")
+        run_status_report(
+            refresh_remote=args.status_refresh,
+            json_destination=args.status_json if args.status_json is not None else None,
+        )
         return
 
     if args.diagnose:
@@ -253,6 +277,10 @@ def main():
             print("⚠️ 비대화형 환경에서는 --topic을 지정해주세요 (troubleshooting | algorithm | opensource | paper-review | both | all)")
             sys.exit(1)
         topic_key = _resolve_via_inquirer()
+
+    if topic_key in {"status", "status-refresh"}:
+        run_status_report(refresh_remote=(topic_key == "status-refresh"))
+        return
 
     if not args.no_publish and not PUBLISH_TARGETS:
         print("ℹ️ .env에 PUBLISH_TARGETS가 없어 발행은 건너뜁니다 (파일은 output_files/ 에 저장됨).")
