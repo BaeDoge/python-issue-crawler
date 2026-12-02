@@ -811,7 +811,6 @@ def run_topic(spec: TopicSpec) -> dict:
                 )
                 if english_issues:
                     en_path = None
-                    result["passed"] = False
                     result["english_translation_failed"] = True
                     result["english_render_validation_issues"] = english_issues
                     translation_diagnostics.append({

@@ -232,6 +232,7 @@ def main():
     generated_count = sum(1 for item in summary if item["generated"])
     review_passed_count = sum(1 for item in summary if item["review_passed"])
     publish_success_count = sum(1 for item in summary if item["publish_attempted"] and item["publish_ok"])
+    english_translation_failed_count = sum(1 for item in summary if item["english_translation_failed"])
     held_count = sum(1 for item in summary if item["held"])
     failed = len(summary) - succeeded
     print("\n" + "=" * 60)
@@ -240,6 +241,8 @@ def main():
     print(f"검수 통과: {review_passed_count}/{generated_count if generated_count else 0}")
     if not args.no_publish:
         print(f"발행 단계 성공: {publish_success_count}회")
+    if english_translation_failed_count:
+        print(f"영문 번역 실패: {english_translation_failed_count}회")
     print(f"검수/발행 보류: {held_count}회")
     print(f"실패 또는 미통과: {failed}회")
     for item in summary:
