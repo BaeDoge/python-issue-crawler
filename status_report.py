@@ -406,6 +406,13 @@ def _article_status(article: dict, target_states: list[dict], english_required: 
     if not target_states:
         return "no_targets", "PUBLISH_TARGETS가 비어 있어 발행 대상을 확인할 수 없음"
 
+    publication = article.get("publication") or {}
+    publication_status = publication.get("status", "")
+    if publication_status == "held_for_permission":
+        return "held_for_permission", publication.get("reason") or "제3자 자료의 사용 허가 확인 대기"
+    if publication_status == "skipped_no_publish":
+        return "skipped_no_publish", publication.get("reason") or "--no-publish 옵션으로 발행을 생략함"
+
     required = []
     for target in target_states:
         required.append(target["ko"])
@@ -418,6 +425,8 @@ def _article_status(article: dict, target_states: list[dict], english_required: 
         return "committed_not_pushed", "대상 저장소에는 커밋됐지만 origin 추적 브랜치 반영은 확인되지 않음"
     if any(item.get("state") != "missing" for item in required):
         return "partially_published", "일부 대상 또는 작업 트리에만 파일이 존재함"
+    if publication_status in {"publish_failed", "partial_publish_failure"}:
+        return "publish_failed", publication.get("reason") or "게시 과정에서 오류가 발생함"
     return "not_published", "발행 대상 저장소에서 게시글 파일을 찾지 못함"
 
 
@@ -527,6 +536,9 @@ def build_status_report() -> dict:
             "review_unknown": "검수 상태 불명",
             "english_missing": "영문 문서 미보유",
             "no_targets": "발행 대상 없음",
+            "held_for_permission": "제3자 자료 확인 대기",
+            "skipped_no_publish": "발행 생략",
+            "publish_failed": "발행 실패",
             "remote_ref": "발행 브랜치 반영 확인",
             "committed_not_pushed": "커밋 완료 / 원격 반영 미확인",
             "partially_published": "일부 대상만 반영",
