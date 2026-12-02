@@ -150,8 +150,19 @@ class TopicHistoryTests(unittest.TestCase):
             **recent,
             "last_attempt_at": (now - timedelta(days=8)).isoformat(),
         }
+        immediate_retry = {
+            "status": "writer_failed",
+            "attempt_count": 1,
+            "last_attempt_at": (now - timedelta(minutes=5)).isoformat(),
+        }
+        ready_again = {
+            **immediate_retry,
+            "last_attempt_at": (now - timedelta(minutes=31)).isoformat(),
+        }
         self.assertTrue(history._attempt_is_blocking(recent, now=now))
         self.assertFalse(history._attempt_is_blocking(old, now=now))
+        self.assertTrue(history._attempt_is_blocking(immediate_retry, now=now))
+        self.assertFalse(history._attempt_is_blocking(ready_again, now=now))
 
     def test_clear_attempt_allows_manual_retry(self):
         link = "https://stackoverflow.com/questions/123/example"
