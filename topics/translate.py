@@ -12,6 +12,7 @@ from crewai import Task, Crew, Process
 from crew_builder import build_translator_agent
 from topics.note_format import parse_note_text
 from verify.code_blocks import iter_fenced_code_blocks, mask_fenced_code_blocks, replace_fenced_code_blocks
+from verify.rich_mdx import validate_rich_mdx_components
 
 MAX_ATTEMPTS = 3
 _HANGUL = re.compile(r"[가-힣]")
@@ -199,7 +200,9 @@ def _fixed_translation_issues(spec, ko: dict, en: dict | None) -> list:
         if missing_literals:
             preview = ", ".join(missing_literals[:5])
             issues.append(f"'{en_name}' 섹션에서 인라인 코드/링크/MDX 컴포넌트가 변경되거나 누락됨: {preview}")
-    return issues
+    en_body = "\n\n".join((en.get("sections") or {}).values())
+    issues.extend(validate_rich_mdx_components(en_body))
+    return list(dict.fromkeys(issues))
 
 
 def _flexible_translation_prompt(spec, ko: dict) -> str:
@@ -221,9 +224,14 @@ def _flexible_translation_prompt(spec, ko: dict) -> str:
         "- Keep executable code blocks (Python, shell, JSON, etc.) exactly as written. For fenced 'flow' diagrams only, translate visible labels into English while preserving every line and arrow connector in the same order.\n"
         "- Translate the actual subject/problem name in the title. Never use generic placeholders such as Core Keywords, Core Keyword, Overview, or Key Concepts.\n"
         "- Do not add facts, examples, metrics, or claims. Translate only the supplied content.\n"
+        "- Preserve every custom MDX component opening/closing tag and all attribute names and values exactly as in the Korean source. Translate only visible prose inside components.\n"
+        "- Never remove a component, rename its attributes, alter their values, or replace a real Callout with a Markdown blockquote.\n"
         "- Use clear, natural English. No Korean characters outside code blocks.\n"
         f"- The title must start with '{spec.category_prefix_en}'.\n"
-        "- Keep links, URLs, identifiers, filenames, model names, and technical terms accurate.\n\n"
+        "- Keep links, URLs, identifiers, filenames, model names, and technical terms accurate.\n"
+        "- Preserve every custom MDX component opening/closing tag and all attribute names and values exactly as in the Korean source. Examples include Callout type/title, Steps/Step title, Compare/ComparePanel title/tone, StatGrid/Stat value/label/detail, Terminal, FileTree, Checklist, and Timeline/TimelineItem.\n"
+        "- Translate only the visible prose inside component bodies. Never remove a component, rename an attribute, change an attribute value, or replace a real Callout with a Markdown blockquote.\n"
+        "- Do not add custom component tags that are absent from the Korean source.\n\n"
         "Output only this format, with no preface:\n"
         f"Title: {spec.category_prefix_en} ...\nSummary: one sentence\n\n"
         f"{output_sections}\n\n--- SOURCE ---\n"
@@ -313,8 +321,10 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
 
     if len(translated_sections) != len(ko_items):
         issues.append("영문 섹션 제목을 모두 추출하지 못함")
+    if translated_sections:
+        issues.extend(validate_rich_mdx_components("\n\n".join(translated_sections.values())))
     if issues:
-        return None, issues
+        return None, list(dict.fromkeys(issues))
     return {
         "title": parsed["title"],
         "summary": parsed["summary"],
