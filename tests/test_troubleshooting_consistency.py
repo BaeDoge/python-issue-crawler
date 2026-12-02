@@ -328,7 +328,7 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
             + FENCE + "text\nRuntimeError: maximum recursion depth exceeded\n" + FENCE + "\n\n"
             + "## 원인\n"
             + "self.__dict__ 역시 일반 속성 조회이므로 __getattribute__를 다시 호출하고, 이 과정이 반복되며 **재귀 깊이 제한**에 도달합니다.\n"
-            + '<Callout type="warning" title="재귀 호출의 원인">self.__dict__ 조회가 같은 메서드에 다시 진입합니다.</Callout>\n\n"
+            + '<Callout type="warning" title="재귀 호출의 원인">self.__dict__ 조회가 같은 메서드에 다시 진입합니다.</Callout>\n\n'
             + "## 해결 방법\n"
             + "기본 속성 조회가 필요할 때는 object.__getattribute__를 직접 호출해 재진입을 피합니다.\n\n"
             + FENCE + "python\n"
