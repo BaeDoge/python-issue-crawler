@@ -54,6 +54,8 @@ def _parse_args():
                         help="이미 생성된(보류 중인) mdx 초안을 포트폴리오 레포에 발행")
     parser.add_argument("--status", action="store_true",
                         help="로컬 초안, PUBLISH_TARGETS 게시글, 중복 소재 및 이력 Git 추적 상태를 점검")
+    parser.add_argument("--status-refresh", action="store_true",
+                        help="상태 점검 전에 각 PUBLISH_TARGETS의 origin/<branch>를 fetch (작업 트리/브랜치는 변경하지 않음)")
     parser.add_argument("--status-json", nargs="?", const="",
                         metavar="PATH",
                         help="상태 점검 결과를 JSON으로 저장 (경로 생략 시 logs/content_status_latest.json)")
@@ -206,9 +208,9 @@ def publish_draft(mdx_path: str) -> dict:
 def main():
     args = _parse_args()
 
-    if args.status or args.status_json is not None:
+    if args.status or args.status_refresh or args.status_json is not None:
         from status_report import build_status_report, print_status_report, write_status_json
-        report = build_status_report()
+        report = build_status_report(refresh_remote=args.status_refresh)
         print_status_report(report)
         if args.status_json is not None:
             destination = args.status_json or None
