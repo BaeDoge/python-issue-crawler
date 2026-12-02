@@ -37,12 +37,12 @@ def _attributes(raw: str) -> dict[str, str]:
 def validate_rich_mdx_components(text: str) -> list[str]:
     """Require scannable editorial structure and reject common fake/malformed blocks."""
     source = mask_fenced_code_blocks(text or "")
-    source = re.sub(r"<!--[\\s\\S]*?-->", " ", source)
+    source = re.sub(r"<!--[\s\S]*?-->", " ", source)
     source = _INLINE_CODE_RE.sub(" ", source)
 
     issues: list[str] = []
     fake_callout = re.compile(
-        r"(?im)^\\s*>\\s*(?:Callout\\s*:|Callout\\b|\\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\\])"
+        r"(?im)^\s*>\s*(?:Callout\s*:|Callout\b|\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\])"
     )
     if fake_callout.search(source):
         issues.append(
@@ -55,7 +55,7 @@ def validate_rich_mdx_components(text: str) -> list[str]:
         whole = match.group(0)
         if whole.startswith("</"):
             continue
-        name, attrs_raw, slash = match.groups()
+        name, attrs_raw, _slash = match.groups()
         openings.append((name, _attributes(attrs_raw)))
 
     counts: dict[str, int] = {}
@@ -107,7 +107,7 @@ def validate_rich_mdx_components(text: str) -> list[str]:
     if counts.get("Stat", 0) and not counts.get("StatGrid", 0):
         issues.append("<Stat>은 <StatGrid> 안에 배치할 것.")
 
-    emphasis_count = len(re.findall(r"(?<!\\*)\\*\\*[^*\\n]{3,80}\\*\\*(?!\\*)", source))
+    emphasis_count = len(re.findall(r"(?<!\*)\*\*[^*\n]{3,80}\*\*(?!\*)", source))
     if emphasis_count < 2:
         issues.append(
             "핵심 용어 또는 결론을 두 곳 이상 **굵게 강조**할 것. 문단 전체를 굵게 처리하지 말 것."
