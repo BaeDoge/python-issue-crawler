@@ -17,7 +17,7 @@ SECTION_NAMES = ["문제", "접근 방법", "풀이", "다른 풀이 방법", "�
 
 
 def _gather_candidates() -> list:
-    return leetcode_candidates(limit=6)
+    return leetcode_candidates(limit=24)
 
 
 def _build_context(chosen: dict):
