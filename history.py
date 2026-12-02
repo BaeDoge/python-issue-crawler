@@ -195,6 +195,7 @@ _RETRYABLE_FAILURE_STATUSES = {
     "review_failed", "writer_failed", "english_translation_failed",
 }
 _ACTIVE_ATTEMPT_GRACE_HOURS = 6
+_RECENT_FAILURE_GRACE_MINUTES = 30
 _RETRY_COOLDOWN_ATTEMPTS = 3
 _RETRY_COOLDOWN_DAYS = 7
 
@@ -220,6 +221,11 @@ def _attempt_is_blocking(item: dict, *, now: datetime | None = None) -> bool:
 
     if status in _RETRYABLE_FAILURE_STATUSES:
         attempts = int(item.get("attempt_count") or 0)
+        if (
+            attempted_at
+            and (now - attempted_at).total_seconds() < _RECENT_FAILURE_GRACE_MINUTES * 60
+        ):
+            return True
         if (
             attempts >= _RETRY_COOLDOWN_ATTEMPTS
             and attempted_at
