@@ -839,11 +839,12 @@ def run_topic(spec: TopicSpec) -> dict:
                 "attempts": translation_diagnostics,
             }
         else:
-            result["english_translation_failed"] = bool(result["passed"])
+            result["english_translation_failed"] = bool(result.get("english_translation_failed") or result["passed"])
             translation_meta = {
                 "status": "not_attempted_review_failed" if not result["passed"] else "failed",
                 "attempts": translation_diagnostics,
             }
+            LOG_DIR.mkdir(parents=True, exist_ok=True)
             diagnostic_path = LOG_DIR / f"{spec.key}_translation_{datetime.now():%Y%m%d_%H%M%S}.json"
             diagnostic_path.write_text(
                 json.dumps({

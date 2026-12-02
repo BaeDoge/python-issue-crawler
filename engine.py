@@ -211,6 +211,8 @@ def main():
                 "publish_message": publish_result.get("message", ""),
                 "publish_targets": publish_result.get("targets", []),
                 "held": held,
+                "english_translation_failed": bool(result.get("english_translation_failed", False)),
+                "english_translation_diagnostics": result.get("english_translation_diagnostics", []),
             })
 
             if result.get("reason") == "all_candidates_duplicate":
