@@ -151,8 +151,8 @@ def _upsert_topic_record(path: Path, topic_key: str, link: str | None, title: st
                 normalized
                 and _canonical_link(item.get("link")) == normalized
             ) or (
-                not normalized
-                and title_key
+                title_key
+                and not _canonical_link(item.get("link"))
                 and _canonical_title(item.get("title")) == title_key
             )
         ),
