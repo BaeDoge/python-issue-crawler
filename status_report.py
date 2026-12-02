@@ -808,6 +808,8 @@ def build_status_report(*, refresh_remote: bool = False) -> dict:
                 "link": entry.get("link", ""),
                 "status": status,
                 "at": entry.get("at", ""),
+                "attempt_count": entry.get("attempt_count", 0),
+                "last_attempt_at": entry.get("last_attempt_at") or entry.get("updated_at") or entry.get("at", ""),
                 "reason": reason,
             })
 
@@ -821,7 +823,10 @@ def build_status_report(*, refresh_remote: bool = False) -> dict:
     ]
 
     unpublished = [item for item in local_posts if not item["is_published"]]
-    retryable = history.retryable_attempts()
+    try:
+        retryable = history.retryable_attempts()
+    except history.HistoryIntegrityError:
+        retryable = []
     status_counts = dict(Counter(item["status"] for item in local_posts))
     summary = {
         "local_korean_posts": len(local_posts),
