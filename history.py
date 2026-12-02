@@ -119,18 +119,12 @@ def _canonical_link(link: str | None) -> str:
 
 def is_used(topic_key: str, link: str | None) -> bool:
     normalized = _canonical_link(link)
-    if not normalized:
-        return False
-    history_items = _load().get(topic_key, [])
-    attempt_items = _load_attempts().get(topic_key, [])
-    return any(
-        _canonical_link(item.get("link")) == normalized
-        for item in [*history_items, *attempt_items]
-    )
+    return bool(normalized and normalized in used_links(topic_key))
 
 
 def _upsert_topic_record(path: Path, topic_key: str, link: str | None, title: str,
-                         *, status: str | None = None) -> None:
+                         *, status: str | None = None,
+                         increment_attempt: bool = False) -> None:
     if not link and not title:
         return
     if path in {HISTORY_PATH, ATTEMPT_HISTORY_PATH}:
@@ -158,13 +152,17 @@ def _upsert_topic_record(path: Path, topic_key: str, link: str | None, title: st
         ),
         None,
     )
-    now = datetime.now().isoformat(timespec="seconds")
+    now_dt = datetime.now()
+    now = now_dt.isoformat(timespec="seconds")
     if existing is None:
         existing = {"link": link, "title": title, "at": now}
         entries.append(existing)
     else:
         existing["title"] = title or existing.get("title", "")
         existing["updated_at"] = now
+    if increment_attempt:
+        existing["attempt_count"] = int(existing.get("attempt_count") or 0) + 1
+        existing["last_attempt_at"] = now
     if status:
         existing["status"] = status
     _save_json(path, data)
@@ -178,7 +176,10 @@ def mark_used(topic_key: str, link: str | None, title: str) -> None:
 def mark_attempted(topic_key: str, link: str | None, title: str,
                    status: str = "in_progress") -> None:
     """Record a source as soon as enough evidence has been fetched to write it."""
-    _upsert_topic_record(ATTEMPT_HISTORY_PATH, topic_key, link, title, status=status)
+    _upsert_topic_record(
+        ATTEMPT_HISTORY_PATH, topic_key, link, title,
+        status=status, increment_attempt=True,
+    )
 
 
 def update_attempt_status(topic_key: str, link: str | None, title: str, status: str) -> None:
@@ -186,14 +187,79 @@ def update_attempt_status(topic_key: str, link: str | None, title: str, status: 
     _upsert_topic_record(ATTEMPT_HISTORY_PATH, topic_key, link, title, status=status)
 
 
+_PERMANENT_ATTEMPT_STATUSES = {
+    "review_passed", "approved", "published", "pushed",
+    "committed_or_already_present", "held_for_permission", "skipped_no_publish",
+}
+_RETRYABLE_FAILURE_STATUSES = {
+    "review_failed", "writer_failed", "english_translation_failed",
+}
+_ACTIVE_ATTEMPT_GRACE_HOURS = 6
+_RECENT_FAILURE_GRACE_MINUTES = 30
+_RETRY_COOLDOWN_ATTEMPTS = 3
+_RETRY_COOLDOWN_DAYS = 7
+
+
+def _attempt_is_blocking(item: dict, *, now: datetime | None = None) -> bool:
+    """Only successful/active attempts block candidates; failed topics can return later."""
+    status = str(item.get("status") or "").casefold()
+    if status in _PERMANENT_ATTEMPT_STATUSES:
+        return True
+
+    now = now or datetime.now()
+    timestamp = item.get("last_attempt_at") or item.get("updated_at") or item.get("at")
+    try:
+        attempted_at = datetime.fromisoformat(str(timestamp)) if timestamp else None
+    except (TypeError, ValueError):
+        attempted_at = None
+
+    if status in {"drafting", "in_progress"}:
+        return bool(
+            attempted_at
+            and (now - attempted_at).total_seconds() < _ACTIVE_ATTEMPT_GRACE_HOURS * 3600
+        )
+
+    if status in _RETRYABLE_FAILURE_STATUSES:
+        attempts = int(item.get("attempt_count") or 0)
+        if (
+            attempted_at
+            and (now - attempted_at).total_seconds() < _RECENT_FAILURE_GRACE_MINUTES * 60
+        ):
+            return True
+        if (
+            attempts >= _RETRY_COOLDOWN_ATTEMPTS
+            and attempted_at
+            and (now - attempted_at).days < _RETRY_COOLDOWN_DAYS
+        ):
+            return True
+    # Unknown/legacy failure states are retryable instead of permanently discarded.
+    return False
+
+
 def used_links(topic_key: str) -> set[str]:
-    """Return canonical links that were reviewed or already attempted."""
-    entries = [*_load().get(topic_key, []), *_load_attempts().get(topic_key, [])]
+    """Return source links that are successful, or temporarily active/cooling down."""
+    permanent = list(_load().get(topic_key, []))
+    attempts = [
+        item for item in _load_attempts().get(topic_key, [])
+        if _attempt_is_blocking(item)
+    ]
     return {
         _canonical_link(item.get("link"))
-        for item in entries
+        for item in [*permanent, *attempts]
         if _canonical_link(item.get("link"))
     }
+
+
+def retryable_attempts(topic_key: str | None = None) -> list[dict]:
+    """Expose prior failures that are eligible for another generation attempt."""
+    data = _load_attempts()
+    topics = [topic_key] if topic_key else list(data)
+    rows = []
+    for key in topics:
+        for item in data.get(key, []):
+            if isinstance(item, dict) and not _attempt_is_blocking(item):
+                rows.append({"topic": key, **item})
+    return rows
 
 
 def _frontmatter_value(content: str, key: str) -> str:
@@ -319,10 +385,13 @@ def _published_records(topic_key: str) -> list[dict]:
 
 
 def known_topics(topic_key: str) -> list[dict]:
-    """Collect already published, locally generated, reviewed, and attempted topics."""
+    """Return only approved/reviewed topics as hard deduplication references."""
     records: list[dict] = []
     records.extend(_load().get(topic_key, []))
-    records.extend(_load_attempts().get(topic_key, []))
+    records.extend(
+        item for item in _load_attempts().get(topic_key, [])
+        if _attempt_is_blocking(item)
+    )
 
     local_dir = OUTPUT_DIR / topic_key
     if local_dir.exists():
@@ -332,6 +401,12 @@ def known_topics(topic_key: str) -> list[dict]:
             except (ValueError, OSError):
                 continue
             if meta.get("content_type") and meta.get("content_type") != topic_key:
+                continue
+            # Unreviewed or untranslated drafts are retryable work, not consumed topics.
+            if meta.get("review_passed") is False:
+                continue
+            translation = meta.get("english_translation") or {}
+            if isinstance(translation, dict) and translation.get("status") in {"failed", "not_attempted_review_failed"}:
                 continue
             title = meta.get("chosen_candidate") or meta.get("title") or ""
             link = meta.get("chosen_link")
@@ -354,6 +429,10 @@ def known_topics(topic_key: str) -> list[dict]:
             try:
                 content = mdx_path.read_text(encoding="utf-8")
             except (OSError, UnicodeError):
+                continue
+            # Metadata-backed failed drafts were deliberately omitted above.
+            meta_path = mdx_path.with_name(mdx_path.stem + ".meta.json")
+            if meta_path.exists():
                 continue
             title = _frontmatter_value(content, "title")
             records.append({"title": title, "topic_context": _topic_context_from_mdx(content)})

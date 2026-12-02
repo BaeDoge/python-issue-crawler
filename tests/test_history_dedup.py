@@ -1,5 +1,6 @@
 import json
 import tempfile
+from datetime import datetime, timedelta
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -17,6 +18,8 @@ class TopicHistoryTests(unittest.TestCase):
             patch.object(history, "OUTPUT_DIR", self.output_dir),
             patch.object(history, "HISTORY_PATH", self.output_dir / "history.json"),
             patch.object(history, "ATTEMPT_HISTORY_PATH", self.output_dir / "attempt_history.json"),
+            patch.object(history, "LEGACY_HISTORY_PATH", self.output_dir / "legacy_history.json"),
+            patch.object(history, "LEGACY_ATTEMPT_HISTORY_PATH", self.output_dir / "legacy_attempt_history.json"),
             patch.object(history, "PUBLISH_TARGETS", []),
         ]
         for patcher in self.patchers:
@@ -27,26 +30,51 @@ class TopicHistoryTests(unittest.TestCase):
             patcher.stop()
         self.temp.cleanup()
 
-    def test_failed_attempt_is_excluded_from_later_runs(self):
+    def age_failed_attempt(self, topic, link, minutes=31):
+        data = history._load_attempts()
+        for item in data.get(topic, []):
+            if history._canonical_link(item.get("link")) == history._canonical_link(link):
+                item["last_attempt_at"] = (datetime.now() - timedelta(minutes=minutes)).isoformat()
+        history._save_json(history.ATTEMPT_HISTORY_PATH, data)
+
+    def test_failed_attempt_can_be_retried_on_later_runs(self):
         link = "https://stackoverflow.com/questions/123/example"
         history.mark_attempted("troubleshooting", link, "NumPy array element-wise Boolean operation", "review_failed")
+        self.age_failed_attempt("troubleshooting", link)
 
-        self.assertTrue(history.is_used("troubleshooting", link))
-        self.assertIn(history._canonical_link(link), history.used_links("troubleshooting"))
+        self.assertFalse(history.is_used("troubleshooting", link))
+        self.assertNotIn(history._canonical_link(link), history.used_links("troubleshooting"))
 
         kept, skipped = history.filter_candidates("troubleshooting", [{
             "title": "NumPy 배열 요소별 논리 연산 오류",
             "link": link,
         }])
-        self.assertEqual(kept, [])
-        self.assertEqual(len(skipped), 1)
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(skipped, [])
 
-    def test_semantically_duplicate_candidate_is_skipped_even_with_a_new_url(self):
+    def test_failed_semantic_topic_does_not_permanently_block_a_new_candidate(self):
         history.mark_attempted(
             "troubleshooting",
             "https://stackoverflow.com/questions/1/first",
             "NumPy 배열 원소별 불리언 연산 오류",
             "review_failed",
+        )
+        self.age_failed_attempt(
+            "troubleshooting", "https://stackoverflow.com/questions/1/first"
+        )
+        kept, skipped = history.filter_candidates("troubleshooting", [{
+            "title": "NumPy 배열 요소별 논리 연산 오류",
+            "link": "https://stackoverflow.com/questions/2/second",
+        }])
+
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(skipped, [])
+
+    def test_successfully_reviewed_semantic_topic_still_blocks_a_new_url(self):
+        history.mark_used(
+            "troubleshooting",
+            "https://stackoverflow.com/questions/1/first",
+            "NumPy 배열 원소별 불리언 연산 오류",
         )
         kept, skipped = history.filter_candidates("troubleshooting", [{
             "title": "NumPy 배열 요소별 논리 연산 오류",
@@ -55,7 +83,6 @@ class TopicHistoryTests(unittest.TestCase):
 
         self.assertEqual(kept, [])
         self.assertEqual(len(skipped), 1)
-        self.assertEqual(skipped[0]["matched_title"], "NumPy 배열 원소별 불리언 연산 오류")
 
     def test_local_failed_draft_metadata_is_used_for_duplicate_detection(self):
         topic_dir = self.output_dir / "troubleshooting"
@@ -77,8 +104,8 @@ class TopicHistoryTests(unittest.TestCase):
             "link": "https://stackoverflow.com/questions/11/numpy",
         }])
 
-        self.assertEqual(kept, [])
-        self.assertEqual(len(skipped), 1)
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(skipped, [])
 
     def test_published_repository_posts_are_scanned(self):
         repo = self.root / "blog"
@@ -110,6 +137,44 @@ class TopicHistoryTests(unittest.TestCase):
             }])
             self.assertEqual(kept, [])
             self.assertEqual(len(skipped), 1)
+
+
+    def test_attempt_count_increments_only_when_a_new_generation_starts(self):
+        link = "https://stackoverflow.com/questions/456/example"
+        history.mark_attempted("troubleshooting", link, "Example", "drafting")
+        history.update_attempt_status("troubleshooting", link, "Example", "review_failed")
+        history.mark_attempted("troubleshooting", link, "Example", "drafting")
+
+        item = history._load_attempts()["troubleshooting"][0]
+        self.assertEqual(item["attempt_count"], 2)
+        self.assertEqual(item["status"], "drafting")
+
+    def test_repeated_failures_have_a_temporary_cooldown_not_a_permanent_block(self):
+        from datetime import datetime, timedelta
+
+        now = datetime.now()
+        recent = {
+            "status": "review_failed",
+            "attempt_count": 3,
+            "last_attempt_at": (now - timedelta(days=2)).isoformat(),
+        }
+        old = {
+            **recent,
+            "last_attempt_at": (now - timedelta(days=8)).isoformat(),
+        }
+        immediate_retry = {
+            "status": "writer_failed",
+            "attempt_count": 1,
+            "last_attempt_at": (now - timedelta(minutes=5)).isoformat(),
+        }
+        ready_again = {
+            **immediate_retry,
+            "last_attempt_at": (now - timedelta(minutes=31)).isoformat(),
+        }
+        self.assertTrue(history._attempt_is_blocking(recent, now=now))
+        self.assertFalse(history._attempt_is_blocking(old, now=now))
+        self.assertTrue(history._attempt_is_blocking(immediate_retry, now=now))
+        self.assertFalse(history._attempt_is_blocking(ready_again, now=now))
 
     def test_clear_attempt_allows_manual_retry(self):
         link = "https://stackoverflow.com/questions/123/example"

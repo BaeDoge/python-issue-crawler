@@ -313,7 +313,9 @@ The English translation validator also checks that inline code, version strings,
 - Local history and published Korean/English MDX files are checked before the Scout call. The entire history is never appended to the prompt.
 - For each candidate, Scout receives only a bounded set of up to two likely related past topics. Retrieval uses the candidate question excerpt and compact symptom/cause/solution text extracted from existing MDX. These are comparison hints, not automatic duplicate verdicts.
 - Exact source links and strong title duplicates are blocked deterministically. Meaning-level comparison is then limited to the small related-topic set, so different errors in the same library can still be selected.
-- Stack Overflow is the primary troubleshooting discovery source in the current pipeline. The internet as a whole is not exhausted; adding new primary sources such as GitHub issues with confirmed fixes or official issue trackers is a separate source integration.
+- Stack Overflow remains the primary troubleshooting source, but the candidate pool also adds broad accepted-answer searches and closed GitHub issues with discussion/reaction signals. GitHub issues are supplemental; the detail collector retrieves comments and the same eligibility/review gates remain in force.
+- The troubleshooting seed registry has been expanded across Python runtime, packaging, networking, Pandas/NumPy, PyTorch/TensorFlow, web frameworks, databases, image libraries, and async code. The Scout receives a larger candidate pool before choosing one topic.
+- Algorithm discovery collects a larger random slice of LeetCode Easy/Medium problems and has a larger fallback slug registry. Candidates already approved or published are still filtered out.
 
 
 
@@ -328,6 +330,10 @@ uv run engine.py --status --status-json
 uv run engine.py --status --status-json logs/content_status_20261202.json
 ```
 
+명령줄에서 `uv run engine.py --status`를 실행하거나 대화형 선택 창에서 '게시글 상태 점검'을 선택할 수 있습니다. 원격 브랜치 갱신이 필요하면 '게시글 상태 점검 + 원격 새로고침' 또는 `--status-refresh`를 선택하세요.
+
+콘솔에는 통계만 표시하며 전체 게시글 목록과 미발행 사유는 `output_files/reports/content_status_latest.md` 및 같은 이름의 JSON에 저장합니다. 날짜가 붙은 이력 보고서도 같은 폴더에 보존합니다.
+
 상태 보고서는 `OUTPUT_DIR/<주제>/*.mdx`의 로컬 초안과 `PUBLISH_TARGETS`에 지정한 각 저장소를 대조합니다. 한국어 검수 미통과, 영문 MDX 누락, 대상 저장소 미반영, 커밋 후 원격 미반영 등을 구분하고 로컬 및 발행 대상 내부에서 원문 URL이 같은 중복과 제목/핵심 단어 정규화 기준으로 유사한 소재를 각각 표시합니다. 서로 다른 대상 블로그에 같은 글이 복제된 것은 정상 미러링으로 분류하며 중복 오류로 세지 않습니다. 서로 다른 대상 블로그에 같은 글이 복제된 것은 정상 미러링으로 분류하며 중복 오류로 세지 않습니다.
 
 Git 판정은 대상 저장소의 작업 트리, `HEAD`, `origin/<branch>`의 파일 목록을 대조합니다. 기본 `--status`는 원격 fetch를 하지 않고 마지막으로 가져온 참조를 사용합니다. 최신 원격 브랜치까지 확인하려면 `--status-refresh`를 추가하세요. 이 옵션은 원격 객체와 추적 참조만 갱신하며 checkout이나 작업 트리 변경은 하지 않습니다. Git push 여부는 확인할 수 있지만 Vercel 빌드/배포 완료까지 확인하지는 않습니다.
@@ -337,7 +343,9 @@ Git 판정은 대상 저장소의 작업 트리, `HEAD`, `origin/<branch>`의 �
 - `state/history.json`: 한국어 검수를 통과한 원문 소재 이력
 - `state/attempt_history.json`: 작성 시도한 모든 소재 이력. 검수 미통과, Writer 실패, 영문 번역 실패도 기록합니다.
 - 기존 `output_files/history.json`과 `output_files/attempt_history.json`이 있으면 다음 이력 기록 때 기존 항목을 보존하면서 `state/`로 옮깁니다.
-- 실패한 시도도 기본적으로 자동 후보에서 제외됩니다. 이는 동일 소재의 반복 생성을 막기 위한 정책이며, 실패한 소재를 다시 사용하려면 실패 원인과 기존 초안을 먼저 확인한 뒤 이력을 명시적으로 정리해야 합니다.
+- 검수 실패, Writer 실패, 영문 번역 실패는 자동 후보에서 영구 제외하지 않습니다. 실패 직후 30분 동안은 같은 실행에서 반복 선택되지 않도록 잠시 보류하고, 다음 수집에서 다시 발견되면 재시도할 수 있습니다. 같은 소재가 3회 연속 실패하면 7일 동안 추가로 쉬게 한 뒤 다시 후보로 돌립니다.
+- 정상 검수를 통과한 소재는 발행 성공 여부와 별개로 소비된 소재로 관리해 중복 생성하지 않습니다. 영문 번역 실패는 검수 통과 소재로 확정하지 않으므로 재시도 대상에 남습니다.
+- 실패 초안은 중복 방지의 확정 기준으로 사용하지 않습니다. 반대로 정상 검수된 로컬 초안과 발행 대상에 존재하는 게시글은 계속 중복 검사에 포함됩니다.
 - 소재 이력 JSON은 이 파이프라인 Git 저장소에서 버전 관리할 수 있도록 `state/`에 저장합니다. 생성 실행 중 파일은 자동 커밋/푸시되지 않으므로 다른 PC와 공유하려면 변경된 JSON을 검토한 후 직접 커밋하고 푸시해야 합니다.
 - 이력 JSON이 손상되면 빈 이력으로 간주해 중복 생성을 허용하지 않습니다. 파이프라인을 중단하고 원본 파일을 복구하도록 오류를 표시합니다.
 

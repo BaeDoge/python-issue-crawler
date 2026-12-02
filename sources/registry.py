@@ -46,25 +46,85 @@ TROUBLESHOOTING_SEEDS = [
     "numpy shapes not aligned",
     "matplotlib Korean font glyph missing",
     "venv activate disabled running scripts is disabled on this system",
+    "RuntimeError: asyncio.run cannot be called from a running event loop",
+    "RuntimeError: Event loop is closed",
+    "TypeError: object NoneType can't be used in await expression",
+    "RuntimeError: This event loop is already running",
+    "requests.exceptions.ReadTimeout",
+    "requests.exceptions.SSLError",
+    "urllib3.exceptions.MaxRetryError",
+    "aiohttp ClientSession is closed",
+    "asyncio Task was destroyed but it is pending",
+    "pandas DataFrame columns overlap but no suffix specified",
+    "pandas cannot reindex on an axis with duplicate labels",
+    "pandas SettingWithCopyError",
+    "numpy operands could not be broadcast together",
+    "numpy module has no attribute",
+    "torch CUDA out of memory",
+    "torch RuntimeError expected scalar type",
+    "torch tensor size mismatch",
+    "tensorflow input shape incompatible",
+    "tensorflow resource exhausted",
+    "sklearn feature names mismatch",
+    "sklearn Found input variables with inconsistent numbers of samples",
+    "matplotlib RuntimeError main thread is not in main loop",
+    "opencv cv2 imread returns None",
+    "PIL UnidentifiedImageError",
+    "FastAPI response validation error",
+    "FastAPI Form data requires python-multipart",
+    "Django ImproperlyConfigured settings",
+    "Django AppRegistryNotReady",
+    "SQLAlchemy detached instance",
+    "SQLAlchemy QueuePool limit overflow",
+    "sqlite database is locked",
+    "psycopg2 UndefinedColumn",
+    "pydantic ValidationError field required",
+    "pydantic model_type validation error",
+    "ModuleNotFoundError: No module named cv2",
+    "ModuleNotFoundError: No module named torch",
+    "Circular import cannot import name",
+    "multiprocessing pickle AttributeError",
+    "TypeError cannot pickle local object",
+    "RuntimeError maximum recursion depth exceeded in comparison",
+    "json.decoder JSONDecodeError Extra data",
+    "UnicodeDecodeError invalid continuation byte",
+    "LookupError unknown encoding",
+    "zipfile BadZipFile File is not a zip file",
+    "subprocess CalledProcessError returned non-zero exit status",
+    "subprocess FileNotFoundError executable",
+    "pip dependency resolver conflicts",
+    "pip ResolutionImpossible",
+    "ModuleNotFoundError distutils",
+    "ImportError libstdc++ shared object file not found",
+    "OSError [Errno 28] No space left on device",
+    "PermissionError WinError 5 Access is denied",
+    "FileNotFoundError Windows path backslash",
+    "ConnectionError name or service not known",
+    "TimeoutError operation timed out",
+    "RuntimeWarning coroutine was never awaited",
+    "KeyError 'id' dictionary",
+    "AttributeError object has no attribute",
 ]
 
 # StackOverflow 필터 — 추천 수 하한(흔하고 검증된 Q&A만), 파이썬2 글 제외
 TROUBLESHOOTING_MIN_SCORE = 20
 TROUBLESHOOTING_EXCLUDED_TAGS = "python-2.7;python-2.x;python-2.6"
 # 시드 몇 개를 뽑아 후보를 만들지 / 시드당 몇 건을 가져올지
-TROUBLESHOOTING_SEEDS_PER_RUN = 3  # 첫 검색 시도 수
-TROUBLESHOOTING_MAX_SEED_QUERIES = 12  # 시드 검색은 유지하고, 후보 부족분은 전체 질문 검색으로 보충
-TROUBLESHOOTING_TARGET_CANDIDATES = 24  # 기존 주제와 의미상 중복을 제외한 Scout 후보 목표
+TROUBLESHOOTING_SEEDS_PER_RUN = 4  # 엄격한 시드 검색 수
+TROUBLESHOOTING_MAX_SEED_QUERIES = 18  # 시드 검색을 넓히고 후보 부족분은 전체 질문 검색으로 보충
+TROUBLESHOOTING_TARGET_CANDIDATES = 36  # 기존 승인 소재를 제외한 Scout 후보 목표
 TROUBLESHOOTING_BROAD_PAGESIZE = 100  # Stack Exchange API 최대 페이지 크기
 TROUBLESHOOTING_BROAD_MIN_SCORE = 5  # 전체 검색의 최소 추천 점수
 TROUBLESHOOTING_BROAD_LANES = ("votes", "activity", "creation")
-TROUBLESHOOTING_PER_SEED = 4
+TROUBLESHOOTING_PER_SEED = 6
 
-# GitHub 이슈도 후보에 섞고 싶으면 True (기본 False — 이슈는 해결책이 코멘트에 흩어져 있고
-# "접근 권한 대기" 같은 해결 불가 이슈가 섞여 들어와서 품질이 떨어졌음)
-TROUBLESHOOTING_USE_GITHUB = False
-TROUBLESHOOTING_GITHUB_QUERY = "error+in:title+type:issue+is:closed+comments:5..150+reactions:>5"
-TROUBLESHOOTING_MAX_AGE_YEARS = 3   # GitHub 후보에만 적용
+# Stack Overflow 후보가 부족할 때 해결 상태가 명확한 GitHub closed issue를 보조 후보로 사용합니다.
+# comments/reactions 기준과 트러블슈팅 적합성 검사를 통과한 후보만 추가하며,
+# 세부 해결 내용이 충분하지 않으면 기존 Writer/Verifier 단계에서 발행을 보류합니다.
+TROUBLESHOOTING_USE_GITHUB = True
+TROUBLESHOOTING_GITHUB_QUERY = "error+in:title+type:issue+is:closed+comments:3..150+reactions:>3"
+TROUBLESHOOTING_GITHUB_MAX_CANDIDATES = 8
+TROUBLESHOOTING_MAX_AGE_YEARS = 4   # GitHub 후보의 검색 기간
 
 # ---------------------------------------------------------------------
 # 한국어 블로그(티스토리/velog) 참고 — 선택한 에러에 대한 한국어 설명·스크린샷을 보조로 가져옴
@@ -91,4 +151,19 @@ ALGORITHM_FALLBACK_SLUGS = [
     "group-anagrams", "product-of-array-except-self",
     "longest-substring-without-repeating-characters",
     "3sum", "container-with-most-water", "search-in-rotated-sorted-array",
+    "merge-sorted-array", "remove-duplicates-from-sorted-array", "remove-element",
+    "find-the-index-of-the-first-occurrence-in-a-string", "search-insert-position",
+    "plus-one", "sqrtx", "powx-n", "reverse-integer", "palindrome-number",
+    "roman-to-integer", "longest-common-prefix", "3sum-closest",
+    "combination-sum", "subsets", "permutations", "rotate-image",
+    "spiral-matrix", "set-matrix-zeroes", "search-a-2d-matrix", "sort-colors",
+    "subarray-sum-equals-k", "top-k-frequent-elements", "kth-largest-element-in-an-array",
+    "daily-temperatures", "next-greater-element-i", "min-stack",
+    "implement-queue-using-stacks", "binary-tree-inorder-traversal", "same-tree",
+    "path-sum", "balanced-binary-tree", "diameter-of-binary-tree",
+    "number-of-islands", "rotting-oranges", "course-schedule", "coin-change",
+    "house-robber", "unique-paths", "longest-palindromic-substring",
+    "word-break", "decode-ways", "partition-equal-subset-sum",
+    "find-minimum-in-rotated-sorted-array", "koko-eating-bananas",
+    "minimum-size-subarray-sum", "subsets-ii",
 ]

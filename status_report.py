@@ -10,7 +10,8 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from collections import defaultdict
+from collections import Counter, defaultdict
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -807,6 +808,8 @@ def build_status_report(*, refresh_remote: bool = False) -> dict:
                 "link": entry.get("link", ""),
                 "status": status,
                 "at": entry.get("at", ""),
+                "attempt_count": entry.get("attempt_count", 0),
+                "last_attempt_at": entry.get("last_attempt_at") or entry.get("updated_at") or entry.get("at", ""),
                 "reason": reason,
             })
 
@@ -820,6 +823,11 @@ def build_status_report(*, refresh_remote: bool = False) -> dict:
     ]
 
     unpublished = [item for item in local_posts if not item["is_published"]]
+    try:
+        retryable = history.retryable_attempts()
+    except history.HistoryIntegrityError:
+        retryable = []
+    status_counts = dict(Counter(item["status"] for item in local_posts))
     summary = {
         "local_korean_posts": len(local_posts),
         "local_review_failed": sum(item["status"] == "review_failed" for item in local_posts),
@@ -833,6 +841,7 @@ def build_status_report(*, refresh_remote: bool = False) -> dict:
         "expected_cross_target_mirrors": len(expected_mirrors),
         "ledger_duplicates": len(ledger_duplicates),
         "attempts_without_draft": len(attempts_without_draft),
+        "retryable_attempts": len(retryable),
         "integrity_errors": sum(item.get("kind") == "history_integrity" for item in errors),
     }
 
@@ -865,6 +874,8 @@ def build_status_report(*, refresh_remote: bool = False) -> dict:
         "expected_cross_target_mirrors": expected_mirrors,
         "ledger_duplicates": ledger_duplicates,
         "attempts_without_draft": attempts_without_draft,
+        "retryable_attempts": retryable,
+        "local_status_counts": status_counts,
         "history_storage": {
             "history_path": snapshot["history_path"],
             "attempt_history_path": snapshot["attempt_history_path"],
@@ -880,114 +891,224 @@ def build_status_report(*, refresh_remote: bool = False) -> dict:
 
 
 def print_status_report(report: dict) -> None:
+    """Print only the summary; article-level detail is written to report files."""
     summary = report["summary"]
-    print("\n" + "=" * 72)
-    print("콘텐츠 상태 점검 (로컬 파일 + PUBLISH_TARGETS)")
-    print("=" * 72)
-    print(f"로컬 한국어 초안: {summary['local_korean_posts']}편")
-    print(f"발행 대상 게시글: {summary['target_posts']}개 파일")
-    print(f"모든 origin 추적 브랜치 반영 확인: {summary['published_to_all_cached_origin_refs']}편")
-    print(f"미발행/반영 미확인 로컬 초안: {summary['local_not_confirmed_published']}편")
-    print(f"검수 미통과: {summary['local_review_failed']}편 / 영문 미보유: {summary['local_english_missing']}편")
-    print(f"로컬 초안 내부 중복: {summary['local_duplicates']}건")
-    print(f"발행 대상 저장소 내부 중복: {summary['published_duplicates']}건")
-    print(f"정규화 기준 유사 주제 중복 의심: {summary['possible_duplicate_posts']}건")
-    print(f"대상 저장소 간 동일 글 복제(정상): {summary['expected_cross_target_mirrors']}건")
-    print(f"이력 파일 내부 중복: {summary['ledger_duplicates']}건")
-    print(f"초안 파일이 없는 시도 이력: {summary['attempts_without_draft']}건")
-    print("-" * 72)
+    print("\n" + "=" * 60)
+    print("콘텐츠 상태 점검 요약")
+    print("=" * 60)
+    print(
+        f"로컬 초안 {summary['local_korean_posts']}편 | "
+        f"발행 대상 게시글 {summary['target_posts']}개 파일"
+    )
+    print(
+        f"원격 브랜치 반영 확인 {summary['published_to_all_cached_origin_refs']}편 | "
+        f"미발행/반영 미확인 {summary['local_not_confirmed_published']}편"
+    )
+    print(
+        f"검수 미통과 {summary['local_review_failed']}편 | "
+        f"영문 미보유 {summary['local_english_missing']}편 | "
+        f"재시도 가능 소재 {summary['retryable_attempts']}건"
+    )
+    print(
+        f"중복 의심 {summary['local_duplicates'] + summary['published_duplicates'] + summary['possible_duplicate_posts']}건 | "
+        f"이력 파일 내부 중복 {summary['ledger_duplicates']}건"
+    )
+    print(
+        f"초안 없는 시도 이력 {summary['attempts_without_draft']}건 | "
+        f"점검 오류 {len(report['errors'])}건"
+    )
+    mode = "원격 브랜치 새로고침 후 검사" if report["mode"] == "remote_refreshed_audit" else "로컬 캐시 기준 검사"
+    print(f"검사 모드: {mode}")
+    print("=" * 60)
 
+
+def _status_markdown(report: dict) -> str:
+    summary = report["summary"]
+    lines = [
+        "# 블로그 게시글 상태 점검",
+        "",
+        f"- 점검 시각: {report['generated_at']}",
+        f"- 검사 모드: {report['mode']}",
+        f"- AUTO_PUSH: {report['auto_push']}",
+        "",
+        "## 요약",
+        "",
+        "| 항목 | 수량 |",
+        "|---|---:|",
+        f"| 로컬 한국어 초안 | {summary['local_korean_posts']} |",
+        f"| 발행 대상 게시글 파일 | {summary['target_posts']} |",
+        f"| 원격 브랜치 반영 확인 | {summary['published_to_all_cached_origin_refs']} |",
+        f"| 미발행/반영 미확인 | {summary['local_not_confirmed_published']} |",
+        f"| 검수 미통과 | {summary['local_review_failed']} |",
+        f"| 영문 문서 미보유 | {summary['local_english_missing']} |",
+        f"| 재시도 가능 소재 | {summary['retryable_attempts']} |",
+        f"| 로컬 초안 중복 | {summary['local_duplicates']} |",
+        f"| 발행 대상 내부 중복 | {summary['published_duplicates']} |",
+        f"| 유사 주제 중복 의심 | {summary['possible_duplicate_posts']} |",
+        f"| 이력 파일 내부 중복 | {summary['ledger_duplicates']} |",
+        f"| 초안 없는 시도 이력 | {summary['attempts_without_draft']} |",
+        f"| 점검 오류 | {len(report['errors'])} |",
+        "",
+        "## 발행 대상 저장소",
+        "",
+    ]
+    for target in report["publish_targets"]:
+        fetch = target.get("fetch") or {}
+        fetch_state = "성공" if fetch.get("ok") is True else "실패" if fetch.get("ok") is False else "실행 안 함"
+        lines.extend([
+            f"### {target['name']}",
+            f"- 저장소: {target['repo_path']}",
+            f"- 브랜치: {target['branch']}",
+            f"- 영어 발행 필수: {target['english_required']}",
+            f"- Git 저장소 확인: {target['git_available']}",
+            f"- 원격 추적 참조: {target['origin_ref']}",
+            f"- 원격 추적 참조 확인: {target['origin_ref_checked']}",
+            f"- 이번 점검 fetch: {fetch_state}",
+            f"- 작업 트리 변경 파일: {target['dirty_path_count']}",
+            "",
+        ])
+
+    lines.extend(["## 대상 저장소에서 확인한 게시글", ""])
     if report["target_posts"]:
-        print("\n[현재 PUBLISH_TARGETS에서 확인한 게시글]")
-        for item in report["target_posts"]:
-            print(
-                f"- {item['target']} / {item['topic']} / {item['locale'].upper()}: "
-                f"{item['title']} [{item['file_state']['state']}]"
-            )
-            print(f"  {item['relative_path']}")
+        for post in report["target_posts"]:
+            lines.extend([
+                f"### [{post['target']} / {post['topic']} / {post['locale'].upper()}] {post['title']}",
+                f"- 상태: {post['file_state']['state']}",
+                f"- 경로: {post['relative_path']}",
+                f"- 원문 URL: {', '.join(post.get('source_urls', [])) or '확인되지 않음'}",
+                "",
+            ])
     else:
-        print("\n[발행 대상 게시글] 확인된 파일 없음")
+        lines.extend(["확인된 게시글이 없습니다.", ""])
 
+    lines.extend(["## 로컬 생성 게시글", ""])
+    if report["local_posts"]:
+        for post in report["local_posts"]:
+            lines.extend([
+                f"### [{post['topic']}] {post['title']}",
+                f"- 상태: {post['status_label']} ({post['status']})",
+                f"- 사유: {post['reason']}",
+                f"- 한국어 파일: {post['path']}",
+                f"- 영어 파일: {post['english_path']} ({'있음' if post['english_exists'] else '없음'})",
+                f"- 검수 통과: {post['review_passed']}",
+                f"- 원문 URL: {', '.join(post.get('source_urls', [])) or '확인되지 않음'}",
+            ])
+            for target in post.get("target_states", []):
+                ko = target["ko"]
+                en = target.get("en")
+                lines.append(
+                    f"- {target['target']}: KO {ko['state']} / "
+                    f"EN {en['state'] if en else 'not_required'}"
+                )
+            lines.append("")
+    else:
+        lines.extend(["로컬 초안이 없습니다.", ""])
+
+    lines.extend(["## 미발행 또는 반영 미확인 게시글", ""])
     if report["unpublished_posts"]:
-        print("\n[로컬에서 생성했지만 모든 발행 대상에 반영되지 않은 글]")
-        for item in report["unpublished_posts"]:
-            print(f"- [{item['topic']}] {item['title']}")
-            print(f"  상태: {item['status_label']} — {item['reason']}")
-            print(f"  파일: {item['path']}")
-            for target in item.get("target_states", []):
-                ko = target["ko"]["state"]
-                en = target["en"]["state"] if target.get("en") else "미요구"
-                print(f"  대상 {target['target']}: KO={ko}, EN={en}")
+        for post in report["unpublished_posts"]:
+            lines.extend([
+                f"- [{post['topic']}] {post['title']}",
+                f"  - 상태: {post['status_label']}",
+                f"  - 사유: {post['reason']}",
+                f"  - 파일: {post['path']}",
+            ])
     else:
-        print("[미발행 로컬 초안] 없음")
+        lines.append("없음")
+    lines.append("")
 
+    lines.extend(["## 재시도 가능한 소재 이력", ""])
+    if report.get("retryable_attempts"):
+        for item in report["retryable_attempts"]:
+            lines.extend([
+                f"- [{item['topic']}] {item.get('title', '')}",
+                f"  - 상태: {item.get('status', 'unknown')}",
+                f"  - 시도 횟수: {item.get('attempt_count', 0)}",
+                f"  - 최근 시도: {item.get('last_attempt_at') or item.get('updated_at') or item.get('at', 'unknown')}",
+                f"  - 원문: {item.get('link') or '없음'}",
+            ])
+    else:
+        lines.append("없음")
+    lines.append("")
+
+    lines.extend(["## 시도 이력은 있지만 초안/발행 파일이 없는 소재", ""])
     if report["attempts_without_draft"]:
-        print("\n[생성 시도 이력에는 있지만 초안/발행 파일이 없는 소재]")
         for item in report["attempts_without_draft"]:
-            print(f"- [{item['topic']}] {item['title']} ({item['status']})")
-            print(f"  {item['reason']}")
-            if item.get("link"):
-                print(f"  원문: {item['link']}")
-
-    if report["local_duplicates"]:
-        print("\n[로컬 초안 내부 중복 의심]")
-        for group in report["local_duplicates"]:
-            print(f"- {group['topic']}: {group['count']}개")
-            for post in group["posts"]:
-                print(f"  {post['title']} — {post['path']}")
-
-    if report["published_duplicates"]:
-        print("\n[발행 대상 저장소 내부 중복 의심]")
-        for group in report["published_duplicates"]:
-            print(f"- {group['target']} / {group['topic']} / {group['locale']}: {group['count']}개")
-            for post in group["posts"]:
-                print(f"  {post['title']} — {post['path']}")
-
-    if report["possible_duplicate_posts"]:
-        print("\n[제목/핵심 단어 기준 중복 의심]")
-        for group in report["possible_duplicate_posts"]:
-            print(f"- {group['scope']} / {group['group']}: {group['reason']} (점수 {group['score']})")
-            print(f"  기존: {group['existing']['title']} — {group['existing']['path']}")
-            print(f"  의심: {group['duplicate']['title']} — {group['duplicate']['path']}")
-
-    if report["ledger_duplicates"]:
-        print("\n[소재 이력 JSON 내부 중복]")
-        for group in report["ledger_duplicates"]:
-            print(f"- {group['ledger']} / {group['topic']} / {group['identity']} ({group['count']}건)")
-
-    print("\n[소재 목록 저장 위치 및 Git 추적]")
-    storage = report["history_storage"]
-    print(f"- 검수 이력: {storage['history_path']}")
-    print(f"- 시도 이력: {storage['attempt_history_path']}")
-    for label, item in zip(("검수 이력", "시도 이력"), storage["active_source_git"]):
-        if item["tracked"]:
-            state = "Git 추적 중"
-        elif item["ignored"]:
-            state = "Git ignore 대상"
-        elif item["exists"]:
-            state = "아직 Git 미추적"
-        else:
-            state = "파일 없음"
-        print(f"  현재 읽는 {label}: {state} / {item['path']}")
-    for item in storage["canonical_git"]:
-        state = (
-            "Git 추적 중" if item["tracked"]
-            else "Git ignore 대상" if item["ignored"]
-            else "아직 Git 미추적" if item["exists"]
-            else "다음 기록 때 생성 예정"
-        )
-        print(f"  새 저장 위치 {Path(item['path']).name}: {state}")
-    print("  참고: 게시 여부는 로컬 origin/<branch> 참조 기준입니다. Git push 이후 사이트 빌드/배포 완료까지 확인하지는 않습니다.")
-    if report["mode"] == "remote_refreshed_audit":
-        print("  원격 fetch를 요청했습니다. 대상별 결과는 JSON의 publish_targets[].fetch에서 확인할 수 있습니다.")
+            lines.extend([
+                f"- [{item['topic']}] {item.get('title', '')} ({item['status']})",
+                f"  - 사유: {item['reason']}",
+                f"  - 시도 횟수: {item.get('attempt_count', 0)}",
+                f"  - 원문: {item.get('link') or '없음'}",
+            ])
     else:
-        print("  기본 점검은 fetch 없이 캐시된 origin 참조만 확인합니다. 최신 원격 상태가 필요하면 --status-refresh를 추가하세요.")
+        lines.append("없음")
+    lines.append("")
 
+    for title, groups in (
+        ("로컬 초안 내부 중복", report["local_duplicates"]),
+        ("발행 대상 내부 중복", report["published_duplicates"]),
+        ("유사 주제 중복 의심", report["possible_duplicate_posts"]),
+        ("이력 JSON 내부 중복", report["ledger_duplicates"]),
+    ):
+        lines.extend([f"## {title}", ""])
+        if not groups:
+            lines.extend(["없음", ""])
+            continue
+        for group in groups:
+            lines.append("- " + json.dumps(group, ensure_ascii=False, default=list))
+        lines.append("")
+
+    storage = report["history_storage"]
+    lines.extend([
+        "## 소재 이력 파일",
+        "",
+        f"- 검수 이력: {storage['history_path']}",
+        f"- 시도 이력: {storage['attempt_history_path']}",
+        f"- 검수 이력 레코드: {storage['history_records']}",
+        f"- 시도 이력 레코드: {storage['attempt_records']}",
+        "",
+    ])
+    for label, item in zip(("검수 이력", "시도 이력"), storage["active_source_git"]):
+        lines.append(
+            f"- 현재 읽는 {label}: {item['path']} / tracked={item['tracked']} / "
+            f"ignored={item['ignored']} / working_tree={item['working_tree']}"
+        )
+    for label, item in zip(("새 검수 이력", "새 시도 이력"), storage["canonical_git"]):
+        lines.append(
+            f"- {label}: {item['path']} / tracked={item['tracked']} / "
+            f"ignored={item['ignored']} / working_tree={item['working_tree']}"
+        )
+    lines.extend(["", "## 점검 오류", ""])
     if report["errors"]:
-        print("\n[점검 중 오류]")
         for item in report["errors"]:
-            print(f"- {item}")
-    print("=" * 72)
+            lines.append("- " + json.dumps(item, ensure_ascii=False, default=list))
+    else:
+        lines.append("없음")
+    lines.extend([
+        "",
+        "> 원격 브랜치 반영 여부는 로컬 origin 추적 참조를 기준으로 합니다. Vercel 빌드/배포 완료까지 보증하지 않습니다.",
+    ])
+    return "\n".join(lines) + "\n"
+
+
+def write_status_files(report: dict) -> dict[str, Path]:
+    """Write the full report under OUTPUT_DIR/reports and keep a latest copy."""
+    report_dir = OUTPUT_DIR / "reports"
+    report_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    markdown = _status_markdown(report)
+    payload = json.dumps(report, ensure_ascii=False, indent=2, default=list)
+    files = {
+        "markdown": report_dir / f"content_status_{timestamp}.md",
+        "json": report_dir / f"content_status_{timestamp}.json",
+        "latest_markdown": report_dir / "content_status_latest.md",
+        "latest_json": report_dir / "content_status_latest.json",
+    }
+    for key in ("markdown", "latest_markdown"):
+        files[key].write_text(markdown, encoding="utf-8")
+    for key in ("json", "latest_json"):
+        files[key].write_text(payload, encoding="utf-8")
+    return files
 
 
 def write_status_json(report: dict, destination: str | Path | None = None) -> Path:

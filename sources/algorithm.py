@@ -96,7 +96,7 @@ def leetcode_candidates(limit: int = 6) -> list:
     """난이도 Easy/Medium 위주로 몇 개 가져온다. paidOnly(유료 전용) 문제는 제외."""
     candidates = []
     seen_slugs = set()
-    skip = random.randint(0, 400)  # 매번 같은 앞쪽 문제만 나오지 않도록 무작위 오프셋
+    skip = random.randint(0, 1800)  # 오래된/인기 문제에 치우치지 않도록 넓은 구간에서 표본 추출
     for difficulty in ALGORITHM_DIFFICULTY:
         data = _graphql(_LIST_QUERY, {
             "categorySlug": "", "skip": skip, "limit": limit,

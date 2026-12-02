@@ -11,10 +11,14 @@ StackOverflow의 "채택 답변 + 높은 추천 수" Q&A를 후보로 삼습니�
 
 from config import OUTPUT_DIR
 import history
-from sources.registry import TROUBLESHOOTING_USE_GITHUB, BLOG_MAX_ARTICLES
+from sources.registry import (
+    TROUBLESHOOTING_USE_GITHUB, TROUBLESHOOTING_GITHUB_MAX_CANDIDATES,
+    BLOG_MAX_ARTICLES,
+)
 from sources.web import (
-    stackoverflow_seed_candidates, github_issue_common_errors,
-    stackoverflow_answer_detail, github_issue_comments_detail, _strip_html,
+    stackoverflow_seed_candidates, stackoverflow_common_errors,
+    github_issue_common_errors, stackoverflow_answer_detail,
+    github_issue_comments_detail, _strip_html,
 )
 from sources import net
 from sources.blogs import blog_references
@@ -29,14 +33,30 @@ MIN_ANSWER_CHARS = 80   # 답변 본문이 이보다 짧으면 해결 단서가 
 
 
 def _gather_candidates() -> list:
-    candidates = stackoverflow_seed_candidates(
+    seed_candidates = stackoverflow_seed_candidates(
         exclude_links=history.used_links(KEY),
         existing_topics=history.known_topics(KEY),
     )
-    if TROUBLESHOOTING_USE_GITHUB:
-        candidates += github_issue_common_errors(limit=5)
-    return candidates
+    broad_candidates = stackoverflow_common_errors(limit=8)
+    github_candidates = (
+        github_issue_common_errors(limit=TROUBLESHOOTING_GITHUB_MAX_CANDIDATES)
+        if TROUBLESHOOTING_USE_GITHUB else []
+    )
 
+    # Interleave discovery sources so the first Scout window is not monopolized
+    # by one source, while retaining extra candidates as a fallback pool.
+    pools = [seed_candidates, broad_candidates, github_candidates]
+    candidates = []
+    for index in range(max((len(pool) for pool in pools), default=0)):
+        for pool in pools:
+            if index < len(pool):
+                candidates.append(pool[index])
+
+    print(
+        f"[트러블슈팅 후보] Stack Overflow 시드/전체 검색 {len(seed_candidates)}개, "
+        f"일반 오류 검색 {len(broad_candidates)}개, GitHub closed issue {len(github_candidates)}개"
+    )
+    return candidates
 
 PANDAS_COW_DOC_URL = "https://pandas.pydata.org/docs/user_guide/copy_on_write.html"
 

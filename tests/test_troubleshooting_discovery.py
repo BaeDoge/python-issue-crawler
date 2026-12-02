@@ -219,6 +219,25 @@ class TroubleshootingDiscoveryTests(unittest.TestCase):
         self.assertNotIn("evidence_excerpt", result["topic_eligibility"])
         answer_detail.assert_not_called()
 
+    @patch.object(troubleshooting, "TROUBLESHOOTING_USE_GITHUB", True)
+    @patch.object(troubleshooting, "stackoverflow_seed_candidates", return_value=[
+        {"title": "seed-1"}, {"title": "seed-2"}
+    ])
+    @patch.object(troubleshooting, "stackoverflow_common_errors", return_value=[
+        {"title": "broad-1"}, {"title": "broad-2"}
+    ])
+    @patch.object(troubleshooting, "github_issue_common_errors", return_value=[
+        {"title": "github-1"}, {"title": "github-2"}
+    ])
+    def test_gather_candidates_interleaves_stackoverflow_and_github_sources(
+        self, _github, _broad, _seed
+    ):
+        candidates = troubleshooting._gather_candidates()
+        self.assertEqual(
+            [item["title"] for item in candidates],
+            ["seed-1", "broad-1", "github-1", "seed-2", "broad-2", "github-2"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
