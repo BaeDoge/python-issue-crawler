@@ -148,6 +148,7 @@ class ContentStatusReportTests(unittest.TestCase):
         self.assertIn(row, report["unpublished_posts"])
 
     def test_remote_origin_post_is_in_inventory_even_when_worktree_is_stale(self):
+        self.target_a.mkdir(parents=True, exist_ok=True)
         target = {
             "name": "blog-a",
             "repo_path": self.target_a,
