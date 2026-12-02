@@ -187,6 +187,27 @@ def _run_git(repo: Path, *args: str) -> tuple[str, bool]:
     return (result.stdout or "").strip(), result.returncode == 0
 
 
+def _refresh_target_branch(repo: Path, branch: str) -> dict:
+    """Update only origin/<branch>; this does not checkout or modify the worktree."""
+    if not (repo / ".git").exists():
+        return {"attempted": True, "ok": False, "error": f"{repo} is not a Git repository"}
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo), "fetch", "--quiet", "origin", branch],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=90,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"attempted": True, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "git fetch failed").strip()
+        return {"attempted": True, "ok": False, "error": detail}
+    return {"attempted": True, "ok": True, "error": ""}
+
+
 def _git_snapshot(repo: Path, branch: str, rel_roots: list[Path]) -> dict:
     empty = {
         "available": False,
@@ -528,8 +549,8 @@ def _build_target_states(
     return result
 
 
-def build_status_report() -> dict:
-    """Build a local-only audit report without changing files or fetching remotes."""
+def build_status_report(*, refresh_remote: bool = False) -> dict:
+    """Audit local state; optionally fetch origin refs before checking target posts."""
     errors: list[dict] = []
     try:
         snapshot = history.history_snapshot()
@@ -557,9 +578,24 @@ def build_status_report() -> dict:
     })
 
     target_git: dict[str, dict] = {}
+    target_fetch: dict[str, dict] = {}
     target_posts: list[dict] = []
     for target in PUBLISH_TARGETS:
         repo = Path(target["repo_path"]).expanduser()
+        if refresh_remote:
+            target_fetch[target["name"]] = _refresh_target_branch(
+                repo, str(target.get("branch", "main"))
+            )
+            if not target_fetch[target["name"]]["ok"]:
+                errors.append({
+                    "kind": "target_fetch",
+                    "target": target["name"],
+                    "error": target_fetch[target["name"]]["error"],
+                })
+        else:
+            target_fetch[target["name"]] = {
+                "attempted": False, "ok": None, "error": ""
+            }
         roots = []
         for topic in topic_keys:
             _, _, ko_rel, en_rel = _target_roots(target, topic)
@@ -713,7 +749,7 @@ def build_status_report() -> dict:
 
     return {
         "generated_at": __import__("datetime").datetime.now().astimezone().isoformat(timespec="seconds"),
-        "mode": "read_only_local_audit_no_remote_fetch",
+        "mode": "remote_refreshed_audit" if refresh_remote else "cached_local_audit_no_remote_fetch",
         "auto_push": AUTO_PUSH,
         "publish_targets": [
             {
@@ -725,6 +761,7 @@ def build_status_report() -> dict:
                 "origin_ref": target_git.get(target["name"], {}).get("origin_ref", ""),
                 "origin_ref_sha": target_git.get(target["name"], {}).get("origin_ref_sha", ""),
                 "origin_ref_checked": bool(target_git.get(target["name"], {}).get("origin_tree_available")),
+                "fetch": target_fetch.get(target["name"], {}),
                 "dirty_path_count": len(target_git.get(target["name"], {}).get("dirty_paths", set())),
             }
             for target in PUBLISH_TARGETS
@@ -842,7 +879,11 @@ def print_status_report(report: dict) -> None:
             else "다음 기록 때 생성 예정"
         )
         print(f"  새 저장 위치 {Path(item['path']).name}: {state}")
-    print("  참고: origin 상태는 로컬에 저장된 origin/<branch> 참조 기준이며, 이 명령은 원격 fetch를 하지 않습니다.")
+    print("  참고: 게시 여부는 로컬 origin/<branch> 참조 기준입니다. Git push 이후 사이트 빌드/배포 완료까지 확인하지는 않습니다.")
+    if report["mode"] == "remote_refreshed_audit":
+        print("  원격 fetch를 요청했습니다. 대상별 결과는 JSON의 publish_targets[].fetch에서 확인할 수 있습니다.")
+    else:
+        print("  기본 점검은 fetch 없이 캐시된 origin 참조만 확인합니다. 최신 원격 상태가 필요하면 --status-refresh를 추가하세요.")
 
     if report["errors"]:
         print("\n[점검 중 오류]")
