@@ -53,9 +53,11 @@ class HistoryRegistryTests(unittest.TestCase):
             "new",
         )
         migrated = json.loads(self.attempt_path.read_text(encoding="utf-8"))
+        migrated_reviewed = json.loads(self.history_path.read_text(encoding="utf-8"))
         self.assertEqual(len(migrated["troubleshooting"]), 2)
         self.assertEqual(migrated["troubleshooting"][0]["title"], "failed")
-        self.assertTrue(self.history_path.parent.exists())
+        self.assertEqual(len(migrated_reviewed["troubleshooting"]), 1)
+        self.assertEqual(migrated_reviewed["troubleshooting"][0]["title"], "old")
 
     def test_corrupt_history_fails_closed_instead_of_silently_resetting(self):
         self.history_path.parent.mkdir(parents=True)
