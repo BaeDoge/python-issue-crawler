@@ -182,6 +182,25 @@ class ContentStatusReportTests(unittest.TestCase):
         self.assertEqual(records[0]["file_state"]["state"], "origin_ref")
         self.assertFalse(Path(records[0]["path"]).exists())
 
+    def test_similar_titles_with_different_source_urls_are_flagged(self):
+        write_mdx(
+            self.target_a / "content" / "troubleshooting" / "first.mdx",
+            "[트러블슈팅] Pandas SettingWithCopyWarning slice assignment issue",
+            source="https://stackoverflow.com/questions/101/example",
+        )
+        write_mdx(
+            self.target_a / "content" / "troubleshooting" / "second.mdx",
+            "[트러블슈팅] Python SettingWithCopyWarning slice assignment issue",
+            source="https://stackoverflow.com/questions/202/example",
+        )
+
+        report = status_report.build_status_report()
+        self.assertEqual(report["summary"]["published_duplicates"], 0)
+        self.assertEqual(report["summary"]["possible_duplicate_posts"], 1)
+        self.assertEqual(
+            report["possible_duplicate_posts"][0]["scope"], "publish_target"
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
