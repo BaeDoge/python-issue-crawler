@@ -201,6 +201,35 @@ class ContentStatusReportTests(unittest.TestCase):
             report["possible_duplicate_posts"][0]["scope"], "publish_target"
         )
 
+    def test_title_only_attempt_is_matched_to_local_candidate_metadata(self):
+        slug = "title-only"
+        ko = self.output / "paper-review" / f"{slug}.mdx"
+        write_mdx(ko, "[논문리뷰] Generated article title", tag="paper-review")
+        meta = {
+            "content_type": "paper-review",
+            "title": "[논문리뷰] Generated article title",
+            "chosen_candidate": "A paper about robust retrieval evaluation",
+            "chosen_link": None,
+            "review_passed": False,
+        }
+        ko.with_name(f"{slug}.meta.json").write_text(
+            json.dumps(meta), encoding="utf-8"
+        )
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "attempt_history.json").write_text(
+            json.dumps({
+                "paper-review": [{
+                    "title": "A paper about robust retrieval evaluation",
+                    "link": None,
+                    "status": "review_failed",
+                }]
+            }),
+            encoding="utf-8",
+        )
+
+        report = status_report.build_status_report()
+        self.assertEqual(report["summary"]["attempts_without_draft"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
