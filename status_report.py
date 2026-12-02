@@ -123,6 +123,7 @@ def _local_articles() -> tuple[list[dict], list[dict]]:
             if meta_error:
                 errors.append({"path": str(meta_path), "error": meta_error})
             title = str(meta.get("title") or history._frontmatter_value(content, "title") or mdx_path.stem)
+            candidate_title = str(meta.get("chosen_candidate") or title)
             sources = meta.get("sources") if isinstance(meta.get("sources"), list) else []
             source_urls = [
                 str(item.get("url"))
@@ -141,6 +142,7 @@ def _local_articles() -> tuple[list[dict], list[dict]]:
             articles.append({
                 "topic": topic,
                 "title": title,
+                "candidate_title": candidate_title,
                 "slug": mdx_path.stem,
                 "path": str(mdx_path),
                 "meta_path": str(meta_path) if meta_path.exists() else "",
@@ -782,6 +784,14 @@ def build_status_report(*, refresh_remote: bool = False) -> dict:
             identity = _identity(topic, str(entry.get("title") or ""), [], str(entry.get("link") or ""))
             if identity in local_identity_keys or identity in target_identity_keys:
                 continue
+            if not entry.get("link"):
+                candidate_key = _norm_title(entry.get("title", ""))
+                if candidate_key and any(
+                    post["topic"] == topic
+                    and _norm_title(post.get("candidate_title", "")) == candidate_key
+                    for post in local_posts
+                ):
+                    continue
             status = str(entry.get("status") or "unknown")
             reason = {
                 "writer_failed": "Writer 실패로 MDX 파일이 만들어지지 않았을 가능성",
