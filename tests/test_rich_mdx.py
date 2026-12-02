@@ -1,0 +1,52 @@
+import unittest
+
+from verify.rich_mdx import validate_rich_mdx_components
+
+
+class RichMdxComponentTests(unittest.TestCase):
+    def test_accepts_well_formed_editorial_layout(self):
+        fence = chr(96) * 3
+        source = (
+            '<Callout type="warning" title="핵심 원인">\\n'
+            '**원인:** 누락된 키가 요청에 포함되지 않습니다.\\n'
+            '</Callout>\\n\\n'
+            '<Steps>\\n'
+            '  <Step title="입력 확인">필드 이름을 확인합니다.</Step>\\n'
+            '  <Step title="기본값 지정">누락된 값을 처리합니다.</Step>\\n'
+            '</Steps>\\n\\n'
+            '**권장 방법**은 명시적인 기본값을 사용하는 것입니다.\\n'
+            '**주의할 점**은 데이터 타입을 확인하는 것입니다.\\n'
+        )
+        self.assertEqual(validate_rich_mdx_components(source), [])
+
+    def test_rejects_plain_paragraph_only_article(self):
+        source = "일반 설명입니다.\\n\\n**중요한 내용**입니다."
+        issues = validate_rich_mdx_components(source)
+        self.assertTrue(any("Callout" in issue for issue in issues))
+        self.assertTrue(any("시각 구조" in issue or "시각 블록" in issue for issue in issues))
+
+    def test_rejects_markdown_imitation_of_callout(self):
+        source = "> [!NOTE] 중요한 내용입니다.\\n> 일반 인용문입니다.\\n"
+        issues = validate_rich_mdx_components(source)
+        self.assertTrue(any("Markdown 인용문" in issue for issue in issues))
+
+    def test_rejects_invalid_compare_props_and_children(self):
+        source = (
+            '<Callout type="info" title="핵심">핵심입니다.</Callout>\\n'
+            '<Compare>\\n'
+            '  <ComparePanel label="기존 방식" description="설명입니다." />\\n'
+            '</Compare>\\n'
+            '**핵심 용어**입니다. **주의 사항**입니다.\\n'
+        )
+        issues = validate_rich_mdx_components(source)
+        self.assertTrue(any("title 속성" in issue for issue in issues))
+
+    def test_ignores_component_examples_inside_code(self):
+        fence = chr(96) * 3
+        source = fence + "mdx\\n<Callout>literal example</Callout>\\n" + fence + "\\n일반 설명입니다."
+        issues = validate_rich_mdx_components(source)
+        self.assertTrue(any("Callout" in issue for issue in issues))
+
+
+if __name__ == "__main__":
+    unittest.main()
