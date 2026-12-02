@@ -74,6 +74,13 @@ def run_one(topic_key: str, publish: bool) -> dict:
         print(f"[{topic_key}] 생성 실패/스킵: {result.get('reason')}")
         return result
 
+    if result.get("english_translation_failed"):
+        print(f"[{topic_key}] 한국어 검수는 통과했지만 영문 번역이 준비되지 않아 발행을 보류합니다.")
+        for attempt in result.get("english_translation_diagnostics", []):
+            if not attempt.get("passed"):
+                print(f"  번역 {attempt.get('attempt')}: {'; '.join(attempt.get('issues', []))}")
+        return result
+
     if not publish:
         print(f"[{topic_key}] --no-publish 옵션으로 발행은 건너뜀. 파일: {result['path']}")
         return result
@@ -185,7 +192,11 @@ def main():
             publish_attempted = "publish" in result
             publish_ok = bool(publish_result.get("ok")) if publish_attempted else False
             held = bool(result.get("held_for_permission"))
-            success = generated and review_passed and not held and (args.no_publish or publish_ok)
+            success = (
+                generated and review_passed and not held
+                and not bool(result.get("english_translation_failed", False))
+                and (args.no_publish or publish_ok)
+            )
             summary.append({
                 "topic": key,
                 "index": index,
@@ -236,6 +247,8 @@ def main():
             status = "생성 실패"
         elif not item["review_passed"]:
             status = "검수 미통과(파일 저장, 자동 발행 안 함)"
+        elif item["english_translation_failed"]:
+            status = "영문 번역 실패(이중언어 발행 보류)"
         elif item["publish_attempted"] and not item["publish_ok"]:
             status = "발행 실패"
         elif args.no_publish:
@@ -244,7 +257,11 @@ def main():
             status = "성공"
 
         print(f"- [{item['topic']}] {item['index']}/{args.count}: {status}")
-        if item["publish_attempted"] and not item["publish_ok"]:
+        if item["english_translation_failed"]:
+            for attempt in item.get("english_translation_diagnostics", []):
+                if not attempt.get("passed"):
+                    print(f"  번역 {attempt.get('attempt')}: {'; '.join(attempt.get('issues', []))}")
+        elif item["publish_attempted"] and not item["publish_ok"]:
             # Do not hide the actual error behind the article title.
             print(item["publish_message"] or "발행 실패: 상세 메시지가 반환되지 않았습니다.")
         else:

@@ -784,6 +784,7 @@ def run_topic(spec: TopicSpec) -> dict:
         print(f"[{spec.key}] 최종 MDX 렌더링 검사에 실패했습니다. 발행을 보류합니다: {rendered_issues}")
 
     en_path = None
+    translation_diagnostics: list[dict] = []
     english_targets = [target for target in PUBLISH_TARGETS if target.get("en_posts_dir")]
     wants_english = bool(english_targets)
 
@@ -791,7 +792,7 @@ def run_topic(spec: TopicSpec) -> dict:
         if not spec.category_prefix_en:
             print(f"[{spec.key}] 영문 발행 대상이 있지만 category_prefix_en 설정이 없어 번역할 수 없습니다.")
         else:
-            en_data = translate_note(spec, data)
+            en_data = translate_note(spec, data, diagnostics=translation_diagnostics)
             if en_data:
                 section_map = en_data.get("section_map") or dict(zip(spec.section_names, spec.section_names_en))
                 en_rendered = render_note_en(
@@ -811,20 +812,57 @@ def run_topic(spec: TopicSpec) -> dict:
                 if english_issues:
                     en_path = None
                     result["passed"] = False
+                    result["english_translation_failed"] = True
                     result["english_render_validation_issues"] = english_issues
+                    translation_diagnostics.append({
+                        "attempt": len(translation_diagnostics) + 1,
+                        "passed": False,
+                        "issues": list(english_issues),
+                    })
                     print(f"[{spec.key}] 영문 최종 MDX 검사에 실패했습니다. 영문 발행을 보류합니다: {english_issues}")
                 else:
                     print(f"영문 MDX 저장됨: {en_path}")
             else:
-                print(
-                    f"[{spec.key}] 영문 번역 검증에 실패했습니다. "
-                    "영문 발행이 필요한 대상은 발행 단계에서 자동으로 보류됩니다."
-                )
+                result["english_translation_failed"] = True
     elif wants_english:
         print(
             f"[{spec.key}] 한국어 글이 최종 품질 검수를 통과하지 못해 영문판을 만들지 않았습니다. "
             "영문 발행 대상은 발행 단계에서 자동으로 보류됩니다."
         )
+
+    if wants_english:
+        meta_path = Path(rendered["meta_path"])
+        if en_path:
+            translation_meta = {
+                "status": "ready",
+                "path": str(en_path),
+                "attempts": translation_diagnostics,
+            }
+        else:
+            result["english_translation_failed"] = bool(result["passed"])
+            translation_meta = {
+                "status": "not_attempted_review_failed" if not result["passed"] else "failed",
+                "attempts": translation_diagnostics,
+            }
+            diagnostic_path = LOG_DIR / f"{spec.key}_translation_{datetime.now():%Y%m%d_%H%M%S}.json"
+            diagnostic_path.write_text(
+                json.dumps({
+                    "chosen": chosen["title"],
+                    "korean_mdx": str(rendered["path"]),
+                    "attempts": translation_diagnostics,
+                }, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            translation_meta["diagnostic_path"] = str(diagnostic_path)
+            if result["passed"]:
+                print(f"[{spec.key}] 영문 번역 검증에 실패했습니다. 진단 로그: {diagnostic_path}")
+                for item in translation_diagnostics:
+                    if not item.get("passed"):
+                        print(f"  번역 {item.get('attempt')}: {'; '.join(item.get('issues', []))}")
+        if meta_path.exists():
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta["english_translation"] = translation_meta
+            meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
     if wants_english and not en_path:
         print(
@@ -856,6 +894,10 @@ def run_topic(spec: TopicSpec) -> dict:
     return {
         "ok": True, "passed": result["passed"], "title": title,
         "has_images": bool(rendered["image_files"]), "has_third_party": has_third_party,
+        "english_required": wants_english,
+        "english_ready": (not wants_english or bool(en_path)),
+        "english_translation_failed": bool(result.get("english_translation_failed", False)),
+        "english_translation_diagnostics": translation_diagnostics,
         **rendered,
         **({"en_path": en_path} if en_path else {}),
     }

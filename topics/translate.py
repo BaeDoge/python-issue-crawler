@@ -224,8 +224,10 @@ def _flexible_translation_prompt(spec, ko: dict) -> str:
         "- Preserve exactly the same number and order of sections. Do not merge, split, add, or omit sections.\n"
         "- Every output heading MUST begin with its matching marker, exactly '[SECTION N] ', followed by a concise English heading.\n"
         "- Keep executable code blocks (Python, shell, JSON, etc.) exactly as written. For fenced 'flow' diagrams only, translate visible labels into English while preserving every line and arrow connector in the same order.\n"
-        "- Preserve every custom MDX component opening/closing tag and all attribute names and values exactly as the Korean source. Translate only visible prose inside component bodies.\n"
-        "- Do not remove components, rename attributes, alter type/tone values, or replace a real Callout with a Markdown blockquote.\n"
+        "- Preserve all custom MDX component tag names, opening/closing structure, nesting, and attribute names exactly as the Korean source.\n"
+        "- Preserve non-linguistic enum and technical values exactly, especially Callout type and ComparePanel tone.\n"
+        "- Translate human-readable string attribute values such as title, label, detail, alt, and date into natural English, just like the surrounding prose. Never leave Korean UI text in these attributes.\n"
+        "- Do not remove components, rename attributes, alter enum values, or replace a real Callout with a Markdown blockquote.\n"
         "- Translate the actual subject/problem name in the title. Never use generic placeholders such as Core Keywords, Core Keyword, Overview, or Key Concepts.\n"
         "- Do not add facts, examples, metrics, or claims. Translate only the supplied content.\n"
         "- Use clear, natural English. No Korean characters outside code blocks.\n"
@@ -250,8 +252,10 @@ def _fixed_translation_prompt(spec, ko: dict) -> str:
         "Translate the following Korean developer note into natural English.\n\n"
         "Rules:\n"
         "- Keep executable code blocks exactly as is. In fenced 'flow' diagrams, translate visible labels but preserve line count and arrow connectors. Never change commands, error messages, filenames, or identifiers.\n"
-        "- Preserve every custom MDX component opening/closing tag and all attribute names and values exactly as the Korean source. Translate only visible prose inside component bodies.\n"
-        "- Do not remove components, rename attributes, alter type/tone values, or replace a real Callout with a Markdown blockquote.\n"
+        "- Preserve all custom MDX component tag names, opening/closing structure, nesting, and attribute names exactly as the Korean source.\n"
+        "- Preserve non-linguistic enum and technical values exactly, especially Callout type and ComparePanel tone.\n"
+        "- Translate human-readable string attribute values such as title, label, detail, alt, and date into natural English, just like the surrounding prose. Never leave Korean UI text in these attributes.\n"
+        "- Do not remove components, rename attributes, alter enum values, or replace a real Callout with a Markdown blockquote.\n"
         "- Translate the actual subject/problem name in the title. Never use generic placeholders such as Core Keywords, Core Keyword, Overview, or Key Concepts.\n"
         "- Do not add or remove information. Keep the same number of code blocks in every section.\n"
         f"- The title must start with '{spec.category_prefix_en}'.\n"
@@ -338,25 +342,41 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
     }, []
 
 
-def translate_note(spec, ko: dict) -> dict | None:
-    """Return translated note data; flexible topics also return a Korean-to-English section_map."""
+def translate_note(
+    spec, ko: dict, *, diagnostics: list[dict] | None = None
+) -> dict | None:
+    """Translate a Korean note and optionally collect per-attempt validation diagnostics."""
     agent = build_translator_agent()
     flexible = bool(spec.flexible_sections)
     base = _flexible_translation_prompt(spec, ko) if flexible else _fixed_translation_prompt(spec, ko)
     prompt = base
 
     for attempt in range(1, MAX_ATTEMPTS + 1):
-        task = Task(
-            description=prompt,
-            expected_output="English note in the requested Markdown format",
-            agent=agent,
-        )
-        Crew(agents=[agent], tasks=[task], process=Process.sequential, verbose=True).kickoff()
-        raw = str(task.output.raw)
+        try:
+            task = Task(
+                description=prompt,
+                expected_output="English note in the requested Markdown format",
+                agent=agent,
+            )
+            Crew(agents=[agent], tasks=[task], process=Process.sequential, verbose=True).kickoff()
+            raw = str(task.output.raw)
+        except Exception as exc:
+            issues = [f"번역 모델 호출 오류: {type(exc).__name__}: {str(exc)[:400]}"]
+            if diagnostics is not None:
+                diagnostics.append({"attempt": attempt, "passed": False, "issues": issues})
+            print(f"[번역 {attempt}/{MAX_ATTEMPTS}] 오류: {issues}")
+            prompt = (
+                base + "\\n\\n--- PREVIOUS TRANSLATION FAILED VALIDATION ---\\n"
+                + "\\n".join(f"- {issue}" for issue in issues)
+                + "\\nRetry the translation while preserving the original meaning and structure."
+            )
+            continue
 
         if flexible:
             translated, issues = _translate_flexible_result(spec, ko, raw)
             if translated:
+                if diagnostics is not None:
+                    diagnostics.append({"attempt": attempt, "passed": True, "issues": []})
                 return translated
         else:
             en = parse_note_text(raw, list(spec.section_names_en))
@@ -366,8 +386,12 @@ def translate_note(spec, ko: dict) -> dict | None:
                     en["sections"][en_name] = restore_code_blocks(
                         en["sections"][en_name], ko["sections"].get(ko_name, "")
                     )
+                if diagnostics is not None:
+                    diagnostics.append({"attempt": attempt, "passed": True, "issues": []})
                 return en
 
+        if diagnostics is not None:
+            diagnostics.append({"attempt": attempt, "passed": False, "issues": list(issues)})
         print(f"[번역 {attempt}/{MAX_ATTEMPTS}] 지적: {issues}")
         prompt = (
             base + "\n\n--- PREVIOUS TRANSLATION FAILED VALIDATION ---\n"

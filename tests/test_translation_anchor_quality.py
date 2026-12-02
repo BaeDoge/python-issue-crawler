@@ -1,9 +1,12 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from topics.translate import (
     _fixed_translation_issues,
+    _fixed_translation_prompt,
     extract_literal_anchors,
+    translate_note,
     missing_literal_anchors,
 )
 
@@ -64,6 +67,76 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             },
         }
         self.assertEqual(_fixed_translation_issues(spec, ko, en), [])
+
+    def test_prompt_translates_human_readable_component_attributes(self):
+        spec = SimpleNamespace(
+            category_prefix_en="[Troubleshooting]",
+            section_names=("현상",),
+            section_names_en=("Symptom",),
+        )
+        ko = {
+            "title": "[트러블슈팅] 예시 오류",
+            "summary": "예시 요약입니다.",
+            "sections": {
+                "현상": '<Callout type="warning" title="핵심 원인">오류가 발생합니다.</Callout>'
+            },
+        }
+        prompt = _fixed_translation_prompt(spec, ko)
+        self.assertIn("Translate human-readable string attribute values", prompt)
+        self.assertIn("Preserve non-linguistic enum and technical values", prompt)
+        self.assertIn("Never leave Korean UI text in these attributes", prompt)
+
+    def test_translation_collects_diagnostics_after_all_attempts_fail(self):
+        spec = SimpleNamespace(
+            flexible_sections=False,
+            category_prefix_en="[Troubleshooting]",
+            section_names=("현상",),
+            section_names_en=("Symptom",),
+        )
+        ko = {
+            "title": "[트러블슈팅] 예시 오류",
+            "summary": "예시 요약입니다.",
+            "sections": {"현상": "키가 누락되었습니다."},
+        }
+        task = SimpleNamespace(output=SimpleNamespace(raw="not a formatted note"))
+        diagnostics = []
+        with patch("topics.translate.build_translator_agent", return_value=object()), \
+             patch("topics.translate.Task", return_value=task), \
+             patch("topics.translate.Crew") as crew:
+            crew.return_value.kickoff.return_value = None
+            translated = translate_note(spec, ko, diagnostics=diagnostics)
+        self.assertIsNone(translated)
+        self.assertEqual(len(diagnostics), 3)
+        self.assertTrue(all(item["passed"] is False for item in diagnostics))
+        self.assertTrue(all(item["issues"] for item in diagnostics))
+
+    def test_fixed_translation_rejects_korean_component_title_attribute(self):
+        spec = SimpleNamespace(
+            key="troubleshooting",
+            category_prefix_en="[Troubleshooting]",
+            section_names=("현상",),
+            section_names_en=("Symptom",),
+        )
+        ko_body = (
+            '<Callout type="warning" title="핵심 원인">\\n'
+            '**원인**입니다.\\n'
+            '</Callout>\\n'
+            '<Steps><Step title="입력 확인">입력을 확인합니다.</Step>'
+            '<Step title="결과 확인">결과를 확인합니다.</Step></Steps>\\n'
+            '**중요한 점**입니다.'
+        )
+        en_body = (
+            '<Callout type="warning" title="핵심 원인">\\n'
+            '**The cause**.\\n'
+            '</Callout>\\n'
+            '<Steps><Step title="Check input">Check the input.</Step>'
+            '<Step title="Check result">Check the result.</Step></Steps>\\n'
+            '**An important point**.'
+        )
+        ko = {"title": "[트러블슈팅] Example", "summary": "요약", "sections": {"현상": ko_body}}
+        en = {"title": "[Troubleshooting] Example", "summary": "Summary", "sections": {"Symptom": en_body}}
+        issues = _fixed_translation_issues(spec, ko, en)
+        self.assertTrue(any("한글" in issue for issue in issues))
 
     def test_fixed_translation_preserves_rich_mdx_components(self):
         spec = SimpleNamespace(
