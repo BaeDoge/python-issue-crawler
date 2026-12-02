@@ -545,6 +545,20 @@ def build_status_report() -> dict:
         grouped_posts[(item["target"], item["topic"], item["locale"], item["identity"])].append(item)
         mirror_groups[(item["topic"], item["locale"], item["identity"])].append(item)
 
+    local_groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for item in local_posts:
+        local_groups[(item["topic"], item["identity"])].append(item)
+    local_duplicates = [
+        {
+            "topic": topic,
+            "identity": identity,
+            "count": len(items),
+            "posts": [{"title": item["title"], "path": item["path"]} for item in items],
+        }
+        for (topic, identity), items in local_groups.items()
+        if len({item["slug"] for item in items}) > 1
+    ]
+
     published_duplicates = []
     for (target_name, topic, locale, identity), items in grouped_posts.items():
         unique_paths = {item["relative_path"] for item in items}
@@ -625,6 +639,7 @@ def build_status_report() -> dict:
         "published_to_all_cached_origin_refs": sum(item["is_published"] for item in local_posts),
         "local_not_confirmed_published": len(unpublished),
         "target_posts": len(target_posts),
+        "local_duplicates": len(local_duplicates),
         "published_duplicates": len(published_duplicates),
         "expected_cross_target_mirrors": len(expected_mirrors),
         "ledger_duplicates": len(ledger_duplicates),
@@ -654,6 +669,7 @@ def build_status_report() -> dict:
         "local_posts": local_posts,
         "unpublished_posts": unpublished,
         "target_posts": target_posts,
+        "local_duplicates": local_duplicates,
         "published_duplicates": published_duplicates,
         "expected_cross_target_mirrors": expected_mirrors,
         "ledger_duplicates": ledger_duplicates,
@@ -682,7 +698,8 @@ def print_status_report(report: dict) -> None:
     print(f"모든 origin 추적 브랜치 반영 확인: {summary['published_to_all_cached_origin_refs']}편")
     print(f"미발행/반영 미확인 로컬 초안: {summary['local_not_confirmed_published']}편")
     print(f"검수 미통과: {summary['local_review_failed']}편 / 영문 미보유: {summary['local_english_missing']}편")
-    print(f"발행 대상 내부 중복: {summary['published_duplicates']}건")
+    print(f"로컬 초안 내부 중복: {summary['local_duplicates']}건")
+    print(f"발행 대상 저장소 내부 중복: {summary['published_duplicates']}건")
     print(f"대상 저장소 간 동일 글 복제(정상): {summary['expected_cross_target_mirrors']}건")
     print(f"이력 파일 내부 중복: {summary['ledger_duplicates']}건")
     print(f"초안 파일이 없는 시도 이력: {summary['attempts_without_draft']}건")
@@ -709,6 +726,13 @@ def print_status_report(report: dict) -> None:
             if item.get("link"):
                 print(f"  원문: {item['link']}")
 
+    if report["local_duplicates"]:
+        print("\n[로컬 초안 내부 중복 의심]")
+        for group in report["local_duplicates"]:
+            print(f"- {group['topic']}: {group['count']}개")
+            for post in group["posts"]:
+                print(f"  {post['title']} — {post['path']}")
+
     if report["published_duplicates"]:
         print("\n[발행 대상 저장소 내부 중복 의심]")
         for group in report["published_duplicates"]:
@@ -725,7 +749,7 @@ def print_status_report(report: dict) -> None:
     storage = report["history_storage"]
     print(f"- 검수 이력: {storage['history_path']}")
     print(f"- 시도 이력: {storage['attempt_history_path']}")
-    for item in storage["canonical_git"]:
+    for label, item in zip(("검수 이력", "시도 이력"), storage["active_source_git"]):
         if item["tracked"]:
             state = "Git 추적 중"
         elif item["ignored"]:
@@ -733,8 +757,16 @@ def print_status_report(report: dict) -> None:
         elif item["exists"]:
             state = "아직 Git 미추적"
         else:
-            state = "아직 파일이 생성되지 않음"
-        print(f"  {Path(item['path']).name}: {state} / 작업 트리={item['working_tree']}")
+            state = "파일 없음"
+        print(f"  현재 읽는 {label}: {state} / {item['path']}")
+    for item in storage["canonical_git"]:
+        state = (
+            "Git 추적 중" if item["tracked"]
+            else "Git ignore 대상" if item["ignored"]
+            else "아직 Git 미추적" if item["exists"]
+            else "다음 기록 때 생성 예정"
+        )
+        print(f"  새 저장 위치 {Path(item['path']).name}: {state}")
     print("  참고: origin 상태는 로컬에 저장된 origin/<branch> 참조 기준이며, 이 명령은 원격 fetch를 하지 않습니다.")
 
     if report["errors"]:
