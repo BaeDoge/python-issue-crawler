@@ -147,6 +147,40 @@ class ContentStatusReportTests(unittest.TestCase):
         self.assertEqual(row["status"], "not_published")
         self.assertIn(row, report["unpublished_posts"])
 
+    def test_remote_origin_post_is_in_inventory_even_when_worktree_is_stale(self):
+        target = {
+            "name": "blog-a",
+            "repo_path": self.target_a,
+            "posts_dir": Path("content"),
+            "en_posts_dir": Path("content/en"),
+            "category_subdirs": True,
+            "branch": "main",
+        }
+        relative = "content/troubleshooting/remote-only.mdx"
+        content = (
+            '---\ntitle: "원격에서만 확인되는 게시글"\n'
+            'tag: "troubleshooting"\n---\n\n'
+            '## 현상\n\n원격 브랜치에 있는 글입니다.\n'
+        )
+        git = {
+            "available": True,
+            "head_paths": set(),
+            "origin_paths": {relative},
+            "origin_tree_available": True,
+            "origin_ref": "origin/main",
+            "dirty_paths": set(),
+        }
+        with patch.object(status_report, "_read_git_file", return_value=(content, None)):
+            records, errors = status_report._scan_target_posts(
+                target, ["troubleshooting"], git
+            )
+
+        self.assertEqual(errors, [])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["relative_path"], relative)
+        self.assertEqual(records[0]["file_state"]["state"], "origin_ref")
+        self.assertFalse(Path(records[0]["path"]).exists())
+
 
 if __name__ == "__main__":
     unittest.main()
