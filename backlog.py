@@ -193,12 +193,15 @@ def _translation_is_ready(path: Path, meta: dict) -> bool:
         return False
 
     recorded_mtime = translation.get("source_mtime_ns")
-    if recorded_mtime is not None:
-        try:
-            if int(recorded_mtime) != path.stat().st_mtime_ns:
-                return False
-        except (OSError, TypeError, ValueError):
+    if recorded_mtime is None:
+        # Without a source timestamp we cannot prove the English file still
+        # corresponds to the current Korean draft; maintenance must refresh it.
+        return False
+    try:
+        if int(recorded_mtime) != path.stat().st_mtime_ns:
             return False
+    except (OSError, TypeError, ValueError):
+        return False
 
     try:
         from verify.mdx import validate_mdx_markup
