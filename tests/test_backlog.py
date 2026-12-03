@@ -27,7 +27,10 @@ class BacklogParsingTests(unittest.TestCase):
             'tag: "Troubleshooting"\n'
             '---\n\n'
             '## 현상\n\nObserved behavior.\n\n'
-            '![screen]( /blogs/sample.png )\n\n'
+            '![screen](/blogs/sample.png)\n\n'
+            '```markdown\n'
+            '![literal example](https://example.com/image.png)\n'
+            '```\n\n'
             '## 원인\n\nThe cause is documented.\n\n'
             '## 출처\n\n- StackOverflow: [Question](https://stackoverflow.com/questions/123)\n',
             encoding="utf-8",
@@ -42,6 +45,7 @@ class BacklogParsingTests(unittest.TestCase):
         data, raw, images, source_footer = article
         self.assertIn("Observed behavior.", raw)
         self.assertNotIn("![screen]", raw)
+        self.assertIn('![literal example](https://example.com/image.png)', raw)
         self.assertEqual(data["title"], "[트러블슈팅] sample issue")
         self.assertIn("StackOverflow", source_footer)
         self.assertIn("현상", images)
@@ -88,6 +92,13 @@ class BacklogParsingTests(unittest.TestCase):
             rows = backlog.scan_backlog(mode="translate")
 
         self.assertEqual([row["path"].name for row in rows], ["missing.mdx"])
+
+    def test_full_maintenance_requires_remote_auto_push(self):
+        with patch.object(backlog, "PUBLISH_TARGETS", [{"name": "target"}]), \
+             patch.object(backlog, "AUTO_PUSH", False):
+            result = backlog.run_backlog_maintenance(mode="all")
+        self.assertFalse(result["ok"])
+        self.assertIn("AUTO_PUSH=false", result["reason"])
 
     def test_translation_only_changes_english_file_and_metadata(self):
         topic_dir = self.root / "troubleshooting"
@@ -200,12 +211,15 @@ class PublisherConflictTests(unittest.TestCase):
         en_dest = self.repo / "content" / "en" / "post.mdx"
         ko_dest.write_text(self.note.read_text(encoding="utf-8"), encoding="utf-8")
         en_dest.write_text((self.local / "en" / "post.mdx").read_text(encoding="utf-8"), encoding="utf-8")
-        with patch.object(git_publish, "_run_git", return_value=""), \
+        with patch.object(git_publish, "AUTO_PUSH", True), \
+             patch.object(git_publish, "_run_git", return_value="") as run_git, \
              patch.object(git_publish, "_sync_branch"):
             result = self._publish()
         self.assertTrue(result["ok"])
         self.assertFalse(result["committed"])
-        self.assertIn("변경 없이 건너뛰었습니다", result["message"])
+        self.assertTrue(result["pushed"])
+        self.assertIn("원격 브랜치 동기화", result["message"])
+        self.assertTrue(any(call.args[1:4] == ("push", "origin", "main") for call in run_git.call_args_list))
 
 
 if __name__ == "__main__":

@@ -486,3 +486,64 @@ def build_context(chosen: dict) -> dict:
         "source_url": landing, "sources": sources, "images": [], "third_party": False,
         "analysis_source_count": len(evidence),
     }
+
+def fetch_existing_paper_candidate(link: str, title: str = "") -> dict | None:
+    """Re-fetch an OpenAlex work from a DOI/OpenAlex URL, with exact-title fallback."""
+    from urllib.parse import quote, unquote, urlsplit
+
+    value = str(link or "").strip()
+    if not value:
+        return None
+
+    work_id_match = re.search(r"(?:openalex\.org/)?(W\d{6,})", value, re.I)
+    work = None
+    if work_id_match:
+        work_id = work_id_match.group(1).upper()
+        work = net.get_json(
+            f"{OPENALEX_API}/{work_id}",
+            timeout=20,
+            quiet=True,
+        )
+
+    if not isinstance(work, dict):
+        parts = urlsplit(value)
+        host = (parts.hostname or "").casefold().removeprefix("www.")
+        doi = ""
+        if host in {"doi.org", "dx.doi.org"}:
+            doi = unquote(parts.path.lstrip("/"))
+        elif value.casefold().startswith("doi:"):
+            doi = value[4:].strip()
+        if doi:
+            identifier = quote(f"https://doi.org/{doi}", safe=":/")
+            work = net.get_json(
+                f"{OPENALEX_API}/{identifier}",
+                timeout=20,
+                quiet=True,
+            )
+
+    if not isinstance(work, dict) and title:
+        payload = net.get_json(
+            OPENALEX_API,
+            params={"search": title, "per-page": 5},
+            timeout=20,
+            quiet=True,
+        )
+        results = (payload or {}).get("results") if isinstance(payload, dict) else []
+        wanted = re.sub(r"[^0-9a-z가-힣]+", " ", title.casefold()).strip()
+        for item in results or []:
+            candidate_title = re.sub(
+                r"[^0-9a-z가-힣]+", " ",
+                str(item.get("title") or "").casefold(),
+            ).strip()
+            if candidate_title and candidate_title == wanted:
+                work = item
+                break
+
+    if not isinstance(work, dict):
+        return None
+    candidate = _candidate(work, "existing-draft-recovery")
+    if not candidate:
+        return None
+    candidate["recovered_from"] = value
+    return candidate
+

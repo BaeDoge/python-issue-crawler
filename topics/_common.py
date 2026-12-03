@@ -752,6 +752,9 @@ def run_topic(spec: TopicSpec) -> dict:
         "image_audit": ctx.get("image_audit", []),
         "topic_eligibility": ctx.get("topic_eligibility", {}),
         "evidence_bundle": evidence_bundle.to_manifest(),
+        # Retain bounded source evidence so future automatic backlog reviews do not depend
+        # on third-party APIs remaining available for historical articles.
+        "review_context_snapshot": shared_evidence_text[:32000],
     }
 
     title = data.get("title") or f"{spec.category_prefix} {chosen['title'][:40]}"

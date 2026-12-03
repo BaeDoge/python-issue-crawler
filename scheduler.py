@@ -22,6 +22,7 @@ import schedule
 
 from config import LOG_DIR
 from engine import run_one
+from backlog import run_backlog_maintenance
 from topics import TOPICS
 
 SCHEDULE_TIME = os.getenv("SCHEDULE_TIME", "09:00").strip()
@@ -37,6 +38,21 @@ def _log(msg: str):
 
 def daily_job():
     _log("=== 일일 자동 생성 시작 ===")
+    # Recover previously generated drafts before spending the run on new topics.
+    # The maintenance routine is fail-closed: only source-backed, re-reviewed,
+    # bilingual-ready articles are published, and conflicting target files are never overwritten.
+    try:
+        backlog = run_backlog_maintenance(mode="all", refresh_remotes=True)
+        _log(
+            "[누적 초안 정비] "
+            f"처리 {backlog.get('selected', 0)}건 / 완료 {backlog.get('completed', 0)}건 / "
+            f"보류 {backlog.get('held', 0)}건 / 실패 {backlog.get('failed', 0)}건 / "
+            f"잔여 {backlog.get('remaining', 0)}건"
+        )
+        if backlog.get("reason"):
+            _log(f"[누적 초안 정비] {backlog['reason']}")
+    except Exception:
+        _log(f"[누적 초안 정비] 예외 발생:\\n{traceback.format_exc()}")
     for key in TOPICS:
         try:
             result = run_one(key, publish=True)
