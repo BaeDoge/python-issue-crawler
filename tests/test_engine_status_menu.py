@@ -65,10 +65,10 @@ class EngineStatusMenuTests(unittest.TestCase):
 
     def test_backlog_menu_separates_translation_publish_and_full_maintenance(self):
         options = [
-            ("영문 번역만 처리 (발행하지 않음)", "translate-pending"),
-            ("번역 완료 + 한국어 검수 통과 글만 발행 (재검수 없음)", "publish-ready"),
+            ("영문 번역만 처리 (발행하지 않음, 기본 최대 8편/회)", "translate-pending"),
+            ("번역 완료 + 한국어 검수 통과 글만 발행 (재검수 없음, 기본 최대 8편/회)", "publish-ready"),
             (
-                "누적 미발행 초안 전체 정비 (재검수 + 필요한 번역 + 발행)",
+                "누적 미발행 초안 전체 정비 (재검수 + 필요한 번역 + 발행, 기본 최대 8편/회)",
                 "maintenance",
             ),
         ]
