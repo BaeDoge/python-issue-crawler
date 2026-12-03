@@ -10,7 +10,6 @@ import hashlib
 import json
 import re
 import shutil
-from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable
@@ -515,6 +514,15 @@ def restore_quarantine_session(session: str | Path, *, output_dir: Path | None =
         if not safe_stored.is_file():
             errors.append(str(item.get("quarantined")))
             continue
+        expected_hash = str(item.get("sha256") or "")
+        if expected_hash:
+            try:
+                if _sha256(safe_stored) != expected_hash:
+                    errors.append(f"{item.get('quarantined')} (SHA-256 불일치)")
+                    continue
+            except OSError:
+                errors.append(str(item.get("quarantined")))
+                continue
         if original.exists() or original.is_symlink():
             conflicts.append(str(original))
             continue
