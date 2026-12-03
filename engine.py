@@ -59,6 +59,10 @@ def _parse_args():
     parser.add_argument("--status-json", nargs="?", const="",
                         metavar="PATH",
                         help="상태 점검 상세 JSON을 추가 저장 (경로 생략 시 output_files/reports/content_status_latest.json)")
+    parser.add_argument("--cleanup", action="store_true",
+                        help="로컬 실패/중복/검수 미통과 초안 정리 및 복구 메뉴 실행")
+    parser.add_argument("--cleanup-preview", action="store_true",
+                        help="로컬 정리 후보만 확인하고 파일은 이동하지 않음")
     return parser.parse_args()
 
 
@@ -71,6 +75,7 @@ def _resolve_via_inquirer() -> str:
             "전체 주제 (all)",
             "게시글 상태 점검 (status)",
             "게시글 상태 점검 + 원격 새로고침 (status-refresh)",
+            "로컬 게시글 파일 정리/복구 (cleanup)",
         ]
     )
     choice = inquirer.list_input("어떤 작업을 할까요?", choices=choices)
@@ -234,8 +239,18 @@ def run_status_report(*, refresh_remote: bool = False, json_destination=None) ->
     return report
 
 
+def run_cleanup_manager(*, preview_only: bool = False) -> dict:
+    from cleanup_manager import run_cleanup_manager as run_manager
+
+    return run_manager(preview_only=preview_only)
+
+
 def main():
     args = _parse_args()
+
+    if args.cleanup or args.cleanup_preview:
+        run_cleanup_manager(preview_only=args.cleanup_preview)
+        return
 
     if args.status or args.status_refresh or args.status_json is not None:
         run_status_report(
@@ -280,6 +295,9 @@ def main():
 
     if topic_key in {"status", "status-refresh"}:
         run_status_report(refresh_remote=(topic_key == "status-refresh"))
+        return
+    if topic_key == "cleanup":
+        run_cleanup_manager()
         return
 
     if not args.no_publish and not PUBLISH_TARGETS:
