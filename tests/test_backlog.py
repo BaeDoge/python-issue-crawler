@@ -1,0 +1,212 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import backlog
+from publish import git_publish
+
+
+class BacklogParsingTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_article_data_separates_sources_and_approved_images(self):
+        path = self.root / "post.mdx"
+        path.write_text(
+            '---\n'
+            'title: "[트러블슈팅] sample issue"\n'
+            'publishedAt: "2026-12-01"\n'
+            'summary: "A concise summary."\n'
+            'tag: "Troubleshooting"\n'
+            '---\n\n'
+            '## 현상\n\nObserved behavior.\n\n'
+            '![screen]( /blogs/sample.png )\n\n'
+            '## 원인\n\nThe cause is documented.\n\n'
+            '## 출처\n\n- StackOverflow: [Question](https://stackoverflow.com/questions/123)\n',
+            encoding="utf-8",
+        )
+        meta = {"title": "[트러블슈팅] sample issue"}
+        spec = SimpleNamespace(
+            section_names=["현상", "원인", "해결 방법"],
+            flexible_sections=False,
+        )
+        article = backlog._article_data(path, meta, spec)
+        self.assertIsNotNone(article)
+        data, raw, images, source_footer = article
+        self.assertIn("Observed behavior.", raw)
+        self.assertNotIn("![screen]", raw)
+        self.assertEqual(data["title"], "[트러블슈팅] sample issue")
+        self.assertIn("StackOverflow", source_footer)
+        self.assertIn("현상", images)
+        self.assertEqual(len(images["현상"]), 1)
+
+    def test_scan_translation_backlog_only_selects_reviewed_missing_or_failed_english(self):
+        output = self.root / "output_files"
+        topic_dir = output / "troubleshooting"
+        topic_dir.mkdir(parents=True)
+        spec = SimpleNamespace(key="troubleshooting")
+
+        missing = topic_dir / "missing.mdx"
+        missing.write_text("---\ntitle: x\nsummary: y\n---\n\n## body\ntext\n", encoding="utf-8")
+        missing.with_suffix(".meta.json").write_text(json.dumps({
+            "content_type": "troubleshooting",
+            "title": "Missing English",
+            "review_passed": True,
+            "english_translation": {"status": "failed"},
+        }), encoding="utf-8")
+
+        ready = topic_dir / "ready.mdx"
+        ready.write_text("---\ntitle: x\nsummary: y\n---\n\n## body\ntext\n", encoding="utf-8")
+        ready.with_suffix(".meta.json").write_text(json.dumps({
+            "content_type": "troubleshooting",
+            "title": "Already translated",
+            "review_passed": True,
+            "english_translation": {"status": "ready"},
+        }), encoding="utf-8")
+        (topic_dir / "en").mkdir()
+        (topic_dir / "en" / "ready.mdx").write_text("English", encoding="utf-8")
+
+        failed_review = topic_dir / "failed-review.mdx"
+        failed_review.write_text("---\ntitle: x\nsummary: y\n---\n\n## body\ntext\n", encoding="utf-8")
+        failed_review.with_suffix(".meta.json").write_text(json.dumps({
+            "content_type": "troubleshooting",
+            "title": "Review failed",
+            "review_passed": False,
+            "english_translation": {"status": "not_attempted_review_failed"},
+        }), encoding="utf-8")
+
+        with patch.object(backlog, "OUTPUT_DIR", output), \
+             patch.object(backlog, "TOPICS", {"troubleshooting": SimpleNamespace(SPEC=spec)}), \
+             patch.object(backlog, "PUBLISH_TARGETS", [{"en_posts_dir": Path("content/en")}]):
+            rows = backlog.scan_backlog(mode="translate")
+
+        self.assertEqual([row["path"].name for row in rows], ["missing.mdx"])
+
+    def test_translation_only_changes_english_file_and_metadata(self):
+        topic_dir = self.root / "troubleshooting"
+        topic_dir.mkdir()
+        korean = topic_dir / "article.mdx"
+        korean_original = (
+            '---\n'
+            'title: "[트러블슈팅] Example"\n'
+            'publishedAt: "2026-12-01"\n'
+            'summary: "Summary."\n'
+            'tag: "Troubleshooting"\n'
+            '---\n\n'
+            '## 현상\n\nKorean body.\n'
+        )
+        korean.write_text(korean_original, encoding="utf-8")
+        meta_path = korean.with_suffix(".meta.json")
+        meta = {
+            "title": "[트러블슈팅] Example",
+            "tag": "Troubleshooting",
+            "sources": [],
+            "image_files": [],
+        }
+        meta_path.write_text(json.dumps(meta), encoding="utf-8")
+        spec = SimpleNamespace(
+            category_prefix_en="[Troubleshooting]",
+            section_names=["현상"],
+            section_names_en=("Symptoms",),
+            flexible_sections=False,
+            tag="Troubleshooting",
+        )
+
+        def fake_render(**kwargs):
+            en_path = Path(kwargs["out_dir"]) / "en" / "article.mdx"
+            en_path.parent.mkdir(parents=True, exist_ok=True)
+            en_path.write_text("---\ntitle: English\nsummary: English\n---\n\n## Symptoms\n\nEnglish body.\n", encoding="utf-8")
+            return {"en_path": en_path}
+
+        with patch("topics.translate.translate_note", return_value={
+                "title": "[Troubleshooting] Example",
+                "summary": "English summary.",
+                "sections": {"Symptoms": "English body."},
+                "section_map": {"현상": "Symptoms"},
+            }), \
+             patch("output.note.render_note_en", side_effect=fake_render), \
+             patch("verify.mdx.validate_mdx_markup", return_value=[]):
+            result = backlog._translate_article(korean, meta, spec)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(korean.read_text(encoding="utf-8"), korean_original)
+        self.assertTrue((topic_dir / "en" / "article.mdx").is_file())
+        saved_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved_meta["english_translation"]["status"], "ready")
+
+
+class PublisherConflictTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.repo = self.root / "target"
+        (self.repo / ".git").mkdir(parents=True)
+        (self.repo / "content").mkdir()
+        (self.repo / "content" / "en").mkdir()
+        self.local = self.root / "local"
+        (self.local / "en").mkdir(parents=True)
+        self.note = self.local / "post.mdx"
+        self.note.write_text("---\ntitle: Korean\nsummary: Summary\n---\n\n## Body\nKorean\n", encoding="utf-8")
+        (self.local / "en" / "post.mdx").write_text(
+            "---\ntitle: English\nsummary: Summary\n---\n\n## Body\nEnglish\n",
+            encoding="utf-8",
+        )
+        self.target = {
+            "name": "test-target",
+            "repo_path": self.repo,
+            "branch": "main",
+            "posts_dir": Path("content"),
+            "en_posts_dir": Path("content/en"),
+            "category_subdirs": False,
+            "images_dir": Path("public/blogs"),
+            "image_url_prefix": "/blogs",
+        }
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _publish(self):
+        return git_publish._publish_to_repo(
+            target=self.target,
+            note_path=self.note,
+            title="Example",
+            content_type="troubleshooting",
+            image_files=[],
+            category="troubleshooting",
+            overwrite_existing=False,
+        )
+
+    def test_different_existing_post_is_not_overwritten(self):
+        destination = self.repo / "content" / "post.mdx"
+        original = "Existing article; do not replace.\n"
+        destination.write_text(original, encoding="utf-8")
+        with patch.object(git_publish, "_run_git", return_value=""), \
+             patch.object(git_publish, "_sync_branch"):
+            result = self._publish()
+        self.assertFalse(result["ok"])
+        self.assertIn("기존 파일은 덮어쓰지 않았습니다", result["message"])
+        self.assertEqual(destination.read_text(encoding="utf-8"), original)
+        self.assertFalse((self.repo / "content" / "en" / "post.mdx").exists())
+
+    def test_identical_existing_bilingual_post_is_a_noop_success(self):
+        ko_dest = self.repo / "content" / "post.mdx"
+        en_dest = self.repo / "content" / "en" / "post.mdx"
+        ko_dest.write_text(self.note.read_text(encoding="utf-8"), encoding="utf-8")
+        en_dest.write_text((self.local / "en" / "post.mdx").read_text(encoding="utf-8"), encoding="utf-8")
+        with patch.object(git_publish, "_run_git", return_value=""), \
+             patch.object(git_publish, "_sync_branch"):
+            result = self._publish()
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["committed"])
+        self.assertIn("변경 없이 건너뛰었습니다", result["message"])
+
+
+if __name__ == "__main__":
+    unittest.main()
