@@ -22,5 +22,22 @@ class EngineStatusMenuTests(unittest.TestCase):
         self.assertEqual(selected, "status-refresh")
 
 
+    def test_local_cleanup_and_restore_are_available_from_the_menu(self):
+        with patch.object(inquirer, "list_input", return_value="로컬 게시글 파일 정리/복구 (cleanup)") as choose:
+            selected = engine._resolve_via_inquirer()
+
+        self.assertEqual(selected, "cleanup")
+        choices = choose.call_args.kwargs["choices"]
+        self.assertIn("로컬 게시글 파일 정리/복구 (cleanup)", choices)
+
+
+    def test_cleanup_cli_flags_are_available(self):
+        with patch("sys.argv", ["engine.py", "--cleanup-preview"]):
+            args = engine._parse_args()
+
+        self.assertTrue(args.cleanup_preview)
+        self.assertFalse(args.cleanup)
+
+
 if __name__ == "__main__":
     unittest.main()
