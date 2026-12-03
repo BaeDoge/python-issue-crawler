@@ -224,7 +224,10 @@ def _flexible_translation_prompt(spec, ko: dict) -> str:
         "- Preserve exactly the same number and order of sections. Do not merge, split, add, or omit sections.\n"
         "- Every output heading MUST begin with its matching marker, exactly '[SECTION N] ', followed by a concise English heading.\n"
         "- Keep executable code blocks (Python, shell, JSON, etc.) exactly as written. For fenced 'flow' diagrams only, translate visible labels into English while preserving every line and arrow connector in the same order.\n"
-        "- Preserve all custom MDX component tag names, opening/closing structure, nesting, and attribute names exactly as the Korean source.\n"
+        "- Preserve all custom MDX component tag names, opening/closing structure, nesting, and attribute names exactly as the Korean source. These components are required document structure, not optional decoration.\n"
+        "- Preserve the source's component structure and counts. When the source contains Callout plus Steps, Compare, StatGrid, Terminal, FileTree, Timeline, or Checklist, keep the matching components in the English output. Never flatten them into plain paragraphs.\n"
+        "- The translated body must retain at least one real Callout with a non-empty English title, at least one additional visual component family beyond Callout, and at least two major visual blocks. Keep nested wrappers such as Steps/Step and Compare/ComparePanel intact.\n"
+        "- Preserve every Markdown bold-emphasis span as a bold span. Translate the words inside **...**, but keep the surrounding double-asterisk markers. The final English body must contain at least two separate bold spans outside code blocks; do not bold entire paragraphs.\n"
         "- Preserve non-linguistic enum and technical values exactly, especially Callout type and ComparePanel tone.\n"
         "- Translate human-readable string attribute values such as title, label, detail, alt, and date into natural English, just like the surrounding prose. Never leave Korean UI text in these attributes.\n"
         "- Do not remove components, rename attributes, alter enum values, or replace a real Callout with a Markdown blockquote.\n"
@@ -252,7 +255,10 @@ def _fixed_translation_prompt(spec, ko: dict) -> str:
         "Translate the following Korean developer note into natural English.\n\n"
         "Rules:\n"
         "- Keep executable code blocks exactly as is. In fenced 'flow' diagrams, translate visible labels but preserve line count and arrow connectors. Never change commands, error messages, filenames, or identifiers.\n"
-        "- Preserve all custom MDX component tag names, opening/closing structure, nesting, and attribute names exactly as the Korean source.\n"
+        "- Preserve all custom MDX component tag names, opening/closing structure, nesting, and attribute names exactly as the Korean source. These components are required document structure, not optional decoration.\n"
+        "- Preserve the source's component structure and counts. When the source contains Callout plus Steps, Compare, StatGrid, Terminal, FileTree, Timeline, or Checklist, keep the matching components in the English output. Never flatten them into plain paragraphs.\n"
+        "- The translated body must retain at least one real Callout with a non-empty English title, at least one additional visual component family beyond Callout, and at least two major visual blocks. Keep nested wrappers such as Steps/Step and Compare/ComparePanel intact.\n"
+        "- Preserve every Markdown bold-emphasis span as a bold span. Translate the words inside **...**, but keep the surrounding double-asterisk markers. The final English body must contain at least two separate bold spans outside code blocks; do not bold entire paragraphs.\n"
         "- Preserve non-linguistic enum and technical values exactly, especially Callout type and ComparePanel tone.\n"
         "- Translate human-readable string attribute values such as title, label, detail, alt, and date into natural English, just like the surrounding prose. Never leave Korean UI text in these attributes.\n"
         "- Do not remove components, rename attributes, alter enum values, or replace a real Callout with a Markdown blockquote.\n"
@@ -396,7 +402,9 @@ def translate_note(
         prompt = (
             base + "\n\n--- PREVIOUS TRANSLATION FAILED VALIDATION ---\n"
             + "\n".join(f"- {issue}" for issue in issues)
-            + "\nCorrect every issue while preserving the original meaning and section order."
+            + "\nCorrect every issue while preserving the original meaning and section order. "
+            + "Do not merely restate the previous translation: restore omitted MDX blocks and Markdown **bold** markers explicitly. "
+            + "Before returning, check that the English body has a titled Callout, a second visual component family, at least two major visual blocks, and at least two separate bold spans."
         )
 
     return None
