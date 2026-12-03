@@ -116,7 +116,11 @@ def _local_articles() -> tuple[list[dict], list[dict]]:
     if not OUTPUT_DIR.exists():
         return articles, errors
 
-    for topic_dir in sorted(path for path in OUTPUT_DIR.iterdir() if path.is_dir()):
+    for topic_dir in sorted(
+        path for path in OUTPUT_DIR.iterdir()
+        if path.is_dir() and path.name not in {"reports", "_quarantine"}
+        and not path.name.startswith(".")
+    ):
         topic = topic_dir.name
         for mdx_path in sorted(topic_dir.glob("*.mdx")):
             if mdx_path.parent.name == "en":
