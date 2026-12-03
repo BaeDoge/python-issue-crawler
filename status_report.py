@@ -204,9 +204,12 @@ def _run_git(repo: Path, *args: str) -> tuple[str, bool]:
 
 
 def _refresh_target_branch(repo: Path, branch: str) -> dict:
-    """Update only origin/<branch>; this does not checkout or modify the worktree."""
+    """Fetch origin/<branch> and report whether its commit changed."""
     if not (repo / ".git").exists():
         return {"attempted": True, "ok": False, "error": f"{repo} is not a Git repository"}
+
+    origin_ref = f"refs/remotes/origin/{branch}"
+    previous_sha, previous_ok = _run_git(repo, "rev-parse", "--verify", "--quiet", origin_ref)
     try:
         result = subprocess.run(
             ["git", "-C", str(repo), "fetch", "--quiet", "origin", branch],
@@ -221,7 +224,24 @@ def _refresh_target_branch(repo: Path, branch: str) -> dict:
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "git fetch failed").strip()
         return {"attempted": True, "ok": False, "error": detail}
-    return {"attempted": True, "ok": True, "error": ""}
+
+    current_sha, current_ok = _run_git(repo, "rev-parse", "--verify", "--quiet", origin_ref)
+    if not current_ok:
+        return {
+            "attempted": True,
+            "ok": False,
+            "error": f"fetch 후 {origin_ref} 참조를 확인할 수 없습니다.",
+            "previous_sha": previous_sha if previous_ok else "",
+            "current_sha": "",
+        }
+    return {
+        "attempted": True,
+        "ok": True,
+        "error": "",
+        "previous_sha": previous_sha if previous_ok else "",
+        "current_sha": current_sha,
+        "changed": (not previous_ok) or previous_sha != current_sha,
+    }
 
 
 def _git_snapshot(repo: Path, branch: str, rel_roots: list[Path]) -> dict:
@@ -1080,8 +1100,21 @@ def print_status_report(report: dict) -> None:
         f"초안 없는 시도 이력 {summary['attempts_without_draft']}건 | "
         f"점검 오류 {len(report['errors'])}건"
     )
-    mode = "원격 브랜치 새로고침 후 검사" if report["mode"] == "remote_refreshed_audit" else "로컬 캐시 기준 검사"
+    mode = "원격 브랜치 최신 정보 fetch 후 검사" if report["mode"] == "remote_refreshed_audit" else "마지막 fetch 정보 기준 검사"
     print(f"검사 모드: {mode}")
+    if report["mode"] == "remote_refreshed_audit":
+        fetch_parts = []
+        for target in report.get("publish_targets", []):
+            fetch = target.get("fetch") or {}
+            if not fetch.get("ok"):
+                fetch_parts.append(f"{target['name']}: 실패 ({fetch.get('error') or '원인 미상'})")
+            elif fetch.get("changed"):
+                fetch_parts.append(f"{target['name']}: 새 원격 변경 반영")
+            else:
+                fetch_parts.append(f"{target['name']}: 변경 없음")
+        if fetch_parts:
+            print("원격 새로고침 결과: " + " | ".join(fetch_parts))
+            print("※ '변경 없음'은 원격 저장소가 이미 마지막 확인 시점과 같다는 뜻입니다.")
     print("=" * 60)
 
 
