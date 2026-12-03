@@ -83,13 +83,27 @@ class CleanupManagerTests(unittest.TestCase):
             english_exists=True,
         )
 
+        retry_korean = self._write(
+            "algorithm/translation-retry.mdx",
+            '---\\ntitle: "Translation retry"\\n---\\n\\n## Cause\\nKeep this source draft.\\n',
+        )
+        retry_row = self._article(
+            retry_korean,
+            topic="algorithm",
+            status="english_missing",
+            review_passed=True,
+            translation_status="failed",
+            english_path=self.output / "algorithm/en/translation-retry.mdx",
+            english_exists=False,
+        )
+
         orphan = self._write(
             "algorithm/writer-interrupted.meta.json",
             json.dumps({"title": "Writer interrupted"}),
         )
 
         report = {
-            "local_posts": [review_row, empty_row, english_row],
+            "local_posts": [review_row, empty_row, english_row, retry_row],
             "local_duplicates": [],
             "possible_duplicate_posts": [
                 {
@@ -108,6 +122,8 @@ class CleanupManagerTests(unittest.TestCase):
         self.assertEqual(inventory["counts"]["incomplete"], 1)
         self.assertEqual(inventory["counts"]["orphan_metadata"], 1)
         self.assertEqual(inventory["counts"]["english_failed"], 1)
+        self.assertEqual(len(inventory["preserved_items"]), 1)
+        self.assertIn("재번역/재발행", inventory["preserved_items"][0]["reason"])
         self.assertEqual(len(inventory["manual_review_duplicates"]), 1)
         self.assertEqual(len(inventory["attempts_without_draft"]), 1)
         self.assertIn(str(english), inventory["groups"]["english_failed"][0]["paths"])
