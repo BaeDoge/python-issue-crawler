@@ -177,6 +177,40 @@ def _translation_required() -> bool:
     return any(target.get("en_posts_dir") for target in PUBLISH_TARGETS)
 
 
+def _translation_is_ready(path: Path, meta: dict) -> bool:
+    """Return True only when the reviewed Korean source has a usable English companion."""
+    if not _translation_required():
+        return True
+
+    translation = meta.get("english_translation")
+    if not isinstance(translation, dict):
+        return False
+    if translation.get("status") not in {"ready", "passed", "success"}:
+        return False
+
+    en_path = _english_path(path)
+    if not en_path.is_file():
+        return False
+
+    recorded_mtime = translation.get("source_mtime_ns")
+    if recorded_mtime is not None:
+        try:
+            if int(recorded_mtime) != path.stat().st_mtime_ns:
+                return False
+        except (OSError, TypeError, ValueError):
+            return False
+
+    try:
+        from verify.mdx import validate_mdx_markup
+        issues = validate_mdx_markup(
+            en_path.read_text(encoding="utf-8"),
+            allowed_components=MDX_ALLOWED_COMPONENTS,
+        )
+    except (OSError, UnicodeError):
+        return False
+    return not issues
+
+
 def _english_path(path: Path) -> Path:
     return path.parent / "en" / f"{path.stem}.mdx"
 
@@ -580,8 +614,9 @@ def _review_and_publish(path: Path, meta: dict, spec) -> dict:
         return {"ok": False, "reason": "최종 MDX 마크업 검사 미통과", "issues": issues}
 
     previous_hash = __import__("hashlib").sha256(path.read_bytes()).hexdigest()
-    path.write_text(new_mdx, encoding="utf-8", newline="\n")
-    new_hash = __import__("hashlib").sha256(path.read_bytes()).hexdigest()
+    new_hash = __import__("hashlib").sha256(new_mdx.encode("utf-8")).hexdigest()
+    if previous_hash != new_hash:
+        path.write_text(new_mdx, encoding="utf-8", newline="\n")
     meta["title"] = new_data["title"]
     meta["review_context_snapshot"] = evidence_text
     meta["review_passed"] = True
@@ -610,11 +645,13 @@ def _review_and_publish(path: Path, meta: dict, spec) -> dict:
             print(f"[이력] 검수 통과 이력 저장 실패: {type(exc).__name__}: {exc}")
     _write_json(meta_path, meta)
 
-    if _translation_required():
+    if _translation_required() and not _translation_is_ready(path, meta):
         translated = _translate_article(path, meta, spec, new_data)
         if not translated.get("ok"):
             return {"ok": False, "reason": translated.get("reason") or "영문 번역 실패"}
         meta = _read_json(meta_path) or meta
+    elif _translation_required():
+        print("[영문 번역] 기존 번역본이 현재 한국어 초안과 일치하고 검증도 통과해 재번역을 건너뜁니다.")
 
     from publish.git_publish import publish_note
     publish_result = publish_note(
@@ -640,6 +677,70 @@ def _review_and_publish(path: Path, meta: dict, spec) -> dict:
         "ok": bool(publish_result.get("ok")),
         "reason": publish_result.get("message", ""),
         "publish": publish_result,
+        "path": str(path),
+        "title": meta.get("title", ""),
+    }
+
+
+def _publish_reviewed_article(path: Path, meta: dict, spec) -> dict:
+    """Publish an already-reviewed draft without invoking Writer, Reviewer, or Translator."""
+    if meta.get("review_passed") is not True:
+        return {"ok": False, "reason": "한국어 검수 통과 기록이 없어 발행하지 않습니다."}
+
+    if HOLD_THIRD_PARTY and (
+        bool(meta.get("has_third_party"))
+        or bool(meta.get("image_files"))
+        or bool(meta.get("third_party"))
+    ):
+        return {
+            "ok": False,
+            "held": True,
+            "reason": "제3자 이미지/자료 사용 허가 확인이 필요한 초안입니다.",
+        }
+
+    if _translation_required() and not _translation_is_ready(path, meta):
+        return {
+            "ok": False,
+            "reason": "영문 번역이 없거나 최신 한국어 초안과 일치하지 않아 발행하지 않습니다. 먼저 영문 번역을 다시 처리하세요.",
+        }
+
+    from verify.mdx import validate_mdx_markup
+    try:
+        korean_text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        return {"ok": False, "reason": f"한국어 MDX를 읽지 못했습니다: {exc}"}
+    korean_issues = validate_mdx_markup(
+        korean_text,
+        allowed_components=MDX_ALLOWED_COMPONENTS,
+    )
+    if korean_issues:
+        return {"ok": False, "reason": f"한국어 MDX 검증 미통과: {korean_issues}"}
+
+    from publish.git_publish import publish_note
+    result = publish_note(
+        path,
+        title=str(meta.get("title") or path.stem),
+        content_type=spec.key,
+        image_files=meta.get("image_files", []) if isinstance(meta.get("image_files"), list) else [],
+        overwrite_existing=False,
+    )
+    meta["publication"] = {
+        "status": (
+            "pushed" if result.get("ok") and result.get("pushed")
+            else "committed_or_already_present" if result.get("ok")
+            else "publish_failed"
+        ),
+        "updated_at": _now(),
+        "auto_push": AUTO_PUSH,
+        "reason": result.get("message", ""),
+        "targets": result.get("targets", []),
+    }
+    _write_json(path.with_suffix(".meta.json"), meta)
+    print(f"[검수 완료 초안 발행] {result.get('message', '')}")
+    return {
+        "ok": bool(result.get("ok")),
+        "reason": result.get("message", ""),
+        "publish": result,
         "path": str(path),
         "title": meta.get("title", ""),
     }
@@ -728,7 +829,7 @@ def _refresh_publish_remotes() -> list[str]:
 def scan_backlog(*, mode: str = "all", refresh_remotes: bool = False) -> list[dict]:
     """Return eligible local drafts in oldest-first order; no files are changed."""
     remote_snapshot_valid = True
-    if refresh_remotes and mode == "all":
+    if refresh_remotes and mode in {"all", "publish"}:
         refresh_errors = _refresh_publish_remotes()
         for error in refresh_errors:
             print(f"[백로그 원격 검사 경고] {error}")
@@ -760,13 +861,18 @@ def scan_backlog(*, mode: str = "all", refresh_remotes: bool = False) -> list[di
             if mode == "translate":
                 if meta.get("review_passed") is not True or not _translation_required():
                     continue
-                translation = meta.get("english_translation") if isinstance(meta.get("english_translation"), dict) else {}
-                en_path = _english_path(path)
-                if en_path.is_file() and translation.get("status") in {"ready", "passed", "success"}:
+                if _translation_is_ready(path, meta):
                     continue
-            else:
-                if remote_snapshot_valid and _already_published_everywhere(path, topic, refresh=False):
+            elif mode == "publish":
+                if meta.get("review_passed") is not True:
                     continue
+                if not _translation_is_ready(path, meta):
+                    continue
+
+            if mode != "translate" and remote_snapshot_valid and _already_published_everywhere(
+                path, topic, refresh=False
+            ):
+                continue
             try:
                 mtime = path.stat().st_mtime
             except OSError:
@@ -806,11 +912,11 @@ def run_backlog_maintenance(
     refresh_remotes: bool = True,
 ) -> dict:
     """Run English-only recovery or full source-backed review/repair/publication."""
-    if mode not in {"translate", "all"}:
-        raise ValueError("mode는 'translate' 또는 'all'이어야 합니다.")
+    if mode not in {"translate", "publish", "all"}:
+        raise ValueError("mode는 'translate', 'publish', 'all' 중 하나여야 합니다.")
     if not PUBLISH_TARGETS:
         return {"ok": False, "processed": 0, "reason": "PUBLISH_TARGETS가 비어 있습니다.", "items": []}
-    if mode == "all" and not AUTO_PUSH:
+    if mode in {"publish", "all"} and not AUTO_PUSH:
         return {
             "ok": False,
             "processed": 0,
@@ -833,6 +939,8 @@ def run_backlog_maintenance(
         try:
             if mode == "translate":
                 result = _translate_article(path, meta, spec)
+            elif mode == "publish":
+                result = _publish_reviewed_article(path, meta, spec)
             else:
                 result = _review_and_publish(path, meta, spec)
         except KeyboardInterrupt:
@@ -891,8 +999,13 @@ def run_backlog_maintenance(
     report_path = report_dir / f"backlog_{datetime.now():%Y%m%d_%H%M%S}.json"
     _write_json(report_path, report)
     _write_json(report_dir / "backlog_latest.json", report)
+    mode_label = {
+        "translate": "영문 번역만",
+        "publish": "검수 완료 초안 발행만",
+        "all": "누적 초안 재검수·번역·발행",
+    }.get(mode, mode)
     print(
-        f"\n[백로그 결과] 처리 {len(results)}건 | 완료 {completed}건 | "
+        f"\n[백로그 결과: {mode_label}] 처리 {len(results)}건 | 완료 {completed}건 | "
         f"권한/근거 보류 {held}건 | 실패 {report['failed']}건 | 남은 후보 {report['remaining']}건"
     )
     print(f"[백로그 보고서] {report_path}")
