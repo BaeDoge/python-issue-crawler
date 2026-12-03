@@ -163,6 +163,38 @@ class BacklogParsingTests(unittest.TestCase):
 
         self.assertEqual([row["path"].name for row in rows], ["ready.mdx"])
 
+    def test_publish_ready_keeps_third_party_rights_gate(self):
+        topic_dir = self.root / "troubleshooting"
+        topic_dir.mkdir()
+        article = topic_dir / "reviewed.mdx"
+        article.write_text(
+            "---\ntitle: Reviewed\nsummary: Summary\n---\n\n## Symptoms\n\nContent.\n",
+            encoding="utf-8",
+        )
+        meta = {
+            "title": "Reviewed",
+            "review_passed": True,
+            "image_files": [],
+        }
+        spec = SimpleNamespace(key="troubleshooting")
+
+        with patch.object(backlog, "HOLD_THIRD_PARTY", True), \
+             patch.object(
+                 backlog,
+                 "_refresh_context",
+                 return_value={
+                     "review_context": "source evidence " * 30,
+                     "snapshot_used": True,
+                 },
+             ), \
+             patch("publish.git_publish.publish_note") as publish:
+            result = backlog._publish_reviewed_article(article, meta, spec)
+
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["held"])
+        self.assertIn("저장된 검수 근거만 확인", result["reason"])
+        publish.assert_not_called()
+
     def test_full_maintenance_requires_remote_auto_push(self):
         with patch.object(backlog, "PUBLISH_TARGETS", [{"name": "target"}]), \
              patch.object(backlog, "AUTO_PUSH", False):
