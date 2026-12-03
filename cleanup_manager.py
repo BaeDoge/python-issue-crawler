@@ -103,9 +103,10 @@ def _article_score(article: dict) -> tuple:
         "review_failed": -1,
     }
     status = str(article.get("status") or "review_unknown")
-    translation_ready = (
+    translation_status = str(article.get("translation_status") or "").casefold()
+    translation_ready = translation_status not in {"failed", "not_attempted_review_failed"} and (
         bool(article.get("english_exists"))
-        or str(article.get("translation_status") or "").casefold() in {"ready", "passed", "success"}
+        or translation_status in {"ready", "passed", "success"}
     )
     path = Path(str(article.get("path") or ""))
     try:
