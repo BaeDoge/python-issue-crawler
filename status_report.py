@@ -1069,6 +1069,10 @@ def print_status_report(report: dict) -> None:
         f"이력 파일 내부 중복 {summary['ledger_duplicates']}건"
     )
     print(
+        f"원격 저장소 중복: 동일 원문 {summary['remote_exact_duplicate_groups']}건 | "
+        f"유사 주제 후보 {summary['remote_possible_duplicate_pairs'] + summary['remote_cross_target_possible_duplicate_pairs']}건"
+    )
+    print(
         f"초안 없는 시도 이력 {summary['attempts_without_draft']}건 | "
         f"점검 오류 {len(report['errors'])}건"
     )
