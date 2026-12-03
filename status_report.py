@@ -26,6 +26,13 @@ _CATEGORY_DIR = {
     "paper": "paper",
     "opensource": "opensource",
 }
+_TOPIC_LABELS = {
+    "troubleshooting": "코드 트러블슈팅",
+    "algorithm": "알고리즘",
+    "paper-review": "논문 리뷰",
+    "paper": "논문 리뷰",
+    "opensource": "GitHub 오픈소스 분석",
+}
 _MARKDOWN_LINK_RE = re.compile(r"\[[^\]]*\]\((https?://[^)\s]+)\)")
 _TITLE_PREFIX_RE = re.compile(r"^\s*\[[^\]]+\]\s*")
 _SOURCE_HEADINGS = re.compile(
@@ -624,6 +631,108 @@ def _semantic_duplicate_pairs(
     return duplicates
 
 
+def _local_topic_summaries(local_posts: list[dict]) -> list[dict]:
+    """Aggregate local draft statuses by content category."""
+    grouped: dict[str, list[dict]] = defaultdict(list)
+    for item in local_posts:
+        grouped[str(item.get("topic") or "unknown")].append(item)
+
+    topics = sorted(set(_TOPIC_LABELS) | set(grouped))
+    summaries = []
+    for topic in topics:
+        posts = grouped.get(topic, [])
+        counts = Counter(str(item.get("status") or "unknown") for item in posts)
+        summaries.append({
+            "topic": topic,
+            "topic_label": _TOPIC_LABELS.get(topic, topic),
+            "total": len(posts),
+            "published": sum(bool(item.get("is_published")) for item in posts),
+            "unpublished": sum(not bool(item.get("is_published")) for item in posts),
+            "review_failed": counts.get("review_failed", 0),
+            "english_missing": counts.get("english_missing", 0),
+            "status_counts": dict(sorted(counts.items())),
+        })
+    return summaries
+
+
+def _remote_target_summaries(
+    targets: list[dict],
+    target_posts: list[dict],
+    target_git: dict[str, dict],
+) -> list[dict]:
+    """Count only files present in each target's origin/<branch> snapshot."""
+    summaries = []
+    for target in targets:
+        name = str(target["name"])
+        git = target_git.get(name, {})
+        remote_rows = [
+            item for item in target_posts
+            if item.get("target") == name
+            and (item.get("file_state") or {}).get("state") == "origin_ref"
+        ]
+        by_topic: dict[str, dict] = {}
+        topic_keys = sorted(set(_TOPIC_LABELS) | {str(item.get("topic") or "unknown") for item in remote_rows})
+        for topic in topic_keys:
+            rows = [item for item in remote_rows if item.get("topic") == topic]
+            ko_count = sum(item.get("locale") == "ko" for item in rows)
+            en_count = sum(item.get("locale") == "en" for item in rows)
+            by_topic[topic] = {
+                "topic_label": _TOPIC_LABELS.get(topic, topic),
+                "ko": ko_count,
+                "en": en_count,
+                "total_files": ko_count + en_count,
+            }
+        ko_count = sum(item.get("locale") == "ko" for item in remote_rows)
+        en_count = sum(item.get("locale") == "en" for item in remote_rows)
+        summaries.append({
+            "name": name,
+            "branch": str(target.get("branch", "main")),
+            "remote_ref": str(git.get("origin_ref") or f"origin/{target.get('branch', 'main')}"),
+            "remote_ref_checked": bool(git.get("origin_tree_available")),
+            "korean_posts": ko_count,
+            "english_files": en_count,
+            "total_files": ko_count + en_count,
+            "by_topic": by_topic,
+        })
+    return summaries
+
+
+def _exact_duplicate_groups(
+    items: list[dict],
+    group_by: tuple[str, ...],
+    scope: str,
+) -> list[dict]:
+    """Group repeated source identities, keeping target and locale boundaries explicit."""
+    grouped: dict[tuple, list[dict]] = defaultdict(list)
+    for item in items:
+        identity = str(item.get("identity") or "")
+        if identity:
+            grouped[tuple(item.get(key, "") for key in group_by) + (identity,)].append(item)
+
+    duplicates = []
+    for key, rows in grouped.items():
+        unique_paths = {item.get("relative_path") or item.get("path") for item in rows}
+        if len(unique_paths) < 2:
+            continue
+        duplicates.append({
+            "scope": scope,
+            "group": list(key[:-1]),
+            "identity": key[-1],
+            "count": len(unique_paths),
+            "posts": [
+                {
+                    "target": item.get("target", ""),
+                    "topic": item.get("topic", ""),
+                    "locale": item.get("locale", ""),
+                    "title": item.get("title", ""),
+                    "path": item.get("relative_path") or item.get("path", ""),
+                }
+                for item in rows
+            ],
+        })
+    return duplicates
+
+
 def build_status_report(*, refresh_remote: bool = False) -> dict:
     """Audit local state; optionally fetch origin refs before checking target posts."""
     errors: list[dict] = []
@@ -773,6 +882,27 @@ def build_status_report(*, refresh_remote: bool = False) -> dict:
         )
     )
 
+    # Remote-only inventory is intentionally based on origin/<branch>, not on
+    # the target worktree or HEAD. Cross-target copies with the same identity
+    # are expected mirrors and are not raised as semantic duplicate warnings.
+    remote_target_posts = [
+        item for item in target_posts
+        if (item.get("file_state") or {}).get("state") == "origin_ref"
+    ]
+    remote_target_summaries = _remote_target_summaries(
+        PUBLISH_TARGETS, target_posts, target_git
+    )
+    remote_exact_duplicates = _exact_duplicate_groups(
+        remote_target_posts, ("target", "topic", "locale"), "remote_target"
+    )
+    remote_possible_duplicate_posts = _semantic_duplicate_pairs(
+        remote_target_posts, ("target", "topic", "locale"), "remote_target"
+    )
+    remote_cross_target_possible_duplicates = _semantic_duplicate_pairs(
+        remote_target_posts, ("topic", "locale"), "remote_cross_target"
+    )
+    local_topic_summaries = _local_topic_summaries(local_posts)
+
     local_identity_keys = {item["identity"] for item in local_posts}
     target_identity_keys = {item["identity"] for item in target_posts}
     attempts_without_draft = []
@@ -835,6 +965,14 @@ def build_status_report(*, refresh_remote: bool = False) -> dict:
         "published_to_all_cached_origin_refs": sum(item["is_published"] for item in local_posts),
         "local_not_confirmed_published": len(unpublished),
         "target_posts": len(target_posts),
+        "remote_target_count": len(remote_target_summaries),
+        "remote_korean_posts": sum(item["korean_posts"] for item in remote_target_summaries),
+        "remote_english_files": sum(item["english_files"] for item in remote_target_summaries),
+        "remote_post_files": sum(item["total_files"] for item in remote_target_summaries),
+        "remote_exact_duplicate_groups": len(remote_exact_duplicates),
+        "remote_possible_duplicate_pairs": len(remote_possible_duplicate_posts),
+        "remote_cross_target_possible_duplicate_pairs": len(remote_cross_target_possible_duplicates),
+        "local_topic_count": sum(item["total"] > 0 for item in local_topic_summaries),
         "local_duplicates": len(local_duplicates),
         "published_duplicates": len(published_duplicates),
         "possible_duplicate_posts": len(possible_duplicate_posts),
@@ -865,6 +1003,12 @@ def build_status_report(*, refresh_remote: bool = False) -> dict:
             for target in PUBLISH_TARGETS
         ],
         "summary": summary,
+        "remote_target_summaries": remote_target_summaries,
+        "remote_target_posts": remote_target_posts,
+        "remote_exact_duplicates": remote_exact_duplicates,
+        "remote_possible_duplicate_posts": remote_possible_duplicate_posts,
+        "remote_cross_target_possible_duplicates": remote_cross_target_possible_duplicates,
+        "local_topic_summaries": local_topic_summaries,
         "local_posts": local_posts,
         "unpublished_posts": unpublished,
         "target_posts": target_posts,
@@ -898,8 +1042,19 @@ def print_status_report(report: dict) -> None:
     print("=" * 60)
     print(
         f"로컬 초안 {summary['local_korean_posts']}편 | "
-        f"발행 대상 게시글 {summary['target_posts']}개 파일"
+        f"발행 대상 전체 {summary['target_posts']}개 파일"
     )
+    remote_parts = []
+    for target in report.get("remote_target_summaries", []):
+        if not target.get("remote_ref_checked"):
+            remote_parts.append(f"{target['name']} 확인 불가")
+        else:
+            remote_parts.append(
+                f"{target['name']} KO {target['korean_posts']}편 / "
+                f"EN {target['english_files']}개"
+            )
+    if remote_parts:
+        print("원격 저장소별 발행: " + " | ".join(remote_parts))
     print(
         f"원격 브랜치 반영 확인 {summary['published_to_all_cached_origin_refs']}편 | "
         f"미발행/반영 미확인 {summary['local_not_confirmed_published']}편"
@@ -912,6 +1067,10 @@ def print_status_report(report: dict) -> None:
     print(
         f"중복 의심 {summary['local_duplicates'] + summary['published_duplicates'] + summary['possible_duplicate_posts']}건 | "
         f"이력 파일 내부 중복 {summary['ledger_duplicates']}건"
+    )
+    print(
+        f"원격 저장소 중복: 동일 원문 {summary['remote_exact_duplicate_groups']}건 | "
+        f"유사 주제 후보 {summary['remote_possible_duplicate_pairs'] + summary['remote_cross_target_possible_duplicate_pairs']}건"
     )
     print(
         f"초안 없는 시도 이력 {summary['attempts_without_draft']}건 | "
@@ -936,7 +1095,13 @@ def _status_markdown(report: dict) -> str:
         "| 항목 | 수량 |",
         "|---|---:|",
         f"| 로컬 한국어 초안 | {summary['local_korean_posts']} |",
-        f"| 발행 대상 게시글 파일 | {summary['target_posts']} |",
+        f"| 발행 대상 전체 게시글 파일(작업 트리 포함) | {summary['target_posts']} |",
+        f"| 원격 저장소 합산 한국어 게시글 | {summary['remote_korean_posts']} |",
+        f"| 원격 저장소 합산 영문 파일 | {summary['remote_english_files']} |",
+        f"| 원격 저장소 게시글 파일 | {summary['remote_post_files']} |",
+        f"| 원격 동일 원문 중복 그룹 | {summary['remote_exact_duplicate_groups']} |",
+        f"| 원격 유사 주제 후보(저장소 내부) | {summary['remote_possible_duplicate_pairs']} |",
+        f"| 원격 유사 주제 후보(저장소 간) | {summary['remote_cross_target_possible_duplicate_pairs']} |",
         f"| 원격 브랜치 반영 확인 | {summary['published_to_all_cached_origin_refs']} |",
         f"| 미발행/반영 미확인 | {summary['local_not_confirmed_published']} |",
         f"| 검수 미통과 | {summary['local_review_failed']} |",
@@ -968,7 +1133,36 @@ def _status_markdown(report: dict) -> str:
             "",
         ])
 
-    lines.extend(["## 대상 저장소에서 확인한 게시글", ""])
+    lines.extend([
+        "## 원격 저장소별 실제 발행 수",
+        "",
+        "| 저장소 | 원격 참조 | 한국어 게시글 | 영문 파일 | 전체 파일 |",
+        "|---|---|---:|---:|---:|",
+    ])
+    for target in report.get("remote_target_summaries", []):
+        if target.get("remote_ref_checked"):
+            lines.append(
+                f"| {target['name']} | {target['remote_ref']} | "
+                f"{target['korean_posts']} | {target['english_files']} | {target['total_files']} |"
+            )
+        else:
+            lines.append(
+                f"| {target['name']} | 확인 불가 | 확인 불가 | 확인 불가 | 확인 불가 |"
+            )
+    for target in report.get("remote_target_summaries", []):
+        lines.extend([
+            "",
+            f"### {target['name']} 주제별 원격 발행 수",
+            "",
+            "| 주제 | 한국어 | 영어 | 파일 합계 |",
+            "|---|---:|---:|---:|",
+        ])
+        for topic, counts in target.get("by_topic", {}).items():
+            lines.append(
+                f"| {counts['topic_label']} | {counts['ko']} | "
+                f"{counts['en']} | {counts['total_files']} |"
+            )
+    lines.extend(["", "## 대상 저장소에서 확인한 게시글", ""])
     if report["target_posts"]:
         for post in report["target_posts"]:
             lines.extend([
@@ -981,38 +1175,74 @@ def _status_markdown(report: dict) -> str:
     else:
         lines.extend(["확인된 게시글이 없습니다.", ""])
 
-    lines.extend(["## 로컬 생성 게시글", ""])
-    if report["local_posts"]:
-        for post in report["local_posts"]:
+    lines.extend([
+        "## 로컬 초안의 주제별 상태",
+        "",
+        "| 주제 | 전체 초안 | 원격 반영 | 미발행/미확인 | 검수 미통과 | 영문 미보유 |",
+        "|---|---:|---:|---:|---:|---:|",
+    ])
+    for topic in report.get("local_topic_summaries", []):
+        if topic["total"] == 0:
+            continue
+        lines.append(
+            f"| {topic['topic_label']} | {topic['total']} | {topic['published']} | "
+            f"{topic['unpublished']} | {topic['review_failed']} | {topic['english_missing']} |"
+        )
+    lines.extend(["", "## 로컬 생성 게시글 (주제별 상세)", ""])
+    for topic in report.get("local_topic_summaries", []):
+        posts = [
+            item for item in report["local_posts"]
+            if item.get("topic") == topic["topic"]
+        ]
+        if not posts:
+            continue
+        lines.extend([
+            f"### {topic['topic_label']} ({len(posts)}편)",
+            "",
+        ])
+        for post in sorted(posts, key=lambda item: (item.get("status", ""), item.get("title", ""))):
             lines.extend([
-                f"### [{post['topic']}] {post['title']}",
-                f"- 상태: {post['status_label']} ({post['status']})",
-                f"- 사유: {post['reason']}",
-                f"- 한국어 파일: {post['path']}",
-                f"- 영어 파일: {post['english_path']} ({'있음' if post['english_exists'] else '없음'})",
-                f"- 검수 통과: {post['review_passed']}",
-                f"- 원문 URL: {', '.join(post.get('source_urls', [])) or '확인되지 않음'}",
+                f"- **{post['title']}** — {post['status_label']} (`{post['status']}`)",
+                f"  - 사유: {post['reason']}",
+                f"  - 한국어: {post['path']}",
+                f"  - 영어: {post['english_path']} ({'있음' if post['english_exists'] else '없음'})",
+                f"  - 원문: {', '.join(post.get('source_urls', [])) or '확인되지 않음'}",
             ])
             for target in post.get("target_states", []):
                 ko = target["ko"]
                 en = target.get("en")
                 lines.append(
-                    f"- {target['target']}: KO {ko['state']} / "
+                    f"  - {target['target']}: KO {ko['state']} / "
                     f"EN {en['state'] if en else 'not_required'}"
                 )
-            lines.append("")
-    else:
-        lines.extend(["로컬 초안이 없습니다.", ""])
-
-    lines.extend(["## 미발행 또는 반영 미확인 게시글", ""])
+        lines.append("")
+    
+    lines.extend(["## 미발행 또는 반영 미확인 게시글 (상태별/주제별)", ""])
     if report["unpublished_posts"]:
+        by_status: dict[str, list[dict]] = defaultdict(list)
         for post in report["unpublished_posts"]:
+            by_status[str(post.get("status") or "unknown")].append(post)
+        for status, posts in sorted(by_status.items()):
             lines.extend([
-                f"- [{post['topic']}] {post['title']}",
-                f"  - 상태: {post['status_label']}",
-                f"  - 사유: {post['reason']}",
-                f"  - 파일: {post['path']}",
+                f"### {posts[0].get('status_label', status)} ({len(posts)}편)",
+                "",
             ])
+            by_topic: dict[str, list[dict]] = defaultdict(list)
+            for post in posts:
+                by_topic[str(post.get("topic") or "unknown")].append(post)
+            for topic, topic_posts in sorted(by_topic.items()):
+                lines.extend([
+                    f"#### {_TOPIC_LABELS.get(topic, topic)} ({len(topic_posts)}편)",
+                    "",
+                ])
+                for post in sorted(topic_posts, key=lambda item: item.get("title", "")):
+                    lines.extend([
+                        f"- **{post['title']}**",
+                        f"  - 사유: {post['reason']}",
+                        f"  - 파일: {post['path']}",
+                        f"  - 원문: {post.get('primary_source_url') or '확인되지 않음'}",
+                    ])
+            lines.append("")
     else:
         lines.append("없음")
     lines.append("")
@@ -1046,8 +1276,11 @@ def _status_markdown(report: dict) -> str:
 
     for title, groups in (
         ("로컬 초안 내부 중복", report["local_duplicates"]),
-        ("발행 대상 내부 중복", report["published_duplicates"]),
-        ("유사 주제 중복 의심", report["possible_duplicate_posts"]),
+        ("발행 대상 전체 파일 내부 중복", report["published_duplicates"]),
+        ("유사 주제 중복 의심(전체 대상 파일)", report["possible_duplicate_posts"]),
+        ("원격 동일 원문 중복(저장소 내부)", report.get("remote_exact_duplicates", [])),
+        ("원격 유사 주제 후보(저장소 내부)", report.get("remote_possible_duplicate_posts", [])),
+        ("원격 유사 주제 후보(저장소 간, 미러 제외)", report.get("remote_cross_target_possible_duplicates", [])),
         ("이력 JSON 내부 중복", report["ledger_duplicates"]),
     ):
         lines.extend([f"## {title}", ""])

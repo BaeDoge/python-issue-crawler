@@ -280,5 +280,109 @@ class ContentStatusReportTests(unittest.TestCase):
         self.assertEqual(report["retryable_attempts"][0]["title"], "Retryable topic")
 
 
+    def test_remote_publication_counts_local_topic_groups_and_remote_duplicates(self):
+        source = "https://stackoverflow.com/questions/555/example"
+
+        # blog-a has two Korean files for the same source and one English file.
+        write_mdx(
+            self.target_a / "content" / "troubleshooting" / "same-a.mdx",
+            "[트러블슈팅] 같은 원문 A",
+            source=source,
+        )
+        write_mdx(
+            self.target_a / "content" / "troubleshooting" / "same-b.mdx",
+            "[트러블슈팅] 같은 원문 B",
+            source=source,
+        )
+        write_mdx(
+            self.target_a / "content" / "en" / "troubleshooting" / "same-a.mdx",
+            "[Troubleshooting] Same source",
+            tag="troubleshooting",
+            source=source,
+        )
+        # blog-b mirrors the Korean article. A cross-target mirror is not itself
+        # reported as a duplicate; only the repeated source inside blog-a is.
+        write_mdx(
+            self.target_b / "content" / "troubleshooting" / "same-a.mdx",
+            "[트러블슈팅] 같은 원문 A",
+            source=source,
+        )
+
+        failed_path = self.output / "troubleshooting" / "review-failed-local.mdx"
+        write_mdx(failed_path, "[트러블슈팅] 로컬 검수 실패 초안")
+        failed_path.with_name("review-failed-local.meta.json").write_text(
+            json.dumps({
+                "content_type": "troubleshooting",
+                "title": "[트러블슈팅] 로컬 검수 실패 초안",
+                "chosen_link": "https://stackoverflow.com/questions/999/review-failed",
+                "review_passed": False,
+            }),
+            encoding="utf-8",
+        )
+
+        remote_paths = {
+            str(self.target_a): {
+                "content/troubleshooting/same-a.mdx",
+                "content/troubleshooting/same-b.mdx",
+                "content/en/troubleshooting/same-a.mdx",
+            },
+            str(self.target_b): {
+                "content/troubleshooting/same-a.mdx",
+            },
+        }
+
+        def fake_git_snapshot(repo, branch, rel_roots):
+            origin_paths = remote_paths[str(Path(repo))]
+            return {
+                "available": True,
+                "head": "head-sha",
+                "origin_ref": f"origin/{branch}",
+                "origin_ref_sha": "origin-sha",
+                "head_paths": set(),
+                "origin_paths": set(origin_paths),
+                "origin_tree_available": True,
+                "dirty_paths": set(),
+            }
+
+        def fake_read_git_file(repo, revision_path):
+            relative = revision_path.split(":", 1)[1]
+            return (Path(repo) / relative).read_text(encoding="utf-8"), None
+
+        with patch.object(status_report, "_git_snapshot", side_effect=fake_git_snapshot), patch.object(
+            status_report, "_read_git_file", side_effect=fake_read_git_file
+        ):
+            report = status_report.build_status_report()
+
+        by_target = {item["name"]: item for item in report["remote_target_summaries"]}
+        self.assertEqual(by_target["blog-a"]["korean_posts"], 2)
+        self.assertEqual(by_target["blog-a"]["english_files"], 1)
+        self.assertEqual(by_target["blog-a"]["total_files"], 3)
+        self.assertEqual(by_target["blog-a"]["by_topic"]["troubleshooting"]["ko"], 2)
+        self.assertEqual(by_target["blog-b"]["korean_posts"], 1)
+        self.assertEqual(report["summary"]["remote_korean_posts"], 3)
+        self.assertEqual(report["summary"]["remote_english_files"], 1)
+        self.assertEqual(report["summary"]["remote_post_files"], 4)
+
+        self.assertEqual(len(report["remote_exact_duplicates"]), 1)
+        self.assertEqual(report["remote_exact_duplicates"][0]["group"], [
+            "blog-a", "troubleshooting", "ko"
+        ])
+        self.assertEqual(report["remote_cross_target_possible_duplicates"], [])
+
+        troubleshooting = next(
+            item for item in report["local_topic_summaries"]
+            if item["topic"] == "troubleshooting"
+        )
+        self.assertEqual(troubleshooting["total"], 1)
+        self.assertEqual(troubleshooting["review_failed"], 1)
+        self.assertEqual(troubleshooting["unpublished"], 1)
+
+        markdown = status_report._status_markdown(report)
+        self.assertIn("원격 저장소별 실제 발행 수", markdown)
+        self.assertIn("blog-a", markdown)
+        self.assertIn("로컬 초안의 주제별 상태", markdown)
+        self.assertIn("미발행 또는 반영 미확인 게시글 (상태별/주제별)", markdown)
+        self.assertIn("원격 동일 원문 중복(저장소 내부)", markdown)
+
 if __name__ == "__main__":
     unittest.main()
