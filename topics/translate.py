@@ -6,10 +6,12 @@ translate the headings actually written by the author, preserving their order an
 """
 
 import re
+import time
 
 from crewai import Task, Crew, Process
 
 from crew_builder import build_translator_agent
+from config import llm_translator_fallbacks, TRANSLATOR_CIRCUIT_WAIT_MAX_SECONDS
 from topics.note_format import parse_note_text
 from verify.code_blocks import iter_fenced_code_blocks, mask_fenced_code_blocks, replace_fenced_code_blocks
 from verify.rich_mdx import validate_rich_mdx_components
@@ -348,63 +350,180 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
     }, []
 
 
+_RETRY_AFTER_RE = re.compile(r"retry_after['\"]?\s*[:=]\s*['\"]?(\d+)", re.IGNORECASE)
+_CIRCUIT_OPEN_MARKERS = (
+    "provider_circuit_open",
+    "circuit breaker is open",
+    "circuit breaker open",
+)
+
+
+def _exception_text(exc: Exception) -> str:
+    """Collect useful HTTP error details without depending on one SDK exception class."""
+    parts = [str(exc)]
+    response = getattr(exc, "response", None)
+    if response is not None:
+        try:
+            payload = response.json()
+        except Exception:
+            payload = None
+        if payload is not None:
+            parts.append(str(payload))
+        body = getattr(response, "text", "")
+        if body:
+            parts.append(str(body))
+        status = getattr(response, "status_code", None)
+        if status is not None:
+            parts.append(f"HTTP {status}")
+    return " ".join(parts)
+
+
+def provider_circuit_open_info(exc: Exception) -> dict | None:
+    """Return circuit-breaker metadata, including OmniRoute retry_after when present."""
+    detail = _exception_text(exc)
+    lowered = detail.casefold()
+    if not any(marker in lowered for marker in _CIRCUIT_OPEN_MARKERS):
+        return None
+    match = _RETRY_AFTER_RE.search(detail)
+    retry_after = int(match.group(1)) if match else None
+    return {
+        "code": "provider_circuit_open",
+        "retry_after_seconds": retry_after,
+        "message": detail[:800],
+    }
+
+
 def translate_note(
     spec, ko: dict, *, diagnostics: list[dict] | None = None
 ) -> dict | None:
-    """Translate a Korean note and optionally collect per-attempt validation diagnostics."""
-    agent = build_translator_agent()
+    """Translate with fallbacks and one bounded Retry-After wait for the final route."""
+    if diagnostics is None:
+        diagnostics = []
     flexible = bool(spec.flexible_sections)
     base = _flexible_translation_prompt(spec, ko) if flexible else _fixed_translation_prompt(spec, ko)
-    prompt = base
+    routes = [("primary", build_translator_agent())]
+    routes.extend(
+        (f"fallback_{index}", build_translator_agent(llm_override=llm))
+        for index, llm in enumerate(llm_translator_fallbacks, 1)
+    )
 
-    for attempt in range(1, MAX_ATTEMPTS + 1):
-        try:
-            task = Task(
-                description=prompt,
-                expected_output="English note in the requested Markdown format",
-                agent=agent,
-            )
-            Crew(agents=[agent], tasks=[task], process=Process.sequential, verbose=True).kickoff()
-            raw = str(task.output.raw)
-        except Exception as exc:
-            issues = [f"번역 모델 호출 오류: {type(exc).__name__}: {str(exc)[:400]}"]
-            if diagnostics is not None:
-                diagnostics.append({"attempt": attempt, "passed": False, "issues": issues})
-            print(f"[번역 {attempt}/{MAX_ATTEMPTS}] 오류: {issues}")
-            prompt = (
-                base + "\\n\\n--- PREVIOUS TRANSLATION FAILED VALIDATION ---\\n"
-                + "\\n".join(f"- {issue}" for issue in issues)
-                + "\\nRetry the translation while preserving the original meaning and structure."
-            )
-            continue
-
-        if flexible:
-            translated, issues = _translate_flexible_result(spec, ko, raw)
-            if translated:
+    for route_index, (route_name, agent) in enumerate(routes):
+        prompt = base
+        waited_for_circuit = False
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            try:
+                task = Task(
+                    description=prompt,
+                    expected_output="English note in the requested Markdown format",
+                    agent=agent,
+                )
+                Crew(agents=[agent], tasks=[task], process=Process.sequential, verbose=True).kickoff()
+                raw = str(task.output.raw)
+            except Exception as exc:
+                circuit_info = provider_circuit_open_info(exc)
+                issues = [f"번역 모델 호출 오류: {type(exc).__name__}: {str(exc)[:400]}"]
+                item = {
+                    "route": route_name,
+                    "attempt": attempt,
+                    "passed": False,
+                    "issues": issues,
+                    "error_type": type(exc).__name__,
+                }
+                if circuit_info:
+                    item.update(circuit_info)
+                    item["fallback_triggered"] = True
                 if diagnostics is not None:
-                    diagnostics.append({"attempt": attempt, "passed": True, "issues": []})
-                return translated
-        else:
-            en = parse_note_text(raw, list(spec.section_names_en))
-            issues = _fixed_translation_issues(spec, ko, en)
-            if not issues:
-                for ko_name, en_name in zip(spec.section_names, spec.section_names_en):
-                    en["sections"][en_name] = restore_code_blocks(
-                        en["sections"][en_name], ko["sections"].get(ko_name, "")
+                    diagnostics.append(item)
+                print(f"[번역 {route_name} {attempt}/{MAX_ATTEMPTS}] 오류: {issues}")
+
+                if circuit_info:
+                    wait = circuit_info.get("retry_after_seconds")
+                    wait_text = f"{wait}초 후 재시도 가능" if wait is not None else "재시도 가능 시점 미확인"
+                    has_next_route = route_index < len(routes) - 1
+                    if has_next_route:
+                        print(f"[번역 공급자] 회로 차단 감지 — 같은 공급자 재호출을 중단하고 대체 모델로 전환합니다. ({wait_text})")
+                        break
+                    can_wait = (
+                        isinstance(wait, int)
+                        and 0 <= wait <= TRANSLATOR_CIRCUIT_WAIT_MAX_SECONDS
+                        and not waited_for_circuit
                     )
-                if diagnostics is not None:
-                    diagnostics.append({"attempt": attempt, "passed": True, "issues": []})
-                return en
+                    if can_wait:
+                        print(f"[번역 공급자] 마지막 경로가 회로 차단 상태입니다. Retry-After에 따라 {wait}초 대기한 뒤 한 번 재시도합니다.")
+                        time.sleep(wait)
+                        waited_for_circuit = True
+                        prompt = base
+                        continue
+                    print(f"[번역 공급자] 회로 차단 상태입니다. 이 경로를 더 호출하지 않고 다음 실행으로 넘깁니다. ({wait_text})")
+                    break
 
-        if diagnostics is not None:
-            diagnostics.append({"attempt": attempt, "passed": False, "issues": list(issues)})
-        print(f"[번역 {attempt}/{MAX_ATTEMPTS}] 지적: {issues}")
-        prompt = (
-            base + "\n\n--- PREVIOUS TRANSLATION FAILED VALIDATION ---\n"
-            + "\n".join(f"- {issue}" for issue in issues)
-            + "\nCorrect every issue while preserving the original meaning and section order. "
-            + "Do not merely restate the previous translation: restore omitted MDX blocks and Markdown **bold** markers explicitly. "
-            + "Before returning, check that the English body has a titled Callout, a second visual component family, at least two major visual blocks, and at least two separate bold spans."
-        )
+                prompt = (
+                    base + "\n\n--- PREVIOUS TRANSLATION FAILED ---\n"
+                    + "\n".join(f"- {issue}" for issue in issues)
+                    + "\nRetry the translation while preserving the original meaning and structure."
+                )
+                continue
 
+            if flexible:
+                translated, issues = _translate_flexible_result(spec, ko, raw)
+                if translated:
+                    if diagnostics is not None:
+                        diagnostics.append({
+                            "route": route_name,
+                            "attempt": attempt,
+                            "passed": True,
+                            "issues": [],
+                        })
+                    return translated
+            else:
+                en = parse_note_text(raw, list(spec.section_names_en))
+                issues = _fixed_translation_issues(spec, ko, en)
+                if not issues:
+                    for ko_name, en_name in zip(spec.section_names, spec.section_names_en):
+                        en["sections"][en_name] = restore_code_blocks(
+                            en["sections"][en_name], ko["sections"].get(ko_name, "")
+                        )
+                    if diagnostics is not None:
+                        diagnostics.append({
+                            "route": route_name,
+                            "attempt": attempt,
+                            "passed": True,
+                            "issues": [],
+                        })
+                    return en
+
+            if diagnostics is not None:
+                diagnostics.append({
+                    "route": route_name,
+                    "attempt": attempt,
+                    "passed": False,
+                    "issues": list(issues),
+                })
+            print(f"[번역 {route_name} {attempt}/{MAX_ATTEMPTS}] 지적: {issues}")
+            prompt = (
+                base + "\n\n--- PREVIOUS TRANSLATION FAILED VALIDATION ---\n"
+                + "\n".join(f"- {issue}" for issue in issues)
+                + "\nCorrect every issue while preserving the original meaning and section order. "
+                + "Do not merely restate the previous translation: restore omitted MDX blocks and Markdown **bold** markers explicitly. "
+                + "Before returning, check that the English body has a titled Callout, a second visual component family, at least two major visual blocks, and at least two separate bold spans."
+            )
+
+    circuit_open = [
+        item for item in diagnostics
+        if item.get("code") == "provider_circuit_open"
+    ]
+    if circuit_open:
+        retry_values = [
+            item.get("retry_after_seconds")
+            for item in circuit_open
+            if isinstance(item.get("retry_after_seconds"), int)
+        ]
+        diagnostics.append({
+                "passed": False,
+                "deferred": True,
+                "reason": "모든 사용 가능한 번역 모델 경로가 회로 차단 상태이거나 일시적으로 사용할 수 없습니다.",
+                "retry_after_seconds": min(retry_values) if retry_values else None,
+            })
+        print("[번역] 사용 가능한 모델이 일시적으로 차단되어 이번 실행을 보류합니다. 다음 자동 실행에서 다시 시도합니다.")
     return None
+

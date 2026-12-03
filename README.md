@@ -173,6 +173,11 @@ uv run engine.py --topic paper-review --count 3
 - 예시: `"en_posts_dir": "src/app/[locale]/blog/posts/en"`. 영어판이 필요 없는 대상은 `"en_posts_dir": ""`로 설정하세요.
 - 필수 영문 번역이 실패하면 한국어 초안과 진단 로그는 남지만, 이중언어 발행을 요구하는 대상이 하나라도 있으면 전체 발행을 보류합니다. 영문 MDX가 준비된 뒤 다시 발행해야 합니다.
 
+- 번역 API가 `provider_circuit_open` 또는 회로 차단 상태를 반환하면 같은 공급자에 3회 연속 요청하지 않습니다. 대체 모델이 설정되어 있으면 즉시 전환하고, 마지막 모델 경로에서는 `retry_after`가 `TRANSLATOR_CIRCUIT_WAIT_MAX_SECONDS`(기본 300초) 이내일 때만 해당 시간만큼 기다린 후 한 번 재시도합니다.
+- 재시도해도 번역 모델을 사용할 수 없으면 메타데이터에 `retry_deferred`와 `retry_after_seconds`를 기록합니다. 이 글은 미완료 상태로 남으며 다음 백로그 실행에서 다시 시도합니다.
+- 대체 모델은 OmniRoute의 `GET /v1/models`에서 확인한 서로 다른 공급자의 모델 ID를 `.env`의 `OMNIROUTE_MODEL_TRANSLATOR_FALLBACKS`에 쉼표 또는 세미콜론으로 입력합니다. `OMNIROUTE_MODEL_TRANSLATOR`를 비워두면 기존 Writer 모델을 번역 주 모델로 계속 사용합니다.
+- 예시: `OMNIROUTE_MODEL_TRANSLATOR_FALLBACKS=provider-a/model-id;provider-b/model-id`. 실제 사용 가능한 ID로 바꿔야 합니다.
+
 ## 품질과 실패 처리
 
 파이프라인은 결과물의 구조를 검사하고, 형식이 잘못되었거나 필수 요소가 빠진 경우 재작성을 시도합니다. 재시도 횟수와 모델 설정은 환경 변수로 조정할 수 있습니다. 최종 검사를 통과하지 못한 결과는 자동 발행 대상에서 제외하고 로그를 통해 원인을 확인할 수 있도록 합니다.

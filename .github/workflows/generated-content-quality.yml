@@ -63,3 +63,4 @@ jobs:
           uv run python tests/test_engine_status_menu.py
           uv run python tests/test_backlog.py
           uv run python tests/test_scheduler.py
+          uv run python tests/test_translation_provider_fallback.py

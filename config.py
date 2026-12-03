@@ -8,6 +8,7 @@
 """
 
 import os
+import re
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -63,6 +64,16 @@ SCOUT_MODEL = _role_model("OMNIROUTE_MODEL_SCOUT", "auto")
 WRITER_MODEL = _role_model("OMNIROUTE_MODEL_WRITER", "auto/quality")
 VERIFIER_MODEL = _role_model("OMNIROUTE_MODEL_VERIFIER", "auto/quality")
 REPAIRER_MODEL = _role_model("OMNIROUTE_MODEL_REPAIRER", VERIFIER_MODEL)
+TRANSLATOR_MODEL = _role_model("OMNIROUTE_MODEL_TRANSLATOR", WRITER_MODEL)
+_TRANSLATOR_FALLBACKS_RAW = os.getenv("OMNIROUTE_MODEL_TRANSLATOR_FALLBACKS", "")
+TRANSLATOR_FALLBACK_MODELS = tuple(dict.fromkeys(
+    item.strip()
+    for item in re.split(r"[,;\n]", _TRANSLATOR_FALLBACKS_RAW)
+    if item.strip() and item.strip() != TRANSLATOR_MODEL
+))
+TRANSLATOR_CIRCUIT_WAIT_MAX_SECONDS = max(
+    0, int(os.getenv("TRANSLATOR_CIRCUIT_WAIT_MAX_SECONDS", "300"))
+)
 CLOUD_REPAIR_ENABLED = os.getenv("CLOUD_REPAIR_ENABLED", "false").strip().lower() in ("1", "true", "yes")
 
 # Thinking mode consumes part of max_tokens, so Scout needs room for both analysis and its selected title.
@@ -98,8 +109,13 @@ llm_writer = _omni_llm(
     presence_penalty=WRITER_PRESENCE_PENALTY,
     max_tokens=WRITER_MAX_TOKENS,
 )
-# English translation uses the writer model with a lower temperature; it is only called when an English target is configured.
-llm_translator = _omni_llm(WRITER_MODEL, temperature=0.2, max_tokens=WRITER_MAX_TOKENS)
+# Translation uses its own optional model route and can fall back to explicitly configured
+# OmniRoute model IDs when a provider circuit breaker is open.
+llm_translator = _omni_llm(TRANSLATOR_MODEL, temperature=0.2, max_tokens=WRITER_MAX_TOKENS)
+llm_translator_fallbacks = tuple(
+    _omni_llm(model, temperature=0.2, max_tokens=WRITER_MAX_TOKENS)
+    for model in TRANSLATOR_FALLBACK_MODELS
+)
 # More room prevents a thinking model from truncating structured review JSON after spending tokens on reasoning.
 llm_verifier = _omni_llm(VERIFIER_MODEL, temperature=0.0, max_tokens=VERIFIER_MAX_TOKENS)
 REPAIRER_MAX_TOKENS = max(2048, int(os.getenv("OMNIROUTE_REPAIRER_MAX_TOKENS", "6000")))
