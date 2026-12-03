@@ -217,6 +217,7 @@ def _publish_to_repo(
     content_type: str,
     image_files: list | None,
     category: str,
+    overwrite_existing: bool = True,
 ) -> dict:
     name = target["name"]
     repo_path = target["repo_path"]
@@ -244,7 +245,6 @@ def _publish_to_repo(
         result["message"] = f"{name}: 생성된 MDX 파일을 찾을 수 없습니다: {note_path}"
         return result
 
-    # An English-enabled target is a bilingual destination, not an optional fallback.
     en_posts_dir = target.get("en_posts_dir")
     en_note_path = note_path.parent / "en" / note_path.name
     if en_posts_dir and not en_note_path.is_file():
@@ -279,16 +279,6 @@ def _publish_to_repo(
         if target["category_subdirs"]:
             posts_dir = posts_dir / category
         dest_path = repo_path / posts_dir / note_path.name
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-
-        stage = "MDX 파일 복사"
-        note_content = note_path.read_text(encoding="utf-8")
-        note_content, _ = normalize_mdx_text(note_content)
-        image_url_prefix = target["image_url_prefix"]
-        if image_url_prefix != "/blogs":
-            note_content = note_content.replace("/blogs/", image_url_prefix + "/")
-        dest_path.write_text(note_content, encoding="utf-8", newline="\n")
-
         en_dest_path = None
         if en_posts_dir:
             en_dest_path = _english_post_destination(
@@ -298,15 +288,50 @@ def _publish_to_repo(
                 bool(target["category_subdirs"]),
                 note_path.name,
             )
-            en_dest_path.parent.mkdir(parents=True, exist_ok=True)
+
+        image_url_prefix = target["image_url_prefix"]
+        note_content = note_path.read_text(encoding="utf-8")
+        note_content, _ = normalize_mdx_text(note_content)
+        if image_url_prefix != "/blogs":
+            note_content = note_content.replace("/blogs/", image_url_prefix + "/")
+
+        en_content = None
+        if en_dest_path is not None:
             en_content = en_note_path.read_text(encoding="utf-8")
             en_content, _ = normalize_mdx_text(en_content)
             if image_url_prefix != "/blogs":
                 en_content = en_content.replace("/blogs/", image_url_prefix + "/")
-            en_dest_path.write_text(en_content, encoding="utf-8", newline="\n")
-        stage = "이미지 복사"
+
+        # Prepare every destination first. This prevents a conflict in the English
+        # file or an image from leaving only part of a bilingual post overwritten.
+        pending_text: list[tuple[Path, str]] = []
+        pending_bytes: list[tuple[Path, Path]] = []
+
+        def queue_text(destination: Path, content: str, language: str) -> None:
+            if destination.exists():
+                try:
+                    existing = destination.read_text(encoding="utf-8")
+                    existing, _ = normalize_mdx_text(existing)
+                except (OSError, UnicodeError) as exc:
+                    raise PublishError(
+                        f"{name}: 기존 {language} 게시글을 읽지 못했습니다: {destination} ({exc})",
+                        stage="기존 게시글 충돌 확인",
+                    ) from exc
+                if existing.strip() == content.strip():
+                    return
+                if not overwrite_existing:
+                    raise PublishError(
+                        f"{name}: 같은 경로에 다른 내용의 {language} 게시글이 이미 있습니다. "
+                        f"기존 파일은 덮어쓰지 않았습니다: {destination.relative_to(repo_path)}",
+                        stage="기존 게시글 충돌 확인",
+                    )
+            pending_text.append((destination, content))
+
+        queue_text(dest_path, note_content, "한국어")
+        if en_dest_path is not None and en_content is not None:
+            queue_text(en_dest_path, en_content, "영문")
+
         images_dir = _safe_relative(target["images_dir"])
-        copied_images = []
         for image in image_files or []:
             src = Path(image.get("local_path", ""))
             if not src.is_file():
@@ -315,20 +340,56 @@ def _publish_to_repo(
             if not filename or filename in (".", ".."):
                 continue
             image_dest = repo_path / images_dir / filename
-            image_dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, image_dest)
-            copied_images.append(image_dest)
+            if image_dest.exists():
+                try:
+                    identical = image_dest.read_bytes() == src.read_bytes()
+                except OSError as exc:
+                    raise PublishError(
+                        f"{name}: 기존 이미지 파일을 비교하지 못했습니다: {image_dest} ({exc})",
+                        stage="기존 이미지 충돌 확인",
+                    ) from exc
+                if identical:
+                    continue
+                if not overwrite_existing:
+                    raise PublishError(
+                        f"{name}: 같은 이름의 다른 이미지가 이미 있습니다. 기존 파일은 덮어쓰지 않았습니다: "
+                        f"{image_dest.relative_to(repo_path)}",
+                        stage="기존 이미지 충돌 확인",
+                    )
+            pending_bytes.append((image_dest, src))
 
-        staged_paths = [
-            dest_path.relative_to(repo_path),
-            *[p.relative_to(repo_path) for p in copied_images],
-        ]
-        if en_dest_path is not None:
-            staged_paths.append(en_dest_path.relative_to(repo_path))
+        # Only now modify the target working tree.
+        stage = "게시글/이미지 파일 반영"
+        changed_paths = []
+        for destination, content in pending_text:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(content, encoding="utf-8", newline="\n")
+            changed_paths.append(destination.relative_to(repo_path))
+        for destination, source in pending_bytes:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
+            changed_paths.append(destination.relative_to(repo_path))
+
+        if not changed_paths:
+            if AUTO_PUSH:
+                # A prior run may have committed locally but failed during push.
+                # Push even when the worktree is identical so that such a commit
+                # is not silently treated as already published.
+                stage = "Git push (기존 커밋 동기화)"
+                _run_git(repo_path, "push", "origin", branch, stage=stage)
+                result["ok"] = True
+                result["pushed"] = True
+                result["stage"] = stage
+                result["message"] = f"{name}: 동일한 게시글을 확인했고 원격 브랜치 동기화를 완료했습니다."
+            else:
+                result["ok"] = True
+                result["stage"] = "동일 게시글 확인"
+                result["message"] = f"{name}: 한국어/영문 게시글과 이미지가 동일해 변경 없이 건너뛰었습니다."
+            return result
 
         stage = "Git staging"
         _run_git(
-            repo_path, "add", "--", *[str(p) for p in staged_paths], stage=stage
+            repo_path, "add", "--", *[str(path) for path in changed_paths], stage=stage
         )
         staged = _run_git(
             repo_path, "diff", "--cached", "--name-only", stage="staging 결과 확인"
@@ -379,13 +440,13 @@ def _publish_to_repo(
         )
         return result
 
-
 def publish_note(
     note_path: Path,
     *,
     title: str,
     content_type: str,
     image_files: list | None = None,
+    overwrite_existing: bool = True,
 ) -> dict:
     """Publish the same generated note to every configured target independently."""
     category = {
@@ -412,6 +473,7 @@ def publish_note(
             content_type=content_type,
             image_files=image_files,
             category=category,
+            overwrite_existing=overwrite_existing,
         )
         for target in PUBLISH_TARGETS
     ]

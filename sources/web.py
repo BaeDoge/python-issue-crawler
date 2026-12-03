@@ -458,3 +458,69 @@ def github_issue_comments_detail(issue_link: str, limit: int = 5, max_chars: int
     combined_text = "\n---\n".join(b[:400] for b in bodies)
     first_author = (data[0].get("user") or {}).get("login") if data else None
     return {"text": combined_text[:max_chars], "raw_body": combined_raw, "author": first_author}
+
+def fetch_existing_troubleshooting_candidate(link: str) -> dict | None:
+    """Re-fetch the original Stack Overflow question or GitHub issue for draft maintenance."""
+    value = str(link or "").strip()
+    so_match = re.search(r"stackoverflow\.com/questions/(\d+)", value, re.I)
+    if so_match:
+        question_id = so_match.group(1)
+        url = (
+            f"https://api.stackexchange.com/2.3/questions/{question_id}"
+            "?site=stackoverflow&filter=withbody"
+        )
+        items = _stackexchange_get(url)
+        if not items:
+            return None
+        item = items[0]
+        raw_body = item.get("body") or ""
+        body = _strip_html(raw_body)
+        title = _unescape(item.get("title") or "")
+        if not title or not body.strip():
+            return None
+        owner = (item.get("owner") or {}).get("display_name")
+        return {
+            "source": "StackOverflow",
+            "title": title,
+            "link": item.get("link") or value,
+            "body_excerpt": body[:6000],
+            "raw_body": raw_body,
+            "author": _unescape(owner),
+            "meta": (
+                f"score={item.get('score', 0)}; answers={item.get('answer_count', 0)}; "
+                f"tags={', '.join(item.get('tags') or [])}"
+            ),
+        }
+
+    gh_match = re.search(r"github\.com/([^/]+)/([^/]+)/issues/(\d+)", value, re.I)
+    if gh_match:
+        owner, repository, number = gh_match.groups()
+        api_url = (
+            f"https://api.github.com/repos/{owner}/{repository}/issues/{number}"
+        )
+        item = _get_json(api_url, headers=_github_headers(), timeout=20)
+        if not isinstance(item, dict) or item.get("message") or item.get("pull_request"):
+            return None
+        raw_body = str(item.get("body") or "")
+        title = _unescape(item.get("title") or "")
+        if not title or not raw_body.strip():
+            return None
+        labels = [
+            str(label.get("name") or "")
+            for label in item.get("labels", [])
+            if isinstance(label, dict) and label.get("name")
+        ]
+        return {
+            "source": "GitHub",
+            "title": title,
+            "link": item.get("html_url") or value,
+            "body_excerpt": raw_body[:6000],
+            "raw_body": raw_body,
+            "author": (item.get("user") or {}).get("login"),
+            "meta": (
+                f"repository={owner}/{repository}; state={item.get('state', 'unknown')}; "
+                f"labels={', '.join(labels)}"
+            ),
+        }
+    return None
+

@@ -61,3 +61,5 @@ jobs:
           uv run python tests/test_status_report.py
           uv run python tests/test_cleanup_manager.py
           uv run python tests/test_engine_status_menu.py
+          uv run python tests/test_backlog.py
+          uv run python tests/test_scheduler.py

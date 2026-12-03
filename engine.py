@@ -63,6 +63,14 @@ def _parse_args():
                         help="로컬 실패/중복/검수 미통과 초안 정리 및 복구 메뉴 실행")
     parser.add_argument("--cleanup-preview", action="store_true",
                         help="로컬 정리 후보만 확인하고 파일은 이동하지 않음")
+    parser.add_argument("--translate-pending", action="store_true",
+                        help="검수 통과 초안 중 영문 MDX 누락/실패분만 다시 번역 (발행하지 않음)")
+    parser.add_argument("--publish-backlog", action="store_true",
+                        help="기존 미발행 초안을 원문 기반으로 재검수/수정하고 통과한 글 자동 발행")
+    parser.add_argument("--maintenance", action="store_true",
+                        help="기존 초안 재검수/영문 번역/자동 발행을 모두 수행")
+    parser.add_argument("--backlog-limit", type=int, default=None,
+                        help="한 번에 처리할 누적 초안 수 (기본: BACKLOG_MAX_PER_RUN 환경변수 또는 8)")
     return parser.parse_args()
 
 
@@ -76,6 +84,9 @@ def _resolve_via_inquirer() -> str:
             "게시글 상태 점검 (status)",
             "게시글 상태 점검 + 원격 새로고침 (status-refresh)",
             "로컬 게시글 파일 정리/복구 (cleanup)",
+            "영문 번역 누락분만 재처리 (translate-pending)",
+            "기존 초안 재검수 및 자동 발행 (publish-backlog)",
+            "누적 초안 전체 자동 정비 (maintenance)",
         ]
     )
     choice = inquirer.list_input("어떤 작업을 할까요?", choices=choices)
@@ -239,6 +250,13 @@ def run_status_report(*, refresh_remote: bool = False, json_destination=None) ->
     return report
 
 
+
+def run_backlog_maintenance(*, mode: str = "all", limit: int | None = None) -> dict:
+    from backlog import run_backlog_maintenance as run_manager
+
+    return run_manager(mode=mode, limit=limit, refresh_remotes=True)
+
+
 def run_cleanup_manager(*, preview_only: bool = False) -> dict:
     from cleanup_manager import run_cleanup_manager as run_manager
 
@@ -247,6 +265,17 @@ def run_cleanup_manager(*, preview_only: bool = False) -> dict:
 
 def main():
     args = _parse_args()
+
+    if args.backlog_limit is not None and args.backlog_limit < 1:
+        raise SystemExit("--backlog-limit은 1 이상의 정수여야 합니다.")
+
+    if args.translate_pending:
+        run_backlog_maintenance(mode="translate", limit=args.backlog_limit)
+        return
+
+    if args.publish_backlog or args.maintenance:
+        run_backlog_maintenance(mode="all", limit=args.backlog_limit)
+        return
 
     if args.cleanup or args.cleanup_preview:
         run_cleanup_manager(preview_only=args.cleanup_preview)
@@ -298,6 +327,12 @@ def main():
         return
     if topic_key == "cleanup":
         run_cleanup_manager()
+        return
+    if topic_key == "translate-pending":
+        run_backlog_maintenance(mode="translate", limit=args.backlog_limit)
+        return
+    if topic_key in {"publish-backlog", "maintenance"}:
+        run_backlog_maintenance(mode="all", limit=args.backlog_limit)
         return
 
     if not args.no_publish and not PUBLISH_TARGETS:
