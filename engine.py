@@ -55,7 +55,7 @@ def _parse_args():
     parser.add_argument("--status", action="store_true",
                         help="로컬 초안, PUBLISH_TARGETS 게시글, 중복 소재 및 이력 Git 추적 상태를 점검")
     parser.add_argument("--status-refresh", action="store_true",
-                        help="상태 점검 전에 각 PUBLISH_TARGETS의 origin/<branch>를 fetch (작업 트리/브랜치는 변경하지 않음)")
+                        help="원격 저장소의 최신 origin/<branch>를 가져온 뒤 게시 상태 비교 (원격 변경이 없으면 결과는 동일)")
     parser.add_argument("--status-json", nargs="?", const="",
                         metavar="PATH",
                         help="상태 점검 상세 JSON을 추가 저장 (경로 생략 시 output_files/reports/content_status_latest.json)")
@@ -65,36 +65,107 @@ def _parse_args():
                         help="로컬 정리 후보만 확인하고 파일은 이동하지 않음")
     parser.add_argument("--translate-pending", action="store_true",
                         help="검수 통과 초안 중 영문 MDX 누락/실패분만 다시 번역 (발행하지 않음)")
+    parser.add_argument("--publish-ready", action="store_true",
+                        help="이미 한국어 검수를 통과하고 최신 영문 번역까지 준비된 초안만 재검수 없이 발행")
     parser.add_argument("--publish-backlog", action="store_true",
-                        help="기존 미발행 초안을 원문 기반으로 재검수/수정하고 통과한 글 자동 발행")
+                        help="--maintenance의 이전 이름과 호환되는 별칭 (누적 초안 재검수/번역/발행)")
     parser.add_argument("--maintenance", action="store_true",
-                        help="기존 초안 재검수/영문 번역/자동 발행을 모두 수행")
+                        help="누적 미발행 초안을 원문 기반으로 재검수/수정하고 필요한 영문 번역 후 자동 발행")
     parser.add_argument("--backlog-limit", type=int, default=None,
                         help="한 번에 처리할 누적 초안 수 (기본: BACKLOG_MAX_PER_RUN 환경변수 또는 8)")
     return parser.parse_args()
 
 
 def _resolve_via_inquirer() -> str:
+    """Show a small task-oriented menu, then reveal details only within a category."""
     import inquirer
-    choices = (
-        [f"{label} ({key})" for key, label in topic_choices()]
-        + [
-            "트러블슈팅 + 알고리즘 (both)",
-            "전체 주제 (all)",
-            "게시글 상태 점검 (status)",
-            "게시글 상태 점검 + 원격 새로고침 (status-refresh)",
-            "로컬 게시글 파일 정리/복구 (cleanup)",
-            "영문 번역 누락분만 재처리 (translate-pending)",
-            "기존 초안 재검수 및 자동 발행 (publish-backlog)",
-            "누적 초안 전체 자동 정비 (maintenance)",
-        ]
-    )
-    choice = inquirer.list_input("어떤 작업을 할까요?", choices=choices)
-    if choice.startswith("트러블슈팅 + 알고리즘"):
-        return "both"
-    if choice.startswith("전체 주제"):
-        return "all"
-    return choice.split("(")[-1].rstrip(")")
+
+    topic_labels = {f"{label} ({key})": key for key, label in topic_choices()}
+
+    while True:
+        category = inquirer.list_input(
+            "어떤 작업을 할까요?",
+            choices=[
+                "신규 게시글 작성",
+                "기존 초안 번역/발행 관리",
+                "게시 현황 확인",
+                "로컬 초안 정리/복구",
+                "연결 및 모델 진단",
+                "검수 완료 초안 직접 발행",
+                "종료",
+            ],
+        )
+
+        if category == "종료":
+            return "exit"
+
+        if category == "신규 게시글 작성":
+            choice = inquirer.list_input(
+                "작성할 게시글 유형을 선택하세요.",
+                choices=[
+                    *topic_labels.keys(),
+                    "트러블슈팅 + 알고리즘 (both)",
+                    "전체 주제 한 편씩 (all)",
+                    "이전 메뉴",
+                ],
+            )
+            if choice == "이전 메뉴":
+                continue
+            if choice.startswith("트러블슈팅 + 알고리즘"):
+                return "both"
+            if choice.startswith("전체 주제"):
+                return "all"
+            return topic_labels[choice]
+
+        if category == "기존 초안 번역/발행 관리":
+            choice = inquirer.list_input(
+                "기존에 생성된 로컬 초안에 어떤 작업을 할까요?",
+                choices=[
+                    "영문 번역만 처리 (발행하지 않음)",
+                    "번역 완료 + 한국어 검수 통과 글만 발행 (재검수 없음)",
+                    "누적 미발행 초안 전체 정비 (재검수 + 필요한 번역 + 발행)",
+                    "이전 메뉴",
+                ],
+            )
+            if choice == "이전 메뉴":
+                continue
+            if choice.startswith("영문 번역만"):
+                return "translate-pending"
+            if choice.startswith("번역 완료"):
+                return "publish-ready"
+            return "maintenance"
+
+        if category == "게시 현황 확인":
+            choice = inquirer.list_input(
+                "원격 저장소 기준으로 게시 상태를 어떻게 확인할까요?",
+                choices=[
+                    "마지막으로 가져온 원격 정보로 빠르게 확인",
+                    "원격 최신 정보 fetch 후 확인 (변경이 없으면 결과 동일)",
+                    "이전 메뉴",
+                ],
+            )
+            if choice == "이전 메뉴":
+                continue
+            return "status-refresh" if choice.startswith("원격 최신 정보") else "status"
+
+        if category == "로컬 초안 정리/복구":
+            return "cleanup"
+
+        if category == "연결 및 모델 진단":
+            choice = inquirer.list_input(
+                "어떤 진단을 실행할까요?",
+                choices=[
+                    "자료 수집 소스 + LLM 연결 전체 진단",
+                    "LLM 모델 호출만 테스트",
+                    "이전 메뉴",
+                ],
+            )
+            if choice == "이전 메뉴":
+                continue
+            return "llm-diagnose" if choice.startswith("LLM 모델") else "diagnose"
+
+        if category == "검수 완료 초안 직접 발행":
+            return "manual-publish"
 
 
 
@@ -236,6 +307,11 @@ def run_status_report(*, refresh_remote: bool = False, json_destination=None) ->
         write_status_json,
     )
 
+    if refresh_remote:
+        print(
+            "원격 새로고침은 각 게시 대상 저장소에서 origin/<branch>의 최신 정보를 가져오는 작업입니다. "
+            "원격에 새 커밋이 없으면 게시 현황 결과는 이전과 동일합니다. 작업 중인 파일이나 브랜치는 변경하지 않습니다."
+        )
     report = build_status_report(refresh_remote=refresh_remote)
     files = write_status_files(report)
     print_status_report(report)
@@ -271,6 +347,10 @@ def main():
 
     if args.translate_pending:
         run_backlog_maintenance(mode="translate", limit=args.backlog_limit)
+        return
+
+    if args.publish_ready:
+        run_backlog_maintenance(mode="publish", limit=args.backlog_limit)
         return
 
     if args.publish_backlog or args.maintenance:
@@ -322,6 +402,8 @@ def main():
             sys.exit(1)
         topic_key = _resolve_via_inquirer()
 
+    if topic_key == "exit":
+        return
     if topic_key in {"status", "status-refresh"}:
         run_status_report(refresh_remote=(topic_key == "status-refresh"))
         return
@@ -331,8 +413,30 @@ def main():
     if topic_key == "translate-pending":
         run_backlog_maintenance(mode="translate", limit=args.backlog_limit)
         return
+    if topic_key == "publish-ready":
+        run_backlog_maintenance(mode="publish", limit=args.backlog_limit)
+        return
     if topic_key in {"publish-backlog", "maintenance"}:
         run_backlog_maintenance(mode="all", limit=args.backlog_limit)
+        return
+    if topic_key == "manual-publish":
+        mdx_path = input("발행할 한국어 MDX 초안 경로를 입력하세요: ").strip().strip('"')
+        if not mdx_path:
+            print("경로가 입력되지 않아 발행을 취소했습니다.")
+            return
+        publish_draft(mdx_path)
+        return
+    if topic_key == "diagnose":
+        from diagnose import run_diagnose
+        from llm_diagnostics import run_llm_diagnose
+        run_diagnose()
+        if not run_llm_diagnose():
+            raise SystemExit(1)
+        return
+    if topic_key == "llm-diagnose":
+        from llm_diagnostics import run_llm_diagnose
+        if not run_llm_diagnose():
+            raise SystemExit(1)
         return
 
     if not args.no_publish and not PUBLISH_TARGETS:
