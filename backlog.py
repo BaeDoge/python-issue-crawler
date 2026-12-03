@@ -687,16 +687,35 @@ def _publish_reviewed_article(path: Path, meta: dict, spec) -> dict:
     if meta.get("review_passed") is not True:
         return {"ok": False, "reason": "한국어 검수 통과 기록이 없어 발행하지 않습니다."}
 
-    if HOLD_THIRD_PARTY and (
-        bool(meta.get("has_third_party"))
-        or bool(meta.get("image_files"))
-        or bool(meta.get("third_party"))
-    ):
-        return {
-            "ok": False,
-            "held": True,
-            "reason": "제3자 이미지/자료 사용 허가 확인이 필요한 초안입니다.",
-        }
+    if HOLD_THIRD_PARTY:
+        # Preserve the same rights gate as full maintenance. This mode skips LLM
+        # review, but it must not skip source/third-party permission checks.
+        context = _refresh_context(spec.key, meta, spec)
+        evidence_text = str(context.get("review_context") or context.get("context_text") or "").strip()
+        if len(evidence_text) < 200:
+            return {
+                "ok": False,
+                "held": True,
+                "reason": "원문 근거/권리 상태를 다시 확인할 수 없어 자동 발행을 보류합니다. 전체 초안 정비 또는 수동 확인이 필요합니다.",
+            }
+        if context.get("snapshot_used"):
+            return {
+                "ok": False,
+                "held": True,
+                "reason": "저장된 검수 근거만 확인되어 제3자 자료의 최신 권리 상태를 확인할 수 없습니다. 전체 초안 정비 또는 수동 확인이 필요합니다.",
+            }
+        if (
+            bool(meta.get("has_third_party"))
+            or bool(meta.get("image_files"))
+            or bool(meta.get("third_party"))
+            or bool(context.get("third_party"))
+            or bool(context.get("images"))
+        ):
+            return {
+                "ok": False,
+                "held": True,
+                "reason": "제3자 이미지/자료 사용 허가 확인이 필요한 초안입니다.",
+            }
 
     if _translation_required() and not _translation_is_ready(path, meta):
         return {
