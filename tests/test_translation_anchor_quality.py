@@ -85,6 +85,10 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertIn("Translate human-readable string attribute values", prompt)
         self.assertIn("Preserve non-linguistic enum and technical values", prompt)
         self.assertIn("Never leave Korean UI text in these attributes", prompt)
+        self.assertIn("Preserve every Markdown bold-emphasis span", prompt)
+        self.assertIn("at least two separate bold spans", prompt)
+        self.assertIn("at least one additional visual component family", prompt)
+        self.assertIn("Never flatten them into plain paragraphs", prompt)
 
     def test_translation_collects_diagnostics_after_all_attempts_fail(self):
         spec = SimpleNamespace(
