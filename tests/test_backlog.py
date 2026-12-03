@@ -72,7 +72,10 @@ class BacklogParsingTests(unittest.TestCase):
             "content_type": "troubleshooting",
             "title": "Already translated",
             "review_passed": True,
-            "english_translation": {"status": "ready"},
+            "english_translation": {
+                "status": "ready",
+                "source_mtime_ns": ready.stat().st_mtime_ns,
+            },
         }), encoding="utf-8")
         (topic_dir / "en").mkdir()
         (topic_dir / "en" / "ready.mdx").write_text("English", encoding="utf-8")
