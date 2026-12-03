@@ -340,7 +340,15 @@ def quarantine_candidates(
         suffix += 1
 
     manifest_path = session_dir / "manifest.json"
-    entries = []
+    session_dir.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "version": 1,
+        "created_at": (now or datetime.now().astimezone()).isoformat(timespec="seconds"),
+        "output_dir": str(root),
+        "entries": [],
+    }
+    # Persist a recovery journal before moving the first file.
+    _write_manifest(manifest_path, manifest)
     seen = set()
 
     for candidate in candidates:
@@ -351,16 +359,13 @@ def quarantine_candidates(
             seen.add(safe)
             relative = safe.relative_to(root)
             destination = session_dir / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
             if destination.exists():
                 continue
             try:
                 size = safe.stat().st_size
                 checksum = _sha256(safe)
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(safe), str(destination))
             except OSError as exc:
-                entries.append({
+                manifest["entries"].append({
                     "original": relative.as_posix(),
                     "quarantined": "",
                     "reason": candidate.get("reason", ""),
@@ -368,8 +373,10 @@ def quarantine_candidates(
                     "error": f"{type(exc).__name__}: {exc}",
                     "restored": False,
                 })
+                _write_manifest(manifest_path, manifest)
                 continue
-            entries.append({
+
+            entry = {
                 "original": relative.as_posix(),
                 "quarantined": destination.relative_to(root).as_posix(),
                 "reason": candidate.get("reason", ""),
@@ -377,22 +384,32 @@ def quarantine_candidates(
                 "size_bytes": size,
                 "sha256": checksum,
                 "restored": False,
-            })
+                "state": "moving",
+            }
+            manifest["entries"].append(entry)
+            _write_manifest(manifest_path, manifest)
+            try:
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(safe), str(destination))
+                entry["state"] = "quarantined"
+            except OSError as exc:
+                entry["quarantined"] = ""
+                entry["state"] = "move_failed"
+                entry["error"] = f"{type(exc).__name__}: {exc}"
+            _write_manifest(manifest_path, manifest)
 
-    if not any(item.get("quarantined") for item in entries):
+    moved = sum(
+        bool(item.get("quarantined")) and (root / item["quarantined"]).is_file()
+        for item in manifest["entries"]
+    )
+    failed = sum(bool(item.get("error")) for item in manifest["entries"])
+    if not moved:
         shutil.rmtree(session_dir, ignore_errors=True)
-        return {"moved": 0, "failed": len(entries), "session_dir": "", "manifest": ""}
+        return {"moved": 0, "failed": failed, "session_dir": "", "manifest": ""}
 
-    manifest = {
-        "version": 1,
-        "created_at": (now or datetime.now().astimezone()).isoformat(timespec="seconds"),
-        "output_dir": str(root),
-        "entries": entries,
-    }
-    _write_manifest(manifest_path, manifest)
     return {
-        "moved": sum(bool(item.get("quarantined")) for item in entries),
-        "failed": sum(bool(item.get("error")) for item in entries),
+        "moved": moved,
+        "failed": failed,
         "session_dir": str(session_dir),
         "manifest": str(manifest_path),
     }
@@ -452,8 +469,19 @@ def restore_quarantine_session(session: str | Path, *, output_dir: Path | None =
         if not isinstance(item, dict) or not item.get("quarantined") or item.get("restored"):
             continue
         stored = root / str(item["quarantined"])
-        original = root / str(item.get("original") or "")
+        original_relative = Path(str(item.get("original") or ""))
+        if (
+            original_relative.is_absolute()
+            or ".." in original_relative.parts
+            or not original_relative.parts
+            or original_relative.parts[0] == _QUARANTINE_NAME
+        ):
+            errors.append(str(item.get("original")))
+            continue
+        original = root / original_relative
         try:
+            if stored.is_symlink():
+                raise ValueError("symlink is not restorable")
             safe_stored = stored.resolve(strict=True)
             safe_stored.relative_to(quarantine_root)
             safe_original_parent = original.parent.resolve()
@@ -461,10 +489,10 @@ def restore_quarantine_session(session: str | Path, *, output_dir: Path | None =
         except (OSError, ValueError):
             errors.append(str(item.get("quarantined")))
             continue
-        if not safe_stored.is_file() or safe_stored.is_symlink():
+        if not safe_stored.is_file():
             errors.append(str(item.get("quarantined")))
             continue
-        if original.exists():
+        if original.exists() or original.is_symlink():
             conflicts.append(str(original))
             continue
         try:
