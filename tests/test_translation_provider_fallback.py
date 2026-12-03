@@ -76,15 +76,46 @@ class TranslatorProviderFallbackTests(unittest.TestCase):
         diagnostics = []
         with patch.object(translate, "build_translator_agent", return_value=PRIMARY_AGENT), \
              patch.object(translate, "llm_translator_fallbacks", []), \
+             patch.object(translate, "TRANSLATOR_CIRCUIT_WAIT_MAX_SECONDS", 300), \
+             patch.object(translate.time, "sleep") as sleep, \
              patch.object(translate, "Task", _FakeTask), \
              patch.object(translate, "Crew", _FakeCrew):
             result = translate.translate_note(self._spec(), self._ko(), diagnostics=diagnostics)
 
         self.assertIsNone(result)
-        self.assertEqual(_FakeCrew.calls, [PRIMARY_AGENT])
+        self.assertEqual(_FakeCrew.calls, [PRIMARY_AGENT, PRIMARY_AGENT])
+        sleep.assert_called_once_with(238)
         self.assertEqual(diagnostics[0]["retry_after_seconds"], 238)
+        self.assertEqual(diagnostics[1]["retry_after_seconds"], 238)
         self.assertTrue(diagnostics[-1]["deferred"])
         self.assertEqual(diagnostics[-1]["retry_after_seconds"], 238)
+
+    def test_long_retry_after_is_deferred_without_sleeping(self):
+        diagnostics = []
+
+        class LongWaitCrew:
+            def __init__(self, *, agents, tasks, **kwargs):
+                self.agent = agents[0]
+
+            def kickoff(self):
+                _FakeCrew.calls.append(self.agent)
+                raise RuntimeError(
+                    "provider_circuit_open circuit breaker is open retry_after: 900"
+                )
+
+        with patch.object(translate, "build_translator_agent", return_value=PRIMARY_AGENT), \
+             patch.object(translate, "llm_translator_fallbacks", []), \
+             patch.object(translate, "TRANSLATOR_CIRCUIT_WAIT_MAX_SECONDS", 300), \
+             patch.object(translate.time, "sleep") as sleep, \
+             patch.object(translate, "Task", _FakeTask), \
+             patch.object(translate, "Crew", LongWaitCrew):
+            result = translate.translate_note(self._spec(), self._ko(), diagnostics=diagnostics)
+
+        self.assertIsNone(result)
+        self.assertEqual(_FakeCrew.calls, [PRIMARY_AGENT])
+        sleep.assert_not_called()
+        self.assertEqual(diagnostics[-1]["retry_after_seconds"], 900)
+        self.assertTrue(diagnostics[-1]["deferred"])
 
     def test_non_circuit_errors_keep_bounded_same_route_retries(self):
         diagnostics = []

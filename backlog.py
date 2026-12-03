@@ -202,14 +202,33 @@ def _translate_article(path: Path, meta: dict, spec, data: dict | None = None) -
     diagnostics: list[dict] = []
     translated = translate_note(spec, data, diagnostics=diagnostics)
     if not translated:
+        circuit_open = [
+            item for item in diagnostics
+            if item.get("code") == "provider_circuit_open"
+        ]
+        retry_values = [
+            item.get("retry_after_seconds")
+            for item in circuit_open
+            if isinstance(item.get("retry_after_seconds"), int)
+        ]
+        deferred = bool(circuit_open)
         meta["english_translation"] = {
-            "status": "failed",
+            "status": "retry_deferred" if deferred else "failed",
             "attempts": diagnostics,
             "updated_at": _now(),
-            "reason": "영문 번역 결과가 검증을 통과하지 못했습니다.",
+            "reason": (
+                "번역 제공업체의 회로 차단 상태로 다음 실행에 재시도합니다."
+                if deferred else "영문 번역 결과가 검증을 통과하지 못했습니다."
+            ),
+            **({"retry_after_seconds": min(retry_values)} if retry_values else {}),
         }
         _write_json(path.with_suffix(".meta.json"), meta)
-        return {"ok": False, "reason": "영문 번역 검수 미통과", "diagnostics": diagnostics}
+        return {
+            "ok": False,
+            "reason": "번역 공급자 일시 차단으로 다음 실행에 재시도" if deferred else "영문 번역 검수 미통과",
+            "diagnostics": diagnostics,
+            "retry_deferred": deferred,
+        }
 
     image_refs = _article_image_refs(body, meta)
     ko_result = {

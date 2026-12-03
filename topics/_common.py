@@ -842,9 +842,23 @@ def run_topic(spec: TopicSpec) -> dict:
             }
         else:
             result["english_translation_failed"] = bool(result.get("english_translation_failed") or result["passed"])
+            circuit_open = [
+                item for item in translation_diagnostics
+                if item.get("code") == "provider_circuit_open"
+            ]
+            retry_values = [
+                item.get("retry_after_seconds")
+                for item in circuit_open
+                if isinstance(item.get("retry_after_seconds"), int)
+            ]
             translation_meta = {
-                "status": "not_attempted_review_failed" if not result["passed"] else "failed",
+                "status": (
+                    "not_attempted_review_failed" if not result["passed"]
+                    else "retry_deferred" if circuit_open
+                    else "failed"
+                ),
                 "attempts": translation_diagnostics,
+                **({"retry_after_seconds": min(retry_values)} if retry_values else {}),
             }
             LOG_DIR.mkdir(parents=True, exist_ok=True)
             diagnostic_path = LOG_DIR / f"{spec.key}_translation_{datetime.now():%Y%m%d_%H%M%S}.json"

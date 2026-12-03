@@ -111,8 +111,8 @@ def build_cloud_repair_agent(*, role: str, goal: str, backstory: str) -> Agent:
 
 
 
-def build_translator_agent() -> Agent:
-    """한국어 기술 노트를 영어로 번역한다. 한국어 전용 작성 규칙은 적용하지 않는다."""
+def build_translator_agent(*, llm_override=None) -> Agent:
+    """한국어 기술 노트를 영어로 번역한다. 필요하면 별도 OmniRoute 모델을 사용한다."""
     return Agent(
         role="Technical documentation translator",
         goal="Translate Korean developer notes into accurate, natural English without changing technical meaning",
@@ -121,7 +121,7 @@ def build_translator_agent() -> Agent:
             "Do not add or remove facts. Preserve code, error messages, file names, identifiers, and library names; "
             "translate prose and comments only."
         ),
-        llm=llm_translator,
+        llm=llm_override or llm_translator,
         verbose=True,
         max_iter=2,
         respect_context_window=True,
