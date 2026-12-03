@@ -72,7 +72,10 @@ class BacklogParsingTests(unittest.TestCase):
             "content_type": "troubleshooting",
             "title": "Already translated",
             "review_passed": True,
-            "english_translation": {"status": "ready"},
+            "english_translation": {
+                "status": "ready",
+                "source_mtime_ns": ready.stat().st_mtime_ns,
+            },
         }), encoding="utf-8")
         (topic_dir / "en").mkdir()
         (topic_dir / "en" / "ready.mdx").write_text("English", encoding="utf-8")
@@ -93,10 +96,119 @@ class BacklogParsingTests(unittest.TestCase):
 
         self.assertEqual([row["path"].name for row in rows], ["missing.mdx"])
 
+    def test_publish_backlog_only_selects_reviewed_drafts_with_current_english(self):
+        output = self.root / "output_files"
+        topic_dir = output / "troubleshooting"
+        english_dir = topic_dir / "en"
+        english_dir.mkdir(parents=True)
+        spec = SimpleNamespace(key="troubleshooting")
+
+        ready = topic_dir / "ready.mdx"
+        ready.write_text(
+            "---\ntitle: Ready\nsummary: Summary\n---\n\n## Symptoms\n\nKorean content.\n",
+            encoding="utf-8",
+        )
+        (english_dir / "ready.mdx").write_text(
+            "---\ntitle: Ready\nsummary: Summary\n---\n\n## Symptoms\n\nEnglish content.\n",
+            encoding="utf-8",
+        )
+        ready.with_suffix(".meta.json").write_text(json.dumps({
+            "content_type": "troubleshooting",
+            "title": "Ready",
+            "review_passed": True,
+            "english_translation": {
+                "status": "ready",
+                "source_mtime_ns": ready.stat().st_mtime_ns,
+            },
+        }), encoding="utf-8")
+
+        failed_review = topic_dir / "failed-review.mdx"
+        failed_review.write_text(
+            "---\ntitle: Failed\nsummary: Summary\n---\n\n## Symptoms\n\nKorean content.\n",
+            encoding="utf-8",
+        )
+        failed_review.with_suffix(".meta.json").write_text(json.dumps({
+            "content_type": "troubleshooting",
+            "title": "Failed review",
+            "review_passed": False,
+            "english_translation": {"status": "ready"},
+        }), encoding="utf-8")
+        (english_dir / "failed-review.mdx").write_text("English", encoding="utf-8")
+
+        stale = topic_dir / "stale.mdx"
+        stale.write_text(
+            "---\ntitle: Stale\nsummary: Summary\n---\n\n## Symptoms\n\nChanged Korean content.\n",
+            encoding="utf-8",
+        )
+        (english_dir / "stale.mdx").write_text("English", encoding="utf-8")
+        stale.with_suffix(".meta.json").write_text(json.dumps({
+            "content_type": "troubleshooting",
+            "title": "Stale translation",
+            "review_passed": True,
+            "english_translation": {
+                "status": "ready",
+                "source_mtime_ns": 1,
+            },
+        }), encoding="utf-8")
+
+        target = {
+            "name": "test-target",
+            "repo_path": self.root / "target",
+            "branch": "main",
+            "posts_dir": Path("content"),
+            "en_posts_dir": Path("content/en"),
+        }
+        with patch.object(backlog, "OUTPUT_DIR", output), \
+             patch.object(backlog, "TOPICS", {"troubleshooting": SimpleNamespace(SPEC=spec)}), \
+             patch.object(backlog, "PUBLISH_TARGETS", [target]), \
+             patch("verify.mdx.validate_mdx_markup", return_value=[]):
+            rows = backlog.scan_backlog(mode="publish")
+
+        self.assertEqual([row["path"].name for row in rows], ["ready.mdx"])
+
+    def test_publish_ready_keeps_third_party_rights_gate(self):
+        topic_dir = self.root / "troubleshooting"
+        topic_dir.mkdir()
+        article = topic_dir / "reviewed.mdx"
+        article.write_text(
+            "---\ntitle: Reviewed\nsummary: Summary\n---\n\n## Symptoms\n\nContent.\n",
+            encoding="utf-8",
+        )
+        meta = {
+            "title": "Reviewed",
+            "review_passed": True,
+            "image_files": [],
+        }
+        spec = SimpleNamespace(key="troubleshooting")
+
+        with patch.object(backlog, "HOLD_THIRD_PARTY", True), \
+             patch.object(
+                 backlog,
+                 "_refresh_context",
+                 return_value={
+                     "review_context": "source evidence " * 30,
+                     "snapshot_used": True,
+                 },
+             ), \
+             patch("publish.git_publish.publish_note") as publish:
+            result = backlog._publish_reviewed_article(article, meta, spec)
+
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["held"])
+        self.assertIn("저장된 검수 근거만 확인", result["reason"])
+        publish.assert_not_called()
+
     def test_full_maintenance_requires_remote_auto_push(self):
         with patch.object(backlog, "PUBLISH_TARGETS", [{"name": "target"}]), \
              patch.object(backlog, "AUTO_PUSH", False):
             result = backlog.run_backlog_maintenance(mode="all")
+        self.assertFalse(result["ok"])
+        self.assertIn("AUTO_PUSH=false", result["reason"])
+
+    def test_publish_ready_requires_remote_auto_push(self):
+        with patch.object(backlog, "PUBLISH_TARGETS", [{"name": "target"}]), \
+             patch.object(backlog, "AUTO_PUSH", False):
+            result = backlog.run_backlog_maintenance(mode="publish")
         self.assertFalse(result["ok"])
         self.assertIn("AUTO_PUSH=false", result["reason"])
 
