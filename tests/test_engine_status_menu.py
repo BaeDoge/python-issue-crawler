@@ -6,48 +6,103 @@ import inquirer
 
 
 class EngineStatusMenuTests(unittest.TestCase):
-    def test_status_audit_is_available_from_the_interactive_menu(self):
-        with patch.object(inquirer, "list_input", return_value="게시글 상태 점검 (status)") as choose:
+    def test_task_oriented_top_level_menu_is_compact(self):
+        with patch.object(inquirer, "list_input", side_effect=["종료"]) as choose:
+            selected = engine._resolve_via_inquirer()
+
+        self.assertEqual(selected, "exit")
+        self.assertEqual(
+            choose.call_args.kwargs["choices"],
+            [
+                "신규 게시글 작성",
+                "기존 초안 번역/발행 관리",
+                "게시 현황 확인",
+                "로컬 초안 정리/복구",
+                "연결 및 모델 진단",
+                "검수 완료 초안 직접 발행",
+                "종료",
+            ],
+        )
+
+    def test_status_audit_is_available_under_status_menu(self):
+        with patch.object(
+            inquirer,
+            "list_input",
+            side_effect=[
+                "게시 현황 확인",
+                "마지막으로 가져온 원격 정보로 빠르게 확인",
+            ],
+        ) as choose:
             selected = engine._resolve_via_inquirer()
 
         self.assertEqual(selected, "status")
-        choices = choose.call_args.kwargs["choices"]
-        self.assertIn("게시글 상태 점검 (status)", choices)
-        self.assertIn("게시글 상태 점검 + 원격 새로고침 (status-refresh)", choices)
+        status_choices = choose.call_args_list[1].kwargs["choices"]
+        self.assertIn("마지막으로 가져온 원격 정보로 빠르게 확인", status_choices)
+        self.assertIn(
+            "원격 최신 정보 fetch 후 확인 (변경이 없으면 결과 동일)",
+            status_choices,
+        )
 
     def test_status_refresh_menu_choice_is_distinct(self):
-        with patch.object(inquirer, "list_input", return_value="게시글 상태 점검 + 원격 새로고침 (status-refresh)"):
+        with patch.object(
+            inquirer,
+            "list_input",
+            side_effect=[
+                "게시 현황 확인",
+                "원격 최신 정보 fetch 후 확인 (변경이 없으면 결과 동일)",
+            ],
+        ):
             selected = engine._resolve_via_inquirer()
 
         self.assertEqual(selected, "status-refresh")
 
-
-    def test_local_cleanup_and_restore_are_available_from_the_menu(self):
-        with patch.object(inquirer, "list_input", return_value="로컬 게시글 파일 정리/복구 (cleanup)") as choose:
+    def test_local_cleanup_is_available_from_top_level_menu(self):
+        with patch.object(inquirer, "list_input", return_value="로컬 초안 정리/복구") as choose:
             selected = engine._resolve_via_inquirer()
 
         self.assertEqual(selected, "cleanup")
-        choices = choose.call_args.kwargs["choices"]
-        self.assertIn("로컬 게시글 파일 정리/복구 (cleanup)", choices)
+        self.assertIn("로컬 초안 정리/복구", choose.call_args.kwargs["choices"])
 
-
-    def test_backlog_recovery_options_are_available_from_the_menu(self):
-        labels = {
-            "영문 번역 누락분만 재처리 (translate-pending)": "translate-pending",
-            "기존 초안 재검수 및 자동 발행 (publish-backlog)": "publish-backlog",
-            "누적 초안 전체 자동 정비 (maintenance)": "maintenance",
-        }
-        for label, expected in labels.items():
-            with self.subTest(label=label), patch.object(inquirer, "list_input", return_value=label) as choose:
+    def test_backlog_menu_separates_translation_publish_and_full_maintenance(self):
+        options = [
+            ("영문 번역만 처리 (발행하지 않음)", "translate-pending"),
+            ("번역 완료 + 한국어 검수 통과 글만 발행 (재검수 없음)", "publish-ready"),
+            (
+                "누적 미발행 초안 전체 정비 (재검수 + 필요한 번역 + 발행)",
+                "maintenance",
+            ),
+        ]
+        for label, expected in options:
+            with self.subTest(label=label), patch.object(
+                inquirer,
+                "list_input",
+                side_effect=["기존 초안 번역/발행 관리", label],
+            ) as choose:
                 selected = engine._resolve_via_inquirer()
                 self.assertEqual(selected, expected)
-                self.assertIn(label, choose.call_args.kwargs["choices"])
+                self.assertIn(label, choose.call_args_list[1].kwargs["choices"])
+
+    def test_generation_submenu_keeps_topic_choices(self):
+        with patch.object(
+            inquirer,
+            "list_input",
+            side_effect=[
+                "신규 게시글 작성",
+                "트러블슈팅 + 알고리즘 (both)",
+            ],
+        ):
+            selected = engine._resolve_via_inquirer()
+        self.assertEqual(selected, "both")
 
     def test_backlog_cli_flags_are_available(self):
         with patch("sys.argv", ["engine.py", "--translate-pending", "--backlog-limit", "3"]):
             args = engine._parse_args()
         self.assertTrue(args.translate_pending)
         self.assertEqual(args.backlog_limit, 3)
+
+        with patch("sys.argv", ["engine.py", "--publish-ready"]):
+            args = engine._parse_args()
+        self.assertTrue(args.publish_ready)
 
         with patch("sys.argv", ["engine.py", "--maintenance"]):
             args = engine._parse_args()
