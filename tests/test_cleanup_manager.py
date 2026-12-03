@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import cleanup_manager
+import status_report
 
 
 class CleanupManagerTests(unittest.TestCase):
@@ -202,6 +203,23 @@ class CleanupManagerTests(unittest.TestCase):
         )
         self.assertEqual(result["moved"], 0)
         self.assertTrue(outside.exists())
+
+
+    def test_status_inventory_does_not_count_quarantined_posts_as_local_drafts(self):
+        self._write(
+            "_quarantine/20261203_000000/troubleshooting/old-failure.mdx",
+            '---\\ntitle: "Old failure"\\n---\\n\\n## Cause\\nQuarantined.\\n',
+        )
+        valid = self._write(
+            "troubleshooting/active-draft.mdx",
+            '---\\ntitle: "Active draft"\\n---\\n\\n## Cause\\nStill active.\\n',
+        )
+        with patch.object(status_report, "OUTPUT_DIR", self.output):
+            articles, errors = status_report._local_articles()
+
+        self.assertEqual(errors, [])
+        self.assertEqual([item["slug"] for item in articles], ["active-draft"])
+        self.assertTrue(valid.is_file())
 
 
 if __name__ == "__main__":
