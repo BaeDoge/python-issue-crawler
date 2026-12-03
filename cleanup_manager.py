@@ -289,6 +289,27 @@ def build_cleanup_inventory(*, report: dict | None = None, output_dir: Path | No
         item for item in (report.get("possible_duplicate_posts") or [])
         if item.get("scope") == "local"
     ]
+    preserved_items = []
+    for article in local_posts:
+        translation_status = str(article.get("translation_status") or "").casefold()
+        publication_status = str((article.get("publication") or {}).get("status") or "").casefold()
+        if translation_status in {"failed", "not_attempted_review_failed"} and not article.get("english_exists"):
+            preserved_items.append({
+                "topic": article.get("topic", ""),
+                "title": article.get("title", ""),
+                "path": article.get("path", ""),
+                "reason": "영문 번역이 실패했지만 한국어 초안은 재번역/재발행을 위해 보존합니다.",
+            })
+        elif article.get("status") in {
+            "publish_failed", "committed_not_pushed", "partially_published",
+            "held_for_permission", "skipped_no_publish",
+        } or publication_status in {"publish_failed", "partial_publish_failure", "held_for_permission"}:
+            preserved_items.append({
+                "topic": article.get("topic", ""),
+                "title": article.get("title", ""),
+                "path": article.get("path", ""),
+                "reason": "검수된 초안 또는 재발행 가능한 파일이므로 자동 격리하지 않습니다.",
+            })
     counts = {key: len(value) for key, value in groups.items()}
     return {
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -299,6 +320,7 @@ def build_cleanup_inventory(*, report: dict | None = None, output_dir: Path | No
         "groups": groups,
         "manual_review_duplicates": manual_duplicates,
         "attempts_without_draft": list(report.get("attempts_without_draft") or []),
+        "preserved_items": preserved_items,
         "notes": [
             "발행 대상 Git 저장소는 정리하지 않습니다.",
             "소재 이력 JSON은 수정하지 않습니다. 실패 소재의 재시도 기록을 보존합니다.",
@@ -529,6 +551,7 @@ def _print_inventory(inventory: dict) -> None:
     print(f"전체 파일 정리 후보: {inventory['total_candidates']}건")
     print(f"수동 검토가 필요한 유사 주제: {len(inventory['manual_review_duplicates'])}쌍")
     print(f"초안 없이 이력만 남은 시도: {len(inventory['attempts_without_draft'])}건")
+    print(f"자동 격리하지 않고 보존하는 초안: {len(inventory.get('preserved_items', []))}건")
     print("-" * 64)
     for key, label in labels.items():
         for item in inventory["groups"].get(key, []):
@@ -541,6 +564,11 @@ def _print_inventory(inventory: dict) -> None:
             f"[수동 검토] {item.get('existing', {}).get('title', '')} "
             f"<-> {item.get('duplicate', {}).get('title', '')}"
         )
+    for item in inventory.get("preserved_items", []):
+        print(f"[보존] [{item['topic']}] {item['title']}")
+        print(f"  사유: {item['reason']}")
+        if item.get("path"):
+            print(f"  파일: {item['path']}")
     for note in inventory["notes"]:
         print(f"- {note}")
     print("=" * 64)
