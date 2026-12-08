@@ -875,7 +875,8 @@ def run_topic(spec: TopicSpec) -> dict:
                 print(f"[{spec.key}] 영문 번역 검증에 실패했습니다. 진단 로그: {diagnostic_path}")
                 for item in translation_diagnostics:
                     if not item.get("passed"):
-                        print(f"  번역 {item.get('attempt')}: {'; '.join(item.get('issues', []))}")
+                        route = item.get("route") or "unknown-route"
+                        print(f"  [{route}] 번역 {item.get('attempt')}: {'; '.join(item.get('issues', []))}")
         if meta_path.exists():
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             meta["english_translation"] = translation_meta
