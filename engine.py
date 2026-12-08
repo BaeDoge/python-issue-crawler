@@ -241,9 +241,9 @@ def run_one(topic_key: str, publish: bool, target_names: list[str] | None = None
     if not publish:
         _save_publication_state(
             result.get("meta_path"), "skipped_no_publish",
-            reason="--no-publish 옵션으로 발행 단계를 실행하지 않았습니다.",
+            reason="발행 대상 선택 또는 실행 옵션에 따라 발행 단계를 건너뛰었습니다.",
         )
-        print(f"[{topic_key}] --no-publish 옵션으로 발행은 건너뜀. 파일: {result['path']}")
+        print(f"[{topic_key}] 발행 설정에 따라 발행은 건너뜀. 파일: {result['path']}")
         return result
 
     if not result.get("passed"):
