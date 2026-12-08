@@ -218,6 +218,7 @@ def _publish_to_repo(
     image_files: list | None,
     category: str,
     overwrite_existing: bool = True,
+    preflight_only: bool = False,
 ) -> dict:
     name = target["name"]
     repo_path = target["repo_path"]
@@ -358,6 +359,12 @@ def _publish_to_repo(
                     )
             pending_bytes.append((image_dest, src))
 
+        if preflight_only:
+            result["ok"] = True
+            result["stage"] = "발행 경로 사전 검사"
+            result["message"] = f"{name}: 게시글·영문·이미지 충돌 사전 검사 통과."
+            return result
+
         # Only now modify the target working tree.
         stage = "게시글/이미지 파일 반영"
         changed_paths = []
@@ -486,6 +493,48 @@ def publish_note(
             "ok": False, "committed": False, "pushed": False, "targets": [],
             "message": "선택된 발행 대상이 없습니다.",
         }
+
+    if not overwrite_existing:
+        # Backlog publication must not leave repositories with different versions
+        # when one destination already contains a conflicting post.
+        preflight_results = [
+            _publish_to_repo(
+                target=target,
+                note_path=note_path,
+                title=title,
+                content_type=content_type,
+                image_files=image_files,
+                category=category,
+                overwrite_existing=False,
+                preflight_only=True,
+            )
+            for target in selected_targets
+        ]
+        if any(not item["ok"] for item in preflight_results):
+            blocked_results = []
+            for item in preflight_results:
+                if item["ok"]:
+                    blocked_results.append({
+                        **item,
+                        "ok": False,
+                        "committed": False,
+                        "pushed": False,
+                        "stage": "전체 대상 사전 검사",
+                        "message": (
+                            f"{item['target']}: 다른 발행 대상에서 충돌이 발견되어 "
+                            "이번 게시글의 전체 발행을 취소했습니다."
+                        ),
+                    })
+                else:
+                    blocked_results.append(item)
+            return {
+                "ok": False,
+                "committed": False,
+                "pushed": False,
+                "targets": blocked_results,
+                "preflight_aborted": True,
+                "message": "\n".join(item["message"] for item in blocked_results),
+            }
 
     results = [
         _publish_to_repo(
