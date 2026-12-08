@@ -199,9 +199,18 @@ class CleanupManagerTests(unittest.TestCase):
         manifest = self.output / "_quarantine" / "session" / "manifest.json"
         real_replace = os.replace
         payload = {"version": 1, "entries": []}
+        attempts = 0
+
+        def flaky_replace(source, destination):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise PermissionError(5, "Access is denied")
+            return real_replace(source, destination)
+
         with patch(
             "cleanup_manager.os.replace",
-            side_effect=[PermissionError(5, "Access is denied"), real_replace],
+            side_effect=flaky_replace,
         ) as replace:
             cleanup_manager._write_manifest(manifest, payload)
         self.assertEqual(replace.call_count, 2)

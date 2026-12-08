@@ -345,29 +345,35 @@ def run_cleanup_manager(*, preview_only: bool = False) -> dict:
 
 
 def _prompt_generation_settings(default_count: int = 1, *, force_no_publish: bool = False):
-    """Ask for the number of drafts and the publication destinations in interactive mode."""
-    while True:
-        raw_count = input(f"몇 편의 게시물을 생성할까요? [{default_count}]: ").strip()
-        if not raw_count:
-            count = default_count
+    """Select the article count and publication target from the interactive menus."""
+    import inquirer
+
+    count_values = list(dict.fromkeys([default_count, 1, 2, 3, 5, 10]))
+    count_labels = {f"{value}편": value for value in count_values}
+    count_labels["직접 입력"] = None
+    selected_count = inquirer.list_input(
+        "주제별 신규 게시글 생성 편수를 선택하세요.",
+        choices=list(count_labels),
+    )
+    count = count_labels[selected_count]
+    if count is None:
+        while True:
+            raw_count = input("생성할 편수를 입력하세요: ").strip()
+            try:
+                count = int(raw_count)
+            except ValueError:
+                print("편수는 정수로 입력해주세요.")
+                continue
+            if count < 1:
+                print("1편 이상의 숫자를 입력해주세요.")
+                continue
             break
-        try:
-            count = int(raw_count)
-        except ValueError:
-            print("편수는 정수로 입력해주세요.")
-            continue
-        if count < 1:
-            print("1편 이상의 숫자를 입력해주세요.")
-            continue
-        break
 
     if force_no_publish:
         return count, False, None
     if not PUBLISH_TARGETS:
         print("ℹ️ PUBLISH_TARGETS가 없어 생성한 글은 로컬에만 저장됩니다.")
         return count, False, None
-
-    import inquirer
 
     labels = {
         "전체 등록 저장소에 발행": None,
