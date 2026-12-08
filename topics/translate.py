@@ -171,21 +171,31 @@ def _source_bold_emphasis_guidance(ko: dict) -> str:
     spans = []
     for body in (ko.get("sections") or {}).values():
         spans.extend(extract_markdown_bold_spans(body))
-    if not spans:
-        return (
-            "\n\n--- TRANSLATION EMPHASIS REQUIREMENTS ---\n"
-            "The source contains no detectable short bold spans. Add at least two separate "
-            "short bold spans around translated key terms or conclusions in the English body. "
-            "Do not bold entire paragraphs."
-        )
     items = "\n".join(f"{index}. {span}" for index, span in enumerate(spans, 1))
-    return (
-        "\n\n--- TRANSLATION EMPHASIS REQUIREMENTS ---\n"
-        f"The Korean source marks these {len(spans)} phrase(s) as bold. Translate each phrase "
-        "into English and keep each translated phrase bold using **...**. Do not copy Korean "
-        "text, do not bold entire paragraphs, and do not drop these emphasis markers.\n"
-        f"{items}"
-    )
+    guidance = [
+        "",
+        "--- TRANSLATION EMPHASIS REQUIREMENTS ---",
+        "The final English body MUST contain at least two separate short Markdown bold spans "
+        "using **...**. Do not bold headings or entire paragraphs.",
+    ]
+    if spans:
+        guidance.extend([
+            f"The Korean source marks these {len(spans)} phrase(s) as bold. Translate each phrase "
+            "into English and keep each translated phrase bold. Do not copy Korean text or drop "
+            "these emphasis markers.",
+            items,
+        ])
+    else:
+        guidance.append(
+            "The source has no detectable bold spans. Add two brief, meaningful bold spans "
+            "around translated key terms or conclusions without changing the source meaning."
+        )
+    if len(spans) < 2:
+        guidance.append(
+            "The source has fewer than two bold spans, so add enough additional short bold "
+            "phrases in the English body to reach at least two."
+        )
+    return "\n".join(guidance)
 
 
 def _fixed_translation_issues(spec, ko: dict, en: dict | None) -> list:

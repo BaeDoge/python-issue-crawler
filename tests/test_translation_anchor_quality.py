@@ -100,6 +100,13 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertIn("빈도별 그룹", guidance)
         self.assertIn("keep each translated phrase bold", guidance)
 
+    def test_emphasis_guidance_adds_a_second_phrase_when_source_has_only_one(self):
+        ko = {"sections": {"풀이": "**최소 라운드**를 계산합니다."}}
+        guidance = _source_bold_emphasis_guidance(ko)
+        self.assertIn("최소 라운드", guidance)
+        self.assertIn("at least two separate short Markdown bold spans", guidance)
+        self.assertIn("add enough additional short bold phrases", guidance)
+
     def test_retry_prompt_carries_previous_translation_and_specific_repair(self):
         previous = "Title: [Coding Test] Example\nSummary: Summary\n## Solution\nOnly one **bold phrase**."
         prompt = _translation_retry_prompt(
