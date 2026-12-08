@@ -1,6 +1,6 @@
 """GitHub 인기/트렌딩 저장소 후보 수집기.
 
-GITHUB_SSL_VERIFY=false가 기본값입니다. TLS 검증을 끈 경우 토큰은 전송하지 않습니다.
+TLS 인증서 검증을 기본 활성화합니다. 검증을 명시적으로 끈 경우 GitHub 토큰은 전송하지 않습니다.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from config import LOG_DIR, OUTPUT_DIR
 
 API_ROOT = "https://api.github.com"
 DEFAULT_LIMIT = max(1, int(os.getenv("GITHUB_DISCOVERY_LIMIT", "8")))
-SSL_VERIFY = os.getenv("GITHUB_SSL_VERIFY", "false").strip().lower() in {"1", "true", "yes"}
+SSL_VERIFY = os.getenv("GITHUB_SSL_VERIFY", "true").strip().lower() in {"1", "true", "yes"}
 TOKEN = os.getenv("GITHUB_TOKEN", "").strip()
 
 SESSION = requests.Session()
