@@ -5,6 +5,7 @@ Fixed-outline topics use their configured heading map. Flexible-outline topics (
 translate the headings actually written by the author, preserving their order and count.
 """
 
+import hashlib
 import re
 import time
 
@@ -14,7 +15,11 @@ from crew_builder import build_translator_agent
 from config import llm_translator_fallbacks, TRANSLATOR_CIRCUIT_WAIT_MAX_SECONDS, CREW_VERBOSE
 from topics.note_format import parse_note_text
 from verify.code_blocks import iter_fenced_code_blocks, mask_fenced_code_blocks, replace_fenced_code_blocks
-from verify.rich_mdx import validate_rich_mdx_components
+from verify.rich_mdx import (
+    extract_markdown_bold_spans,
+    count_markdown_bold_spans,
+    validate_rich_mdx_components,
+)
 
 MAX_ATTEMPTS = 3
 _HANGUL = re.compile(r"[가-힣]")
@@ -161,6 +166,38 @@ def _ko_markdown(spec, ko: dict) -> str:
     return "\n".join(parts)
 
 
+def _source_bold_emphasis_guidance(ko: dict) -> str:
+    """Tell the translator exactly which Korean emphasis spans must remain emphasized."""
+    spans = []
+    for body in (ko.get("sections") or {}).values():
+        spans.extend(extract_markdown_bold_spans(body))
+    items = "\n".join(f"{index}. {span}" for index, span in enumerate(spans, 1))
+    guidance = [
+        "",
+        "--- TRANSLATION EMPHASIS REQUIREMENTS ---",
+        "The final English body MUST contain at least two separate short Markdown bold spans "
+        "using **...**. Do not bold headings or entire paragraphs.",
+    ]
+    if spans:
+        guidance.extend([
+            f"The Korean source marks these {len(spans)} phrase(s) as bold. Translate each phrase "
+            "into English and keep each translated phrase bold. Do not copy Korean text or drop "
+            "these emphasis markers.",
+            items,
+        ])
+    else:
+        guidance.append(
+            "The source has no detectable bold spans. Add two brief, meaningful bold spans "
+            "around translated key terms or conclusions without changing the source meaning."
+        )
+    if len(spans) < 2:
+        guidance.append(
+            "The source has fewer than two bold spans, so add enough additional short bold "
+            "phrases in the English body to reach at least two."
+        )
+    return "\n".join(guidance)
+
+
 def _fixed_translation_issues(spec, ko: dict, en: dict | None) -> list:
     if not en:
         return ["형식 파싱 실패 — Title/Summary와 지정된 영어 섹션 헤더 형식을 확인할 것"]
@@ -242,6 +279,7 @@ def _flexible_translation_prompt(spec, ko: dict) -> str:
         f"Title: {spec.category_prefix_en} ...\nSummary: one sentence\n\n"
         f"{output_sections}\n\n--- SOURCE ---\n"
         f"Title: {ko['title']}\nSummary: {ko['summary']}\n\n{source_sections}"
+        + _source_bold_emphasis_guidance(ko)
     )
 
 
@@ -273,6 +311,7 @@ def _fixed_translation_prompt(spec, ko: dict) -> str:
         f"Title: {spec.category_prefix_en} ...\nSummary: one sentence\n\n"
         f"{output_sections}\n\n--- SOURCE ---\n"
         f"{_ko_markdown(spec, ko)}"
+        + _source_bold_emphasis_guidance(ko)
     )
 
 
@@ -350,6 +389,54 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
     }, []
 
 
+def _translation_retry_prompt(base: str, issues: list[str], previous_output: str | None = None) -> str:
+    """Build a repair prompt that carries the exact failed draft into the next attempt."""
+    parts = [base, "--- PREVIOUS TRANSLATION FAILED VALIDATION ---"]
+    parts.extend(f"- {issue}" for issue in issues)
+    if previous_output:
+        parts.extend([
+            "--- PREVIOUS TRANSLATION DRAFT TO REPAIR ---",
+            previous_output.strip(),
+            "--- REPAIR INSTRUCTIONS ---",
+            "Repair the previous English draft above rather than starting from an unrelated rewrite. "
+            "Keep every correct translation, section, technical literal, link, and MDX component. "
+            "Change only what is needed to resolve the listed validation issues.",
+        ])
+    else:
+        parts.append("Retry the translation while preserving the original meaning and structure.")
+    if any("굵게 강조" in issue for issue in issues):
+        parts.append(
+            "The previous output did not contain at least two detectable bold spans. "
+            "Use two or more separate short **English phrases** in the body, preferably in "
+            "different sections or paragraphs. Do not bold headings or entire paragraphs. "
+            "Check the final body for at least two distinct **...** spans."
+        )
+    if any("시각 구조" in issue or "시각 블록" in issue or "Callout" in issue for issue in issues):
+        parts.append(
+            "Preserve the original Callout and all other visual MDX component families. "
+            "Do not replace components with plain paragraphs."
+        )
+    return "\n\n".join(parts)
+
+
+def _translation_attempt_metrics(raw: str, spec, flexible: bool) -> dict:
+    """Record enough metadata to tell whether retries produce identical text."""
+    parsed = parse_note_text(
+        raw,
+        [] if flexible else list(spec.section_names_en),
+        allow_dynamic_sections=flexible,
+    )
+    body = (
+        "\n\n".join((parsed.get("sections") or {}).values())
+        if parsed else raw
+    )
+    return {
+        "output_sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+        "output_chars": len(raw),
+        "bold_span_count": count_markdown_bold_spans(body),
+    }
+
+
 _RETRY_AFTER_RE = re.compile(r"retry_after['\"]?\s*[:=]\s*['\"]?(\d+)", re.IGNORECASE)
 _CIRCUIT_OPEN_MARKERS = (
     "provider_circuit_open",
@@ -407,8 +494,14 @@ def translate_note(
         for index, llm in enumerate(llm_translator_fallbacks, 1)
     )
 
+    last_failed_output = None
+    last_failed_issues: list[str] = []
+
     for route_index, (route_name, agent) in enumerate(routes):
-        prompt = base
+        prompt = (
+            _translation_retry_prompt(base, last_failed_issues, last_failed_output)
+            if last_failed_issues else base
+        )
         waited_for_circuit = False
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
@@ -452,16 +545,16 @@ def translate_note(
                         print(f"[번역 공급자] 마지막 경로가 회로 차단 상태입니다. Retry-After에 따라 {wait}초 대기한 뒤 한 번 재시도합니다.")
                         time.sleep(wait)
                         waited_for_circuit = True
-                        prompt = base
+                        prompt = (
+                            _translation_retry_prompt(base, last_failed_issues, last_failed_output)
+                            if last_failed_issues else base
+                        )
                         continue
                     print(f"[번역 공급자] 회로 차단 상태입니다. 이 경로를 더 호출하지 않고 다음 실행으로 넘깁니다. ({wait_text})")
                     break
 
-                prompt = (
-                    base + "\n\n--- PREVIOUS TRANSLATION FAILED ---\n"
-                    + "\n".join(f"- {issue}" for issue in issues)
-                    + "\nRetry the translation while preserving the original meaning and structure."
-                )
+                last_failed_issues = [*last_failed_issues, *issues]
+                prompt = _translation_retry_prompt(base, last_failed_issues, last_failed_output)
                 continue
 
             if flexible:
@@ -473,6 +566,7 @@ def translate_note(
                             "attempt": attempt,
                             "passed": True,
                             "issues": [],
+                            **_translation_attempt_metrics(raw, spec, flexible),
                         })
                     return translated
             else:
@@ -489,6 +583,7 @@ def translate_note(
                             "attempt": attempt,
                             "passed": True,
                             "issues": [],
+                            **_translation_attempt_metrics(raw, spec, flexible),
                         })
                     return en
 
@@ -498,15 +593,12 @@ def translate_note(
                     "attempt": attempt,
                     "passed": False,
                     "issues": list(issues),
+                    **_translation_attempt_metrics(raw, spec, flexible),
                 })
             print(f"[번역 {route_name} {attempt}/{MAX_ATTEMPTS}] 지적: {issues}")
-            prompt = (
-                base + "\n\n--- PREVIOUS TRANSLATION FAILED VALIDATION ---\n"
-                + "\n".join(f"- {issue}" for issue in issues)
-                + "\nCorrect every issue while preserving the original meaning and section order. "
-                + "Do not merely restate the previous translation: restore omitted MDX blocks and Markdown **bold** markers explicitly. "
-                + "Before returning, check that the English body has a titled Callout, a second visual component family, at least two major visual blocks, and at least two separate bold spans."
-            )
+            last_failed_output = raw
+            last_failed_issues = list(issues)
+            prompt = _translation_retry_prompt(base, last_failed_issues, last_failed_output)
 
     circuit_open = [
         item for item in diagnostics

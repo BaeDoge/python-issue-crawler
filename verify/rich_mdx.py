@@ -9,6 +9,27 @@ _TAG_RE = re.compile(r"</?([A-Z][A-Za-z0-9]*)\b([^<>]*?)(/?)>", re.DOTALL)
 _ATTR_RE = re.compile(r"""([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|\{([^}]*)\})""")
 _INLINE_CODE_RE = re.compile(chr(96) + r"[^" + chr(96) + r"]*" + chr(96))
 
+_BOLD_SPAN_RE = re.compile(
+    r"(?<!\*)\*\*([^*\n]{3,80})\*\*(?!\*)"
+    r"|(?<![A-Za-z0-9_])__([^_\n]{3,80})__(?![A-Za-z0-9_])"
+)
+
+
+def extract_markdown_bold_spans(text: str) -> list[str]:
+    """Return short Markdown bold spans outside fenced and inline code."""
+    source = mask_fenced_code_blocks(text or "")
+    source = re.sub(r"<!--[\s\S]*?-->", " ", source)
+    source = _INLINE_CODE_RE.sub(" ", source)
+    return [
+        next(value for value in match.groups() if value is not None).strip()
+        for match in _BOLD_SPAN_RE.finditer(source)
+    ]
+
+
+def count_markdown_bold_spans(text: str) -> int:
+    """Count valid short Markdown bold spans outside code."""
+    return len(extract_markdown_bold_spans(text))
+
 _BLOCKS = {
     "Callout", "Steps", "Compare", "StatGrid", "Terminal",
     "FileTree", "Timeline", "Checklist",
@@ -107,7 +128,7 @@ def validate_rich_mdx_components(text: str) -> list[str]:
     if counts.get("Stat", 0) and not counts.get("StatGrid", 0):
         issues.append("<Stat>은 <StatGrid> 안에 배치할 것.")
 
-    emphasis_count = len(re.findall(r"(?<!\*)\*\*[^*\n]{3,80}\*\*(?!\*)", source))
+    emphasis_count = count_markdown_bold_spans(source)
     if emphasis_count < 2:
         issues.append(
             "핵심 용어 또는 결론을 두 곳 이상 **굵게 강조**할 것. 문단 전체를 굵게 처리하지 말 것."
