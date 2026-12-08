@@ -8,6 +8,9 @@ from topics.translate import (
     extract_literal_anchors,
     translate_note,
     missing_literal_anchors,
+    _source_bold_emphasis_guidance,
+    _translation_retry_prompt,
+    _translation_attempt_metrics,
 )
 
 
@@ -90,6 +93,33 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertIn("at least one additional visual component family", prompt)
         self.assertIn("Never flatten them into plain paragraphs", prompt)
 
+    def test_emphasis_guidance_lists_source_phrases_to_translate(self):
+        ko = {"sections": {"풀이": "**최소 라운드**를 계산하고 **빈도별 그룹**을 처리합니다."}}
+        guidance = _source_bold_emphasis_guidance(ko)
+        self.assertIn("최소 라운드", guidance)
+        self.assertIn("빈도별 그룹", guidance)
+        self.assertIn("keep each translated phrase bold", guidance)
+
+    def test_retry_prompt_carries_previous_translation_and_specific_repair(self):
+        previous = "Title: [Coding Test] Example\nSummary: Summary\n## Solution\nOnly one **bold phrase**."
+        prompt = _translation_retry_prompt(
+            "BASE PROMPT",
+            ["핵심 용어 또는 결론을 두 곳 이상 **굵게 강조**할 것. 문단 전체를 굵게 처리하지 말 것."],
+            previous,
+        )
+        self.assertIn(previous, prompt)
+        self.assertIn("two or more separate short **English phrases**", prompt)
+        self.assertIn("Repair the previous English draft", prompt)
+
+    def test_attempt_metrics_include_hash_and_bold_count(self):
+        spec = SimpleNamespace(section_names_en=("Solution",))
+        raw = "Title: [Coding Test] Example\nSummary: Summary\n## Solution\n**minimum rounds** matter. **task groups** are counted."
+        metrics = _translation_attempt_metrics(raw, spec, False)
+        self.assertEqual(metrics["bold_span_count"], 2)
+        self.assertEqual(metrics["output_chars"], len(raw))
+        self.assertEqual(metrics["output_sha256"], _translation_attempt_metrics(raw, spec, False)["output_sha256"])
+        self.assertNotEqual(metrics["output_sha256"], _translation_attempt_metrics(raw + " ", spec, False)["output_sha256"])
+
     def test_translation_collects_diagnostics_after_all_attempts_fail(self):
         spec = SimpleNamespace(
             flexible_sections=False,
@@ -113,6 +143,50 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertEqual(len(diagnostics), 3)
         self.assertTrue(all(item["passed"] is False for item in diagnostics))
         self.assertTrue(all(item["issues"] for item in diagnostics))
+
+    def test_retries_repair_previous_output_across_primary_and_fallback_routes(self):
+        spec = SimpleNamespace(
+            flexible_sections=False,
+            category_prefix_en="[Coding Test]",
+            section_names=("문제",),
+            section_names_en=("Problem",),
+        )
+        ko = {
+            "title": "[코딩테스트] Example",
+            "summary": "요약입니다.",
+            "sections": {"문제": "문제 설명입니다."},
+        }
+        outputs = [
+            SimpleNamespace(output=SimpleNamespace(raw=(
+                "Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT " + str(index)
+            )))
+            for index in range(1, 7)
+        ]
+        agents = [object(), object()]
+        descriptions = []
+        def capture_task(*, description, expected_output, agent):
+            descriptions.append(description)
+            return outputs[len(descriptions) - 1]
+
+        with patch("topics.translate.build_translator_agent", side_effect=agents), \
+             patch("topics.translate.llm_translator_fallbacks", ("fallback-model",)), \
+             patch("topics.translate.Task", side_effect=capture_task), \
+             patch("topics.translate.Crew") as crew:
+            crew.return_value.kickoff.return_value = None
+            diagnostics = []
+            translated = translate_note(spec, ko, diagnostics=diagnostics)
+
+        self.assertIsNone(translated)
+        self.assertEqual(len(descriptions), 6)
+        self.assertIn("FAILED DRAFT 1", descriptions[1])
+        self.assertIn("FAILED DRAFT 2", descriptions[2])
+        self.assertIn("FAILED DRAFT 3", descriptions[3])
+        self.assertIn("FAILED DRAFT 4", descriptions[4])
+        self.assertEqual([item["output_chars"] for item in diagnostics], [
+            len(f"Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT {index}")
+            for index in range(1, 7)
+        ])
+        self.assertTrue(all(item["output_sha256"] for item in diagnostics))
 
     def test_fixed_translation_rejects_korean_component_title_attribute(self):
         spec = SimpleNamespace(

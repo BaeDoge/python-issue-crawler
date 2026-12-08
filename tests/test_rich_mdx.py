@@ -1,6 +1,6 @@
 import unittest
 
-from verify.rich_mdx import validate_rich_mdx_components
+from verify.rich_mdx import extract_markdown_bold_spans, validate_rich_mdx_components
 
 
 class RichMdxComponentTests(unittest.TestCase):
@@ -17,6 +17,23 @@ class RichMdxComponentTests(unittest.TestCase):
             '**주의할 점**은 데이터 타입을 확인하는 것입니다.\n'
         )
         self.assertEqual(validate_rich_mdx_components(source), [])
+
+    def test_counts_double_underscore_bold_emphasis(self):
+        source = (
+            '<Callout type="info" title="Key point">__important term__ matters.</Callout>\n'
+            '<Steps><Step title="Check">Review the input.</Step></Steps>\n'
+            '__final conclusion__ follows.'
+        )
+        self.assertEqual(extract_markdown_bold_spans(source), ["important term", "final conclusion"])
+        self.assertEqual(validate_rich_mdx_components(source), [])
+
+    def test_ignores_bold_markers_inside_code(self):
+        source = (
+            '<Callout type="info" title="Key point">**visible phrase**</Callout>\n'
+            '<Steps><Step title="Check">Review the input.</Step></Steps>\n'
+            '~~~text\n**not emphasis**\n~~~'
+        )
+        self.assertEqual(extract_markdown_bold_spans(source), ["visible phrase"])
 
     def test_rejects_plain_paragraph_only_article(self):
         source = "일반 설명입니다.\n\n**중요한 내용**입니다."
