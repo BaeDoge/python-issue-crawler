@@ -63,6 +63,8 @@ def _omni_llm(model_alias: str, **overrides) -> LLM:
 SCOUT_MODEL = _role_model("OMNIROUTE_MODEL_SCOUT", "auto")
 WRITER_MODEL = _role_model("OMNIROUTE_MODEL_WRITER", "auto/quality")
 VERIFIER_MODEL = _role_model("OMNIROUTE_MODEL_VERIFIER", "auto/quality")
+# CrewAI verbose output includes full prompts and intermediate agent output; disabled by default.
+CREW_VERBOSE = os.getenv("CREW_VERBOSE", "false").strip().lower() in ("1", "true", "yes", "on")
 REPAIRER_MODEL = _role_model("OMNIROUTE_MODEL_REPAIRER", VERIFIER_MODEL)
 TRANSLATOR_MODEL = _role_model("OMNIROUTE_MODEL_TRANSLATOR", WRITER_MODEL)
 _TRANSLATOR_FALLBACKS_RAW = os.getenv("OMNIROUTE_MODEL_TRANSLATOR_FALLBACKS", "")
@@ -83,6 +85,11 @@ WRITER_MAX_TOKENS = max(2048, int(os.getenv("OMNIROUTE_WRITER_MAX_TOKENS", "1000
 VERIFIER_MAX_TOKENS = max(1024, int(os.getenv("OMNIROUTE_VERIFIER_MAX_TOKENS", "6144")))
 # 검수 사이클 횟수. 장문 오픈소스 주제는 비용/지연 방지를 위해 별도로 최대 2회 시도를 사용합니다.
 QUALITY_ATTEMPTS = max(1, int(os.getenv("QUALITY_ATTEMPTS", "3")))
+# Maximum number of existing drafts handled by one translation/publication maintenance run.
+try:
+    BACKLOG_MAX_PER_RUN = max(1, int(os.getenv("BACKLOG_MAX_PER_RUN", "8")))
+except ValueError:
+    BACKLOG_MAX_PER_RUN = 8
 # Shared MDX components supported by both nextjs-tech-blog and nextjs-portpolio.
 # Figure/Media/ImageGrid remain excluded: images are inserted only after visual review.
 _SHARED_MDX_COMPONENTS = (

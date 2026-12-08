@@ -25,7 +25,7 @@ from crewai import Task, Crew, Process
 import history
 from config import (
     OUTPUT_DIR, LOG_DIR, QUALITY_ATTEMPTS, PUBLISH_TARGETS,
-    CLOUD_REPAIR_ENABLED, MDX_ALLOWED_COMPONENTS,
+    CLOUD_REPAIR_ENABLED, MDX_ALLOWED_COMPONENTS, CREW_VERBOSE,
 )
 from crew_builder import build_scout_agent, build_writer_agent, build_reviewer_agent, build_cloud_repair_agent
 from verify.quality import refine_loop, detect_foreign_language_mixing, build_revision_prompt, has_noop_loop_code
@@ -594,7 +594,7 @@ def run_topic(spec: TopicSpec) -> dict:
         expected_output="후보 목록 중 하나의 title 값 그대로",
         agent=scout,
     )
-    Crew(agents=[scout], tasks=[scout_task], process=Process.sequential, verbose=True).kickoff()
+    Crew(agents=[scout], tasks=[scout_task], process=Process.sequential, verbose=CREW_VERBOSE).kickoff()
     chosen_raw = _strip_think(str(scout_task.output.raw))
     if "NO_UNIQUE_CANDIDATE" in chosen_raw.upper():
         print(
