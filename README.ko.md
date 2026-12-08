@@ -83,6 +83,8 @@ OMNIROUTE_API_KEY=발급받은_API_키
 
 Scout, Writer, Verifier, Translator, Repairer의 모델 ID를 각각 지정할 수 있습니다. 전체 설정은 .env.example을 참고하세요.
 
+기존 초안 관리 작업 단위는 `BACKLOG_MAX_PER_RUN`으로 조정합니다(기본 8편). `CREW_VERBOSE=false`는 긴 프롬프트와 중간 에이전트 출력을 숨기고 파이프라인 단계 메시지를 중심으로 표시합니다. 상세 로그가 필요할 때만 `true`로 변경하세요.
+
 ## 발행 대상 설정
 
 .env의 PUBLISH_TARGETS는 JSON 배열입니다. 각 항목에는 로컬 Git clone 경로, 한국어·영어 게시물 경로, 이미지 경로 및 브랜치를 지정합니다.
@@ -123,6 +125,8 @@ AUTO_PUSH가 비활성화되어 있으면 생성된 글은 로컬에 남아 검�
 uv run engine.py
 ~~~
 
+대화형 메뉴에서는 신규 글의 생성 편수와 발행 대상을 매번 선택할 수 있습니다. 발행 대상은 전체 저장소, 개별 저장소 또는 로컬 저장 중에서 고릅니다. 명령줄에서는 `--count`와 `--publish-target`을 사용할 수 있으며, `--publish-target`을 생략하면 기존처럼 전체 대상에 발행합니다.
+
 명령줄에서 게시물을 생성할 수 있습니다.
 
 ~~~bash
@@ -140,6 +144,9 @@ uv run engine.py --topic all
 
 # 선택한 주제를 세 편 생성
 uv run engine.py --topic algorithm --count 3
+
+# PUBLISH_TARGETS에서 지정한 저장소 한 곳에만 게시
+uv run engine.py --topic algorithm --count 2 --publish-target baejoon
 
 # 발행하지 않고 로컬에서 생성
 uv run engine.py --topic both --no-publish
@@ -183,6 +190,9 @@ uv run engine.py --cleanup-preview
 
 # 초안 정리 및 복구 메뉴 실행
 uv run engine.py --cleanup
+
+# 관리 실행에서 한 번에 최대 4편 처리 (.env 설정값보다 우선)
+uv run engine.py --maintenance --backlog-limit 4
 ~~~
 
 상태 보고서는 로컬 초안과 설정된 원격 브랜치의 파일을 비교합니다. 후속 Vercel 배포의 완료 여부까지 확인하지는 않습니다.
