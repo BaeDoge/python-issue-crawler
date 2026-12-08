@@ -51,6 +51,75 @@ class PublishTargetSelectionTests(unittest.TestCase):
             ["blog-a", "portfolio"],
         )
 
+    def test_backlog_preflight_aborts_all_targets_before_any_publish_on_conflict(self):
+        calls = []
+        targets = [{"name": "baejoon"}, {"name": "portpolio"}]
+
+        def fake_publish(*, target, preflight_only=False, **kwargs):
+            calls.append((target["name"], preflight_only))
+            ok = target["name"] != "baejoon"
+            return {
+                "target": target["name"],
+                "ok": ok,
+                "committed": False,
+                "pushed": False,
+                "stage": "발행 경로 사전 검사",
+                "message": (
+                    f"{target['name']}: conflict" if not ok
+                    else f"{target['name']}: preflight passed"
+                ),
+            }
+
+        with patch.object(git_publish, "PUBLISH_TARGETS", targets):
+            with patch.object(git_publish, "_publish_to_repo", side_effect=fake_publish):
+                result = git_publish.publish_note(
+                    Path("post.mdx"),
+                    title="Example",
+                    content_type="algorithm",
+                    overwrite_existing=False,
+                )
+
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["preflight_aborted"])
+        self.assertEqual(calls, [("baejoon", True), ("portpolio", True)])
+        self.assertTrue(all(not item["ok"] for item in result["targets"]))
+        self.assertIn("전체 발행을 취소", result["message"])
+
+    def test_backlog_preflight_publishes_only_after_all_targets_pass(self):
+        calls = []
+        targets = [{"name": "baejoon"}, {"name": "portpolio"}]
+
+        def fake_publish(*, target, preflight_only=False, **kwargs):
+            calls.append((target["name"], preflight_only))
+            return {
+                "target": target["name"],
+                "ok": True,
+                "committed": not preflight_only,
+                "pushed": not preflight_only,
+                "stage": "발행 경로 사전 검사" if preflight_only else "Git push",
+                "message": f"{target['name']}: {'preflight passed' if preflight_only else 'published'}",
+            }
+
+        with patch.object(git_publish, "PUBLISH_TARGETS", targets):
+            with patch.object(git_publish, "_publish_to_repo", side_effect=fake_publish):
+                result = git_publish.publish_note(
+                    Path("post.mdx"),
+                    title="Example",
+                    content_type="algorithm",
+                    overwrite_existing=False,
+                )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(
+            calls,
+            [
+                ("baejoon", True),
+                ("portpolio", True),
+                ("baejoon", False),
+                ("portpolio", False),
+            ],
+        )
+
     def test_unknown_target_fails_without_publishing_any_repository(self):
         with patch.object(git_publish, "PUBLISH_TARGETS", self.targets), \
              patch.object(git_publish, "_publish_to_repo") as publish:
