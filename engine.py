@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 from datetime import datetime
 
-from config import AUTO_PUSH, HOLD_THIRD_PARTY, LOG_DIR, PUBLISH_TARGETS
+from config import AUTO_PUSH, HOLD_THIRD_PARTY, LOG_DIR, PUBLISH_TARGETS, BACKLOG_MAX_PER_RUN
 from topics import TOPICS, topic_choices
 from publish.git_publish import publish_note
 
@@ -43,6 +43,9 @@ def _parse_args():
     parser.add_argument("--discover-opensource", action="store_true", help="GitHub 인기/최근 활동 후보만 탐색하고 목록을 출력 (글 생성/발행 안 함)")
     parser.add_argument("--count", type=int, default=1,
                         help="주제별 생성 편수 (기본값: 1, --topic both이면 각 주제에 적용)")
+    parser.add_argument("--publish-target", action="append",
+                        choices=[target["name"] for target in PUBLISH_TARGETS] or None,
+                        metavar="NAME", help="발행할 저장소 이름. 여러 번 지정 가능하며, 생략하면 전체 대상에 발행")
     parser.add_argument("--stop-on-error", action="store_true",
                         help="한 편 생성에 실패하면 남은 반복을 중단")
     parser.add_argument("--no-publish", action="store_true", help="생성만 하고 발행 대상 저장소에는 올리지 않음")
@@ -121,9 +124,9 @@ def _resolve_via_inquirer() -> str:
             choice = inquirer.list_input(
                 "기존에 생성된 로컬 초안에 어떤 작업을 할까요?",
                 choices=[
-                    "영문 번역만 처리 (발행하지 않음, 기본 최대 8편/회)",
-                    "번역 완료 + 한국어 검수 통과 글만 발행 (재검수 없음, 기본 최대 8편/회)",
-                    "누적 미발행 초안 전체 정비 (재검수 + 필요한 번역 + 발행, 기본 최대 8편/회)",
+                    f"영문 번역만 처리 (발행하지 않음, 기본 최대 {BACKLOG_MAX_PER_RUN}편/회)",
+                    f"번역 완료 + 한국어 검수 통과 글만 발행 (재검수 없음, 기본 최대 {BACKLOG_MAX_PER_RUN}편/회)",
+                    f"누적 미발행 초안 전체 정비 (재검수 + 필요한 번역 + 발행, 기본 최대 {BACKLOG_MAX_PER_RUN}편/회)",
                     "이전 메뉴",
                 ],
             )
@@ -217,7 +220,7 @@ def _save_publication_state(meta_path, status: str, *,
         print(f"발행 상태를 메타데이터에 기록하지 못했습니다: {path} ({exc})")
 
 
-def run_one(topic_key: str, publish: bool) -> dict:
+def run_one(topic_key: str, publish: bool, target_names: list[str] | None = None) -> dict:
     print(f"\n{'=' * 60}\n[{topic_key}] 생성 시작\n{'=' * 60}")
     result = TOPICS[topic_key].run()
     if not result.get("ok"):
@@ -238,9 +241,9 @@ def run_one(topic_key: str, publish: bool) -> dict:
     if not publish:
         _save_publication_state(
             result.get("meta_path"), "skipped_no_publish",
-            reason="--no-publish 옵션으로 발행 단계를 실행하지 않았습니다.",
+            reason="발행 대상 선택 또는 실행 옵션에 따라 발행 단계를 건너뛰었습니다.",
         )
-        print(f"[{topic_key}] --no-publish 옵션으로 발행은 건너뜀. 파일: {result['path']}")
+        print(f"[{topic_key}] 발행 설정에 따라 발행은 건너뜀. 파일: {result['path']}")
         return result
 
     if not result.get("passed"):
@@ -264,8 +267,10 @@ def run_one(topic_key: str, publish: bool) -> dict:
         )
         return result
 
-    pub = publish_note(result["path"], title=result.get("title", ""), content_type=topic_key,
-                       image_files=result.get("image_files"))
+    pub = publish_note(
+        result["path"], title=result.get("title", ""), content_type=topic_key,
+        image_files=result.get("image_files"), target_names=target_names,
+    )
     print(f"[{topic_key}] 발행 결과:\n{pub['message']}")
     result["publish"] = pub
     _save_publication_state(
@@ -339,69 +344,54 @@ def run_cleanup_manager(*, preview_only: bool = False) -> dict:
     return run_manager(preview_only=preview_only)
 
 
-def main():
-    args = _parse_args()
+def _prompt_generation_settings(default_count: int = 1, *, force_no_publish: bool = False):
+    """Select the article count and publication target from the interactive menus."""
+    import inquirer
 
-    if args.backlog_limit is not None and args.backlog_limit < 1:
-        raise SystemExit("--backlog-limit은 1 이상의 정수여야 합니다.")
+    count_values = list(dict.fromkeys([default_count, 1, 2, 3, 5, 10]))
+    count_labels = {f"{value}편": value for value in count_values}
+    count_labels["직접 입력"] = None
+    selected_count = inquirer.list_input(
+        "주제별 신규 게시글 생성 편수를 선택하세요.",
+        choices=list(count_labels),
+    )
+    count = count_labels[selected_count]
+    if count is None:
+        while True:
+            raw_count = input("생성할 편수를 입력하세요: ").strip()
+            try:
+                count = int(raw_count)
+            except ValueError:
+                print("편수는 정수로 입력해주세요.")
+                continue
+            if count < 1:
+                print("1편 이상의 숫자를 입력해주세요.")
+                continue
+            break
 
-    if args.translate_pending:
-        run_backlog_maintenance(mode="translate", limit=args.backlog_limit)
-        return
+    if force_no_publish:
+        return count, False, None
+    if not PUBLISH_TARGETS:
+        print("ℹ️ PUBLISH_TARGETS가 없어 생성한 글은 로컬에만 저장됩니다.")
+        return count, False, None
 
-    if args.publish_ready:
-        run_backlog_maintenance(mode="publish", limit=args.backlog_limit)
-        return
+    labels = {
+        "전체 등록 저장소에 발행": None,
+        "발행하지 않고 로컬에만 저장": [],
+    }
+    for target in PUBLISH_TARGETS:
+        labels[f"{target['name']} ({target['branch']})"] = [target["name"]]
 
-    if args.publish_backlog or args.maintenance:
-        run_backlog_maintenance(mode="all", limit=args.backlog_limit)
-        return
+    selected = inquirer.list_input(
+        "신규 게시글을 발행할 저장소를 선택하세요.",
+        choices=list(labels),
+    )
+    target_names = labels[selected]
+    return count, bool(target_names is None or target_names), target_names
 
-    if args.cleanup or args.cleanup_preview:
-        run_cleanup_manager(preview_only=args.cleanup_preview)
-        return
 
-    if args.status or args.status_refresh or args.status_json is not None:
-        run_status_report(
-            refresh_remote=args.status_refresh,
-            json_destination=args.status_json if args.status_json is not None else None,
-        )
-        return
-
-    if args.diagnose:
-        from diagnose import run_diagnose
-        from llm_diagnostics import run_llm_diagnose
-        run_diagnose()
-        if not run_llm_diagnose():
-            raise SystemExit(1)
-        return
-
-    if args.llm_diagnose:
-        from llm_diagnostics import run_llm_diagnose
-        if not run_llm_diagnose():
-            raise SystemExit(1)
-        return
-
-    if args.discover_opensource:
-        from sources.github_trending import discover_github_candidates, print_candidates
-        payload = discover_github_candidates()
-        print_candidates(payload)
-        return
-
-    if args.publish_draft:
-        publish_draft(args.publish_draft)
-        return
-
-    if args.count < 1:
-        raise SystemExit("--count는 1 이상의 정수여야 합니다.")
-
-    topic_key = args.topic
-    if not topic_key:
-        if not sys.stdin.isatty():
-            print("⚠️ 비대화형 환경에서는 --topic을 지정해주세요 (troubleshooting | algorithm | opensource | paper-review | both | all)")
-            sys.exit(1)
-        topic_key = _resolve_via_inquirer()
-
+def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> None:
+    """Execute one selected menu action; the caller controls the return to the menu."""
     if topic_key == "exit":
         return
     if topic_key in {"status", "status-refresh"}:
@@ -439,8 +429,18 @@ def main():
             raise SystemExit(1)
         return
 
-    if not args.no_publish and not PUBLISH_TARGETS:
+    count = args.count
+    publish = not args.no_publish
+    target_names = args.publish_target or None
+    if interactive:
+        count, publish, target_names = _prompt_generation_settings(
+            default_count=args.count,
+            force_no_publish=args.no_publish,
+        )
+
+    if publish and not PUBLISH_TARGETS:
         print("ℹ️ .env에 PUBLISH_TARGETS가 없어 발행은 건너뜁니다 (파일은 output_files/ 에 저장됨).")
+        publish = False
 
     if topic_key == "both":
         keys = [key for key in ("troubleshooting", "algorithm") if key in TOPICS]
@@ -448,15 +448,26 @@ def main():
         keys = list(TOPICS.keys())
     else:
         keys = [topic_key]
-    summary = []
-    total_runs = len(keys) * args.count
+    invalid_topics = [key for key in keys if key not in TOPICS]
+    if invalid_topics:
+        raise SystemExit(f"알 수 없는 주제입니다: {', '.join(invalid_topics)}")
 
-    print(f"\n생성 계획: {', '.join(keys)} / 주제별 {args.count}편 / 총 {total_runs}회")
+    summary = []
+    total_runs = len(keys) * count
+    target_label = (
+        "전체 저장소" if target_names is None and publish
+        else ", ".join(target_names) if target_names
+        else "로컬 저장"
+    )
+    print(
+        f"\n생성 계획: {', '.join(keys)} / 주제별 {count}편 / 총 {total_runs}회"
+        f" / 발행 대상: {target_label}"
+    )
     for key in keys:
-        for index in range(1, args.count + 1):
-            print(f"\n[{key}] {index}/{args.count}편 시작")
+        for index in range(1, count + 1):
+            print(f"\n[{key}] {index}/{count}편 시작")
             try:
-                result = run_one(key, publish=not args.no_publish)
+                result = run_one(key, publish=publish, target_names=target_names)
             except KeyboardInterrupt:
                 print("\n사용자 요청으로 중단했습니다.")
                 raise
@@ -473,7 +484,7 @@ def main():
             success = (
                 generated and review_passed and not held
                 and not bool(result.get("english_translation_failed", False))
-                and (args.no_publish or publish_ok)
+                and (not publish or publish_ok)
             )
             summary.append({
                 "topic": key,
@@ -492,14 +503,12 @@ def main():
                 "english_translation_failed": bool(result.get("english_translation_failed", False)),
                 "english_translation_diagnostics": result.get("english_translation_diagnostics", []),
             })
-
             if result.get("reason") == "all_candidates_duplicate":
                 print(
                     f"[{key}] 기존 발행 글과 보류 초안을 제외한 신규 후보가 소진되어 "
                     "남은 생성 횟수를 건너뜁니다."
                 )
                 break
-
             if not success and args.stop_on_error:
                 print("--stop-on-error 옵션에 따라 남은 생성 작업을 중단합니다.")
                 break
@@ -517,7 +526,7 @@ def main():
     print(f"작업 성공(검수 통과 및 요청된 발행 단계 완료): {succeeded}/{len(summary)}")
     print(f"MDX 생성: {generated_count}/{len(summary)}")
     print(f"검수 통과: {review_passed_count}/{generated_count if generated_count else 0}")
-    if not args.no_publish:
+    if publish:
         print(f"발행 단계 성공: {publish_success_count}회")
     if english_translation_failed_count:
         print(f"영문 번역 실패: {english_translation_failed_count}회")
@@ -534,27 +543,95 @@ def main():
             status = "영문 번역 실패(이중언어 발행 보류)"
         elif item["publish_attempted"] and not item["publish_ok"]:
             status = "발행 실패"
-        elif args.no_publish:
+        elif not publish:
             status = "생성/검수 완료(발행 생략)"
         else:
             status = "성공"
-
-        print(f"- [{item['topic']}] {item['index']}/{args.count}: {status}")
+        print(f"- [{item['topic']}] {item['index']}/{count}: {status}")
         if item["english_translation_failed"]:
             for attempt in item.get("english_translation_diagnostics", []):
                 if not attempt.get("passed"):
                     print(f"  번역 {attempt.get('attempt')}: {'; '.join(attempt.get('issues', []))}")
         elif item["publish_attempted"] and not item["publish_ok"]:
-            # Do not hide the actual error behind the article title.
             print(item["publish_message"] or "발행 실패: 상세 메시지가 반환되지 않았습니다.")
         else:
             detail = item["title"] or item["reason"] or item["path"]
             if detail:
                 print(f"  상세: {detail}")
     print("=" * 60)
-
     if failed:
         raise SystemExit(1)
+
+
+def main():
+    args = _parse_args()
+    if args.backlog_limit is not None and args.backlog_limit < 1:
+        raise SystemExit("--backlog-limit은 1 이상의 정수여야 합니다.")
+    if args.translate_pending:
+        run_backlog_maintenance(mode="translate", limit=args.backlog_limit)
+        return
+    if args.publish_ready:
+        run_backlog_maintenance(mode="publish", limit=args.backlog_limit)
+        return
+    if args.publish_backlog or args.maintenance:
+        run_backlog_maintenance(mode="all", limit=args.backlog_limit)
+        return
+    if args.cleanup or args.cleanup_preview:
+        run_cleanup_manager(preview_only=args.cleanup_preview)
+        return
+    if args.status or args.status_refresh or args.status_json is not None:
+        run_status_report(
+            refresh_remote=args.status_refresh,
+            json_destination=args.status_json if args.status_json is not None else None,
+        )
+        return
+    if args.diagnose:
+        from diagnose import run_diagnose
+        from llm_diagnostics import run_llm_diagnose
+        run_diagnose()
+        if not run_llm_diagnose():
+            raise SystemExit(1)
+        return
+    if args.llm_diagnose:
+        from llm_diagnostics import run_llm_diagnose
+        if not run_llm_diagnose():
+            raise SystemExit(1)
+        return
+    if args.discover_opensource:
+        from sources.github_trending import discover_github_candidates, print_candidates
+        payload = discover_github_candidates()
+        print_candidates(payload)
+        return
+    if args.publish_draft:
+        publish_draft(args.publish_draft)
+        return
+
+    if args.count < 1:
+        raise SystemExit("--count는 1 이상의 정수여야 합니다.")
+    if args.topic:
+        _run_selected_topic(args, args.topic, interactive=False)
+        return
+    if not sys.stdin.isatty():
+        print("⚠️ 비대화형 환경에서는 --topic을 지정해주세요 (troubleshooting | algorithm | opensource | paper-review | both | all)")
+        raise SystemExit(1)
+
+    while True:
+        try:
+            topic_key = _resolve_via_inquirer()
+            if topic_key == "exit":
+                return
+            _run_selected_topic(args, topic_key, interactive=True)
+        except KeyboardInterrupt:
+            print("\n사용자 요청으로 메뉴를 종료합니다.")
+            return
+        except SystemExit as exc:
+            if exc.code not in (None, 0):
+                print(f"\n작업이 종료되었습니다: {exc}")
+            continue
+        except Exception as exc:
+            print(f"\n작업 중 오류가 발생했습니다: {type(exc).__name__}: {exc}")
+            print("메인 메뉴로 돌아갑니다.")
+            continue
 
 
 if __name__ == "__main__":

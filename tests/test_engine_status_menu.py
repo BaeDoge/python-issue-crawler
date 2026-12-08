@@ -94,6 +94,53 @@ class EngineStatusMenuTests(unittest.TestCase):
             selected = engine._resolve_via_inquirer()
         self.assertEqual(selected, "both")
 
+    def test_interactive_engine_returns_to_menu_after_each_action(self):
+        fake_stdin = type("FakeStdin", (), {"isatty": lambda self: True})()
+        with patch("sys.argv", ["engine.py"]), \
+             patch("sys.stdin", fake_stdin), \
+             patch.object(engine, "_resolve_via_inquirer", side_effect=["cleanup", "status", "exit"]) as menu, \
+             patch.object(engine, "_run_selected_topic") as run_action:
+            engine.main()
+        self.assertEqual(menu.call_count, 3)
+        self.assertEqual(run_action.call_count, 2)
+        self.assertEqual(run_action.call_args_list[0].args[1], "cleanup")
+        self.assertEqual(run_action.call_args_list[1].args[1], "status")
+
+    def test_interactive_generation_prompts_for_count_and_one_target(self):
+        with patch.object(engine, "PUBLISH_TARGETS", [
+            {"name": "blog-a", "branch": "main"},
+            {"name": "portfolio", "branch": "main"},
+        ]), patch.object(
+            inquirer, "list_input", side_effect=["5편", "portfolio (main)"]
+        ) as choose:
+            count, publish, target_names = engine._prompt_generation_settings()
+
+        self.assertEqual((count, publish, target_names), (5, True, ["portfolio"]))
+        self.assertIn("1편", choose.call_args_list[0].kwargs["choices"])
+        self.assertIn("직접 입력", choose.call_args_list[0].kwargs["choices"])
+
+    def test_interactive_generation_can_publish_everywhere_or_keep_local(self):
+        targets = [{"name": "blog-a", "branch": "main"}]
+        with patch.object(engine, "PUBLISH_TARGETS", targets), patch.object(
+            inquirer, "list_input", side_effect=["2편", "전체 등록 저장소에 발행"]
+        ):
+            count, publish, target_names = engine._prompt_generation_settings()
+        self.assertEqual((count, publish, target_names), (2, True, None))
+
+        with patch.object(engine, "PUBLISH_TARGETS", targets), patch.object(
+            inquirer, "list_input", side_effect=["2편", "발행하지 않고 로컬에만 저장"]
+        ):
+            count, publish, target_names = engine._prompt_generation_settings()
+        self.assertEqual((count, publish, target_names), (2, False, []))
+
+    def test_interactive_generation_allows_custom_article_count(self):
+        targets = [{"name": "blog-a", "branch": "main"}]
+        with patch.object(engine, "PUBLISH_TARGETS", targets), \
+             patch.object(inquirer, "list_input", side_effect=["직접 입력", "blog-a (main)"]), \
+             patch("builtins.input", return_value="7"):
+            count, publish, target_names = engine._prompt_generation_settings()
+        self.assertEqual((count, publish, target_names), (7, True, ["blog-a"]))
+
     def test_backlog_cli_flags_are_available(self):
         with patch("sys.argv", ["engine.py", "--translate-pending", "--backlog-limit", "3"]):
             args = engine._parse_args()

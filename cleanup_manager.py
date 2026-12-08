@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable
@@ -339,10 +342,41 @@ def _sha256(path: Path) -> str:
 
 
 def _write_manifest(path: Path, payload: dict) -> None:
+    """Persist the recovery journal, tolerating short-lived Windows file locks."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(path)
+    serialized = json.dumps(payload, ensure_ascii=False, indent=2)
+    temporary = path.with_name(
+        f".{path.name}.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}.tmp"
+    )
+    with temporary.open("x", encoding="utf-8", newline="\n") as stream:
+        stream.write(serialized)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+    replace_error = None
+    for attempt in range(8):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError as exc:
+            replace_error = exc
+            if attempt < 7:
+                time.sleep(min(0.1 * (attempt + 1), 0.5))
+
+    # Some Windows scanners temporarily deny replace while allowing an in-place write.
+    # Keep the complete temporary file until this fallback succeeds.
+    try:
+        with path.open("w", encoding="utf-8", newline="\n") as stream:
+            stream.write(serialized)
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.unlink(missing_ok=True)
+    except OSError as fallback_error:
+        raise PermissionError(
+            f"manifest 저장 실패: {path}. Windows 파일 잠금 또는 폴더 권한을 확인하세요. "
+            f"임시 복구 파일은 보존했습니다: {temporary}. "
+            f"교체 오류: {replace_error}; 직접 쓰기 오류: {fallback_error}"
+        ) from fallback_error
 
 
 def quarantine_candidates(
@@ -361,8 +395,15 @@ def quarantine_candidates(
         session_dir = quarantine_root / f"{timestamp}_{suffix}"
         suffix += 1
 
+    # mkdir(exist_ok=False) prevents simultaneous runs from sharing one manifest.
+    while True:
+        try:
+            session_dir.mkdir(parents=True, exist_ok=False)
+            break
+        except FileExistsError:
+            session_dir = quarantine_root / f"{timestamp}_{suffix}"
+            suffix += 1
     manifest_path = session_dir / "manifest.json"
-    session_dir.mkdir(parents=True, exist_ok=True)
     manifest = {
         "version": 1,
         "created_at": (now or datetime.now().astimezone()).isoformat(timespec="seconds"),

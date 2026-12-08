@@ -194,6 +194,29 @@ class CleanupManagerTests(unittest.TestCase):
         self.assertTrue(meta.is_file())
         self.assertEqual(mdx.read_text(encoding="utf-8"), "bad draft")
 
+    def test_manifest_write_retries_transient_windows_permission_error(self):
+        import os
+        manifest = self.output / "_quarantine" / "session" / "manifest.json"
+        real_replace = os.replace
+        payload = {"version": 1, "entries": []}
+        attempts = 0
+
+        def flaky_replace(source, destination):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise PermissionError(5, "Access is denied")
+            return real_replace(source, destination)
+
+        with patch(
+            "cleanup_manager.os.replace",
+            side_effect=flaky_replace,
+        ) as replace:
+            cleanup_manager._write_manifest(manifest, payload)
+        self.assertEqual(replace.call_count, 2)
+        self.assertEqual(json.loads(manifest.read_text(encoding="utf-8")), payload)
+        self.assertEqual([p.name for p in manifest.parent.iterdir()], ["manifest.json"])
+
     def test_restore_does_not_overwrite_a_new_file_at_original_path(self):
         original = self._write("troubleshooting/item.mdx", "old content")
         result = cleanup_manager.quarantine_candidates(

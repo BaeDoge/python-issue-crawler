@@ -447,8 +447,9 @@ def publish_note(
     content_type: str,
     image_files: list | None = None,
     overwrite_existing: bool = True,
+    target_names: list[str] | None = None,
 ) -> dict:
-    """Publish the same generated note to every configured target independently."""
+    """Publish a note to selected targets, or all configured targets by default."""
     category = {
         "algorithm": "algorithm",
         "troubleshooting": "troubleshooting",
@@ -465,6 +466,27 @@ def publish_note(
             "message": "PUBLISH_TARGETS가 비어 있습니다. .env에 발행 대상을 하나 이상 설정해주세요.",
         }
 
+    if target_names is None:
+        selected_targets = list(PUBLISH_TARGETS)
+    else:
+        requested_names = list(dict.fromkeys(
+            str(name).strip() for name in target_names if str(name).strip()
+        ))
+        known_names = {target["name"] for target in PUBLISH_TARGETS}
+        unknown_names = [name for name in requested_names if name not in known_names]
+        if unknown_names:
+            return {
+                "ok": False, "committed": False, "pushed": False, "targets": [],
+                "message": "알 수 없는 발행 대상입니다: " + ", ".join(unknown_names),
+            }
+        selected_set = set(requested_names)
+        selected_targets = [target for target in PUBLISH_TARGETS if target["name"] in selected_set]
+    if not selected_targets:
+        return {
+            "ok": False, "committed": False, "pushed": False, "targets": [],
+            "message": "선택된 발행 대상이 없습니다.",
+        }
+
     results = [
         _publish_to_repo(
             target=target,
@@ -475,7 +497,7 @@ def publish_note(
             category=category,
             overwrite_existing=overwrite_existing,
         )
-        for target in PUBLISH_TARGETS
+        for target in selected_targets
     ]
     successes = [item for item in results if item["ok"]]
     return {

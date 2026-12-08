@@ -7,13 +7,15 @@ content is ready for bilingual targets, and the publisher confirms no conflictin
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from config import AUTO_PUSH, HOLD_THIRD_PARTY, OUTPUT_DIR, PUBLISH_TARGETS, MDX_ALLOWED_COMPONENTS
+from config import (
+    AUTO_PUSH, HOLD_THIRD_PARTY, OUTPUT_DIR, PUBLISH_TARGETS,
+    MDX_ALLOWED_COMPONENTS, BACKLOG_MAX_PER_RUN,
+  )
 from topics import TOPICS
 from topics.note_format import parse_note_text
 
@@ -946,10 +948,7 @@ def run_backlog_maintenance(
             "items": [],
         }
     if limit is None:
-        try:
-            limit = max(1, int(os.getenv("BACKLOG_MAX_PER_RUN", "8")))
-        except ValueError:
-            limit = 8
+        limit = BACKLOG_MAX_PER_RUN
     limit = max(1, int(limit))
 
     rows = scan_backlog(mode=mode, refresh_remotes=refresh_remotes)

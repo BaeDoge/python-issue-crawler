@@ -11,7 +11,7 @@ import time
 from crewai import Task, Crew, Process
 
 from crew_builder import build_translator_agent
-from config import llm_translator_fallbacks, TRANSLATOR_CIRCUIT_WAIT_MAX_SECONDS
+from config import llm_translator_fallbacks, TRANSLATOR_CIRCUIT_WAIT_MAX_SECONDS, CREW_VERBOSE
 from topics.note_format import parse_note_text
 from verify.code_blocks import iter_fenced_code_blocks, mask_fenced_code_blocks, replace_fenced_code_blocks
 from verify.rich_mdx import validate_rich_mdx_components
@@ -417,7 +417,7 @@ def translate_note(
                     expected_output="English note in the requested Markdown format",
                     agent=agent,
                 )
-                Crew(agents=[agent], tasks=[task], process=Process.sequential, verbose=True).kickoff()
+                Crew(agents=[agent], tasks=[task], process=Process.sequential, verbose=CREW_VERBOSE).kickoff()
                 raw = str(task.output.raw)
             except Exception as exc:
                 circuit_info = provider_circuit_open_info(exc)

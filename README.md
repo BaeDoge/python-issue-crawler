@@ -83,6 +83,8 @@ OMNIROUTE_API_KEY=your_api_key
 
 Optional model IDs can be set separately for Scout, Writer, Verifier, Translator, and Repairer. See .env.example for the complete configuration.
 
+Set `BACKLOG_MAX_PER_RUN` to control how many existing drafts are translated or maintained in one run (default: 8). Set `CREW_VERBOSE=false` to hide long prompts and intermediate agent output while retaining pipeline-stage messages; use `true` for detailed debugging logs.
+
 ## Configure publication targets
 
 PUBLISH_TARGETS is a JSON array in .env. Each entry identifies a local Git clone and the paths used for Korean articles, English articles, images, and the target branch.
@@ -123,6 +125,8 @@ Open the interactive menu:
 uv run engine.py
 ~~~
 
+The interactive menu asks how many new articles to create and where to publish them: all configured repositories, one selected repository, or local-only output. From the command line, use `--count` and `--publish-target`; omitting `--publish-target` preserves the default behavior of publishing to every configured target.
+
 Create articles from the command line:
 
 ~~~bash
@@ -140,6 +144,9 @@ uv run engine.py --topic all
 
 # Three articles for the selected topic
 uv run engine.py --topic algorithm --count 3
+
+# Publish only to one configured target (use its PUBLISH_TARGETS name)
+uv run engine.py --topic algorithm --count 2 --publish-target baejoon
 
 # Generate locally without publishing
 uv run engine.py --topic both --no-publish
@@ -183,6 +190,9 @@ uv run engine.py --cleanup-preview
 
 # Open the cleanup and recovery menu
 uv run engine.py --cleanup
+
+# Process at most four drafts in one maintenance run (overrides the .env default)
+uv run engine.py --maintenance --backlog-limit 4
 ~~~
 
 The status report compares local drafts with files on configured remote branches. It does not verify that a downstream Vercel deployment has completed.

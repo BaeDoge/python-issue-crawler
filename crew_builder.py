@@ -7,7 +7,10 @@ CrewAI 에이전트 공통 빌더
 """
 
 from crewai import Agent
-from config import llm_scout, llm_writer, llm_verifier, llm_translator, llm_repairer
+from config import (
+    llm_scout, llm_writer, llm_verifier, llm_translator, llm_repairer,
+    CREW_VERBOSE,
+  )
 
 COMMON_GUARDRAILS = (
     "⚠️ 항상 지킬 것: (1) 오직 한국어로만 쓴다 — 다른 언어 문자가 섞이면 안 된다. "
@@ -25,7 +28,7 @@ def build_scout_agent(*, judging_criteria: str) -> Agent:
         goal="주어진 후보 목록 중 이번 작업 기준에 가장 잘 맞는 것 하나를 고른다",
         backstory=f"후보를 골라주는 리서처. 판단 기준: {judging_criteria}",
         llm=llm_scout,
-        verbose=True,
+        verbose=CREW_VERBOSE,
         max_iter=2,
         respect_context_window=True,
     )
@@ -62,7 +65,7 @@ def build_writer_agent(
         goal=goal,
         backstory=f"{backstory}\n\n{style_guardrails}",
         llm=llm_writer,
-        verbose=True,
+        verbose=CREW_VERBOSE,
         max_iter=3,
         respect_context_window=True,
     )
@@ -85,7 +88,7 @@ def build_reviewer_agent(
         goal=goal,
         backstory=f"발행 직전 마지막 검수자. 확인 항목: {checklist}\n\n{reviewer_rules}",
         llm=llm_verifier,
-        verbose=True,
+        verbose=CREW_VERBOSE,
         max_iter=2,
         respect_context_window=True,
     )
@@ -104,7 +107,7 @@ def build_cloud_repair_agent(*, role: str, goal: str, backstory: str) -> Agent:
             "실행하지 않은 코드를 실행했다고 주장하지 않으며, 출처에 없는 사실을 만들어내지 않는다."
         ),
         llm=llm_repairer,
-        verbose=True,
+        verbose=CREW_VERBOSE,
         max_iter=1,
         respect_context_window=True,
     )
@@ -122,7 +125,7 @@ def build_translator_agent(*, llm_override=None) -> Agent:
             "translate prose and comments only."
         ),
         llm=llm_override or llm_translator,
-        verbose=True,
+        verbose=CREW_VERBOSE,
         max_iter=2,
         respect_context_window=True,
     )
