@@ -658,18 +658,18 @@ def _review_and_publish(path: Path, meta: dict, spec) -> dict:
     elif _translation_required():
         print("[영문 번역] 기존 번역본이 현재 한국어 초안과 일치하고 검증도 통과해 재번역을 건너뜁니다.")
 
-    from publish.git_publish import publish_note
-    publish_result = publish_note(
+    publish_result = _publish_unconfirmed_targets(
         path,
         title=str(meta.get("title") or new_data["title"]),
         content_type=spec.key,
         image_files=meta.get("image_files", []),
-        overwrite_existing=False,
+        meta=meta,
     )
     meta["publication"] = {
         "status": (
             "pushed" if publish_result.get("ok") and publish_result.get("pushed")
             else "committed_or_already_present" if publish_result.get("ok")
+            else "partial_publish" if any(item.get("ok") for item in publish_result.get("targets", []))
             else "publish_failed"
         ),
         "updated_at": _now(),
@@ -740,18 +740,18 @@ def _publish_reviewed_article(path: Path, meta: dict, spec) -> dict:
     if korean_issues:
         return {"ok": False, "reason": f"한국어 MDX 검증 미통과: {korean_issues}"}
 
-    from publish.git_publish import publish_note
-    result = publish_note(
+    result = _publish_unconfirmed_targets(
         path,
         title=str(meta.get("title") or path.stem),
         content_type=spec.key,
         image_files=meta.get("image_files", []) if isinstance(meta.get("image_files"), list) else [],
-        overwrite_existing=False,
+        meta=meta,
     )
     meta["publication"] = {
         "status": (
             "pushed" if result.get("ok") and result.get("pushed")
             else "committed_or_already_present" if result.get("ok")
+            else "partial_publish" if any(item.get("ok") for item in result.get("targets", []))
             else "publish_failed"
         ),
         "updated_at": _now(),
@@ -818,6 +818,116 @@ def _remote_matches(target: dict, article: Path, topic: str, *, refresh: bool = 
         if expected.strip() != remote.strip():
             return False
     return True
+
+
+def _publish_unconfirmed_targets(
+    article: Path,
+    *,
+    title: str,
+    content_type: str,
+    image_files: list | None,
+    meta: dict,
+) -> dict:
+    """Publish only to targets not already confirmed on their current remote branch.
+
+    A target that succeeded during a previous partial run is rechecked against origin.
+    If the exact article is still present there, it is retained as successful and is
+    not pushed again. If the remote content changed or disappeared, that target becomes
+    eligible for publication again. Conflicting different content remains a failure;
+    it is never overwritten automatically.
+    """
+    from publish.git_publish import publish_note
+
+    previous_publication = meta.get("publication")
+    previous_targets = (
+        previous_publication.get("targets", [])
+        if isinstance(previous_publication, dict) else []
+    )
+    previous_by_name = {
+        str(item.get("target")): item
+        for item in previous_targets
+        if isinstance(item, dict) and item.get("target")
+    }
+
+    confirmed: set[str] = set()
+    for target in PUBLISH_TARGETS:
+        name = str(target.get("name") or "")
+        previous = previous_by_name.get(name)
+        if not name or not previous or not previous.get("ok"):
+            continue
+        try:
+            still_matches = _remote_matches(target, article, content_type, refresh=False)
+        except (OSError, subprocess.SubprocessError):
+            still_matches = False
+        if still_matches:
+            confirmed.add(name)
+
+    pending_names = [
+        str(target["name"])
+        for target in PUBLISH_TARGETS
+        if str(target.get("name") or "") not in confirmed
+    ]
+
+    if pending_names:
+        current_result = publish_note(
+            article,
+            title=title,
+            content_type=content_type,
+            image_files=image_files,
+            overwrite_existing=False,
+            target_names=pending_names,
+        )
+    else:
+        current_result = {
+            "ok": True,
+            "committed": False,
+            "pushed": False,
+            "targets": [],
+            "message": "모든 발행 대상에서 현재 게시글을 확인했습니다.",
+        }
+
+    current_by_name = {
+        str(item.get("target")): item
+        for item in current_result.get("targets", [])
+        if isinstance(item, dict) and item.get("target")
+    }
+
+    merged_targets = []
+    messages = []
+    for target in PUBLISH_TARGETS:
+        name = str(target.get("name") or "")
+        if name in confirmed:
+            old = previous_by_name[name]
+            item = {
+                **old,
+                "target": name,
+                "ok": True,
+                "stage": "이전 발행 확인",
+                "message": f"{name}: 이전 실행에서 원격 게시글 일치를 확인해 재발행을 건너뛰었습니다.",
+            }
+        else:
+            item = current_by_name.get(name) or {
+                "target": name,
+                "ok": False,
+                "committed": False,
+                "pushed": False,
+                "stage": "발행 결과 확인",
+                "message": f"{name}: 이번 발행 시도에서 결과를 받지 못했습니다.",
+            }
+        merged_targets.append(item)
+        messages.append(str(item.get("message") or f"{name}: 결과 메시지 없음"))
+
+    all_succeeded = bool(merged_targets) and all(item.get("ok") for item in merged_targets)
+    return {
+        **current_result,
+        "ok": all_succeeded,
+        "committed": any(item.get("committed") for item in merged_targets),
+        "pushed": any(item.get("pushed") for item in merged_targets),
+        "targets": merged_targets,
+        "attempted_targets": pending_names,
+        "skipped_confirmed_targets": sorted(confirmed),
+        "message": "\n".join(messages),
+    }
 
 
 def _already_published_everywhere(article: Path, topic: str, *, refresh: bool = False) -> bool:

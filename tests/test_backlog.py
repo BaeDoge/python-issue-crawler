@@ -265,6 +265,113 @@ class BacklogParsingTests(unittest.TestCase):
         self.assertEqual(saved_meta["english_translation"]["status"], "ready")
 
 
+class PartialPublicationRetryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.article = self.root / "algorithm" / "sample.mdx"
+        self.article.parent.mkdir(parents=True)
+        self.article.write_text(
+            "---\ntitle: Sample\nsummary: Summary\n---\n\n## Solution\nContent.\n",
+            encoding="utf-8",
+        )
+        self.targets = [{"name": "baejoon"}, {"name": "portpolio"}]
+        self.meta = {
+            "title": "Sample",
+            "review_passed": True,
+            "image_files": [],
+            "publication": {
+                "status": "publish_failed",
+                "targets": [
+                    {
+                        "target": "baejoon",
+                        "ok": False,
+                        "stage": "기존 게시글 충돌 확인",
+                        "message": "baejoon: conflicting article",
+                    },
+                    {
+                        "target": "portpolio",
+                        "ok": True,
+                        "committed": True,
+                        "pushed": True,
+                        "stage": "Git push",
+                        "message": "portpolio: push complete",
+                    },
+                ],
+            },
+        }
+        self.spec = SimpleNamespace(key="algorithm")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_reviewed_publish_retries_only_target_not_confirmed_on_remote(self):
+        failed_baejoon = {
+            "target": "baejoon",
+            "ok": False,
+            "committed": False,
+            "pushed": False,
+            "stage": "기존 게시글 충돌 확인",
+            "message": "baejoon: existing content differs",
+        }
+        publish_result = {
+            "ok": False,
+            "committed": False,
+            "pushed": False,
+            "targets": [failed_baejoon],
+            "message": failed_baejoon["message"],
+        }
+
+        def remote_matches(target, article, topic, refresh=False):
+            return target["name"] == "portpolio"
+
+        with patch.object(backlog, "HOLD_THIRD_PARTY", False), \
+             patch.object(backlog, "PUBLISH_TARGETS", self.targets), \
+             patch.object(backlog, "_remote_matches", side_effect=remote_matches), \
+             patch("verify.mdx.validate_mdx_markup", return_value=[]), \
+             patch("publish.git_publish.publish_note", return_value=publish_result) as publish:
+            result = backlog._publish_reviewed_article(self.article, self.meta, self.spec)
+
+        self.assertFalse(result["ok"])
+        publish.assert_called_once()
+        self.assertEqual(publish.call_args.kwargs["target_names"], ["baejoon"])
+        by_name = {item["target"]: item for item in result["publish"]["targets"]}
+        self.assertFalse(by_name["baejoon"]["ok"])
+        self.assertTrue(by_name["portpolio"]["ok"])
+        self.assertIn("이전 실행에서 원격 게시글 일치", by_name["portpolio"]["message"])
+        saved = json.loads(self.article.with_suffix(".meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["publication"]["status"], "partial_publish")
+        self.assertEqual(saved["publication"]["targets"], result["publish"]["targets"])
+
+    def test_previously_successful_target_is_retried_when_remote_no_longer_matches(self):
+        from backlog import _publish_unconfirmed_targets
+
+        result = {
+            "ok": True,
+            "committed": False,
+            "pushed": True,
+            "targets": [
+                {"target": "baejoon", "ok": True, "pushed": True, "message": "baejoon ok"},
+                {"target": "portpolio", "ok": True, "pushed": True, "message": "portpolio ok"},
+            ],
+            "message": "both ok",
+        }
+        with patch.object(backlog, "PUBLISH_TARGETS", self.targets), \
+             patch.object(backlog, "_remote_matches", return_value=False), \
+             patch("publish.git_publish.publish_note", return_value=result) as publish:
+            combined = _publish_unconfirmed_targets(
+                self.article,
+                title="Sample",
+                content_type="algorithm",
+                image_files=[],
+                meta=self.meta,
+            )
+
+        self.assertEqual(publish.call_args.kwargs["target_names"], ["baejoon", "portpolio"])
+        self.assertTrue(combined["ok"])
+        self.assertEqual(combined["skipped_confirmed_targets"], [])
+
+
 class PublisherConflictTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
