@@ -1,8 +1,9 @@
 """
-코드 트러블슈팅 — 파이썬/라이브러리에서 흔하게 만나는 에러 (구조화 노트)
+소프트웨어 트러블슈팅 — 언어·프레임워크·인프라에서 발생한 실제 문제 (구조화 노트)
 ========================================================================
-소재: sources/registry.py의 TROUBLESHOOTING_SEEDS(흔한 에러 목록)에서 무작위로 골라
-StackOverflow의 "채택 답변 + 높은 추천 수" Q&A를 후보로 삼습니다. 해결책이 없는 글을
+소재: Python 오류 시드와 언어·프레임워크·인프라별 Stack Overflow 태그 검색,
+GitHub closed issue에서 실제 문제 사례를 수집합니다. "채택 답변 + 재현 가능한 증상"을
+우선 후보로 삼습니다. 해결책이 없는 글을
 쓰게 되는 문제(예: "접근 권한 대기")를 막으려고 답변이 실제로 있는 후보만 씁니다.
 보조: 티스토리/velog의 한국어 글은 정확한 주제 일치가 확인된 텍스트만 참고합니다. 이미지 후보로는 사용하지 않습니다.
 섹션: 현상 / 원인 / 해결 방법 / 다른 해결 방법 / 추가 참고사항
@@ -27,7 +28,7 @@ from verify.troubleshooting_eligibility import evaluate_troubleshooting_topic
 from topics._common import TopicSpec, run_topic
 
 KEY = "troubleshooting"
-LABEL = "코드 트러블슈팅"
+LABEL = "소프트웨어 트러블슈팅"
 SECTION_NAMES = ["현상", "원인", "해결 방법", "다른 해결 방법", "추가 참고사항"]
 MIN_ANSWER_CHARS = 80   # 답변 본문이 이보다 짧으면 해결 단서가 없다고 보고 건너뜀
 
