@@ -69,7 +69,7 @@ class MultiStackDiscoveryTests(unittest.TestCase):
 
     def test_non_python_incidents_pass_eligibility_gate(self):
         samples = [
-            ("CORS preflight request fails", "The browser blocks the request because the CORS policy rejects the origin."),
+            ("CORS preflight request fails", "The browser reports 'blocked by CORS policy' for this cross-origin request."),
             ("Node.js ECONNREFUSED when connecting to Redis", "connect ECONNREFUSED 127.0.0.1:6379"),
             ("Kubernetes pod stuck in CrashLoopBackOff", "The container repeatedly exits and Kubernetes reports CrashLoopBackOff."),
             ("Nginx returns 502 Bad Gateway", "Requests through the reverse proxy return 502 Bad Gateway."),
