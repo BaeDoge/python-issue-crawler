@@ -92,33 +92,70 @@ query questionContent($titleSlug: String!) {
 """
 
 
+def _select_diverse_candidates(candidates: list[dict], limit: int) -> list[dict]:
+    """Prefer a spread of LeetCode topic tags instead of returning one dense cluster."""
+    remaining = list(candidates)
+    random.shuffle(remaining)
+    selected: list[dict] = []
+    tag_counts: dict[str, int] = {}
+
+    while remaining and len(selected) < max(0, limit):
+        best_index = 0
+        best_score = float("-inf")
+        for index, candidate in enumerate(remaining):
+            tags = list(dict.fromkeys(
+                str(tag).strip().casefold()
+                for tag in (candidate.get("tags") or [])
+                if str(tag).strip()
+            ))
+            score = (
+                sum(1.0 / (1 + tag_counts.get(tag, 0)) for tag in tags) / len(tags)
+                if tags else 0.0
+            )
+            if score > best_score:
+                best_score = score
+                best_index = index
+
+        candidate = remaining.pop(best_index)
+        selected.append(candidate)
+        for tag in {
+            str(value).strip().casefold()
+            for value in (candidate.get("tags") or [])
+            if str(value).strip()
+        }:
+            tag_counts[tag] = tag_counts.get(tag, 0) + 1
+
+    return selected
+
+
 def leetcode_candidates(limit: int = 6) -> list:
-    """난이도 Easy/Medium 위주로 몇 개 가져온다. paidOnly(유료 전용) 문제는 제외."""
+    """Fetch Easy/Medium problems, then select a tag-diverse candidate set."""
     candidates = []
     seen_slugs = set()
-    skip = random.randint(0, 1800)  # 오래된/인기 문제에 치우치지 않도록 넓은 구간에서 표본 추출
+    skip = random.randint(0, 1800)
+    per_difficulty_limit = max(limit, 24)
+
     for difficulty in ALGORITHM_DIFFICULTY:
         data = _graphql(_LIST_QUERY, {
-            "categorySlug": "", "skip": skip, "limit": limit,
+            "categorySlug": "", "skip": skip, "limit": per_difficulty_limit,
             "filters": {"difficulty": difficulty},
         })
         if not data:
             continue
         questions = data.get("problemsetQuestionList", {}).get("questions", [])
         for q in questions:
-            if q.get("paidOnly") or q["titleSlug"] in seen_slugs:
+            slug = q.get("titleSlug")
+            if q.get("paidOnly") or not slug or slug in seen_slugs:
                 continue
-            seen_slugs.add(q["titleSlug"])
+            seen_slugs.add(slug)
             candidates.append({
                 "source": "leetcode",
-                "title": f"LeetCode {q['frontendQuestionId']} - {q['title']}",
+                "title": f"LeetCode {q.get('frontendQuestionId')} - {q.get('title')}",
                 "signal": q.get("difficulty"),
-                "link": f"https://leetcode.com/problems/{q['titleSlug']}/",
-                "title_slug": q["titleSlug"],
-                "tags": [t["name"] for t in q.get("topicTags", [])][:3],
+                "link": f"https://leetcode.com/problems/{slug}/",
+                "title_slug": slug,
+                "tags": [tag.get("name") for tag in q.get("topicTags", []) if tag.get("name")][:6],
             })
-        if len(candidates) >= limit:
-            break
 
     if not candidates:
         for slug in random.sample(ALGORITHM_FALLBACK_SLUGS, k=min(limit, len(ALGORITHM_FALLBACK_SLUGS))):
@@ -131,8 +168,7 @@ def leetcode_candidates(limit: int = 6) -> list:
                 "tags": [],
             })
 
-    return candidates[:limit]
-
+    return _select_diverse_candidates(candidates, limit)
 
 def _html_to_text(html: str) -> str:
     text = re.sub(r"<(br|/p|/div|/li)\s*/?>", "\n", html, flags=re.IGNORECASE)
