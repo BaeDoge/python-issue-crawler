@@ -375,9 +375,15 @@ def _deterministic_check(
         return {"passed": not issues, "issues": issues}
     return check
 
-def _pick_candidate_with_context(spec: TopicSpec, candidates: list, chosen: dict):
-    """선택된 후보부터 시작해서, 상세 자료를 못 가져오면 다음 후보로 넘어간다."""
-    order = [chosen] + [c for c in candidates if c is not chosen]
+def _pick_candidate_with_context(
+    spec: TopicSpec,
+    candidates: list,
+    chosen: dict,
+    *,
+    allow_fallback: bool = True,
+):
+    """Fetch context for a candidate; approved candidates never silently switch topics."""
+    order = [chosen] + [c for c in candidates if c is not chosen] if allow_fallback else [chosen]
     for cand in order[:MAX_CONTEXT_ATTEMPTS]:
         ctx = spec.build_context(cand)
         has_context = bool(ctx.get("context_text"))
@@ -531,8 +537,9 @@ def _refine_with_retries(*, writer_agent, critic_agent, initial_prompt: str,
             "attempts": completed_attempts, "best_attempt": best_attempt, "history": all_history,
             "review_error": review_error_seen or bool(best_result.get("review_error"))}
 
-def run_topic(spec: TopicSpec) -> dict:
-    discovered_candidates = spec.gather_candidates()
+def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dict:
+    # A manually approved candidate is authoritative: do not call discovery or Scout again.
+    discovered_candidates = [selected_candidate] if selected_candidate is not None else spec.gather_candidates()
     existing_topics = history.known_topics(spec.key)
     candidates, duplicate_skips = history.filter_candidates(
         spec.key, discovered_candidates, existing_records=existing_topics
@@ -547,6 +554,9 @@ def run_topic(spec: TopicSpec) -> dict:
             matched = item.get("matched_title")
             suffix = f" (기존 주제: {matched})" if matched else ""
             print(f"  - {title}: {item['reason']}{suffix}")
+    if selected_candidate is not None and not candidates:
+        print(f"⚠️ [{spec.label}] 승인한 후보가 검토 이후 중복/사용 이력에 걸려 생성하지 않습니다.")
+        return {"ok": False, "reason": "selected_candidate_no_longer_eligible", "duplicate_skips": len(duplicate_skips)}
     if not candidates:
         # Candidate discovery is paginated; an empty current window is not global exhaustion.
         print(
@@ -555,63 +565,72 @@ def run_topic(spec: TopicSpec) -> dict:
         )
         return {"ok": False, "reason": "no_candidates", "duplicate_skips": len(duplicate_skips)}
 
-    scout = build_scout_agent(judging_criteria=spec.scout_criteria)
-    from verify.topic_dedup import find_related_topics
-
-    scout_candidates = []
-    for candidate in candidates[:24]:
-        related = find_related_topics(
-            candidate.get("title", ""),
-            existing_topics,
-            context=candidate.get("body_excerpt", ""),
-            limit=2,
-        )
-        scout_candidates.append({
-            "title": candidate["title"],
-            "problem_excerpt": str(candidate.get("body_excerpt") or "")[:360],
-            "issue_signals": (candidate.get("topic_eligibility") or {}).get("signals", []),
-            "signal": candidate.get("signal"),
-            "source": candidate.get("source"),
-            "meta": candidate.get("meta"),
-            "topic_area": candidate.get("topic_area"),
-            "technology_tag": candidate.get("technology_tag"),
-            "tags": candidate.get("tags", []),
-            "related_existing_topics": related,
-        })
-    candidates_text = json.dumps(scout_candidates, ensure_ascii=False)
-    scout_task = Task(
-        description=(
-            f"{spec.scout_criteria}\n\n"
-            f"후보 목록(JSON):\n{candidates_text}\n\n"
-            "후보 객체의 related_existing_topics는 로컬 인덱스에서 추린 소수의 유사 주제다. "
-            "이 항목은 중복 여부를 확인하기 위한 참고 자료이며, 같은 라이브러리나 비슷한 단어만으로 "
-            "중복 판정하지 말 것. 실제 오류 원인과 해결 방법이 같은지 비교해라. "
-            "기존 주제 전체 목록은 프롬프트에 넣지 않는다. 중복 여부가 명확한 후보는 선택하지 말고, "
-            "서로 다른 문제인 후보는 같은 라이브러리를 사용해도 선택할 수 있다. "
-            "후보가 모두 중복이면 정확히 NO_UNIQUE_CANDIDATE만 출력해라. "
-            "트러블슈팅 후보의 issue_signals는 원문 질문/이슈에서 확인된 문제 단서다. "
-            "단서가 약하거나 제목/본문이 단순 사용법 질문에 가까우면 선택하지 말 것.\n\n"
-            "고유 후보 하나를 선택하면 해당 후보의 title 필드 값을 정확히 그대로 출력해라. "
-            "다른 설명은 붙이지 말 것."
-        ),
-        expected_output="후보 목록 중 하나의 title 값 그대로",
-        agent=scout,
-    )
-    Crew(agents=[scout], tasks=[scout_task], process=Process.sequential, verbose=CREW_VERBOSE).kickoff()
-    chosen_raw = _strip_think(str(scout_task.output.raw))
-    if "NO_UNIQUE_CANDIDATE" in chosen_raw.upper():
-        print(
-            f"⚠️ [{spec.label}] 현재 후보 묶음에서 선택 가능한 고유 주제를 찾지 못했습니다. "
-            "다음 검색 구간에서 다른 후보를 탐색합니다."
-        )
-        return {"ok": False, "reason": "no_candidates", "duplicate_skips": len(duplicate_skips)}
-    chosen = next((c for c in candidates if c["title"] == chosen_raw.strip()), None)
-    if chosen is None:
-        # Deterministic URL/title deduplication already ran; only fall back within
-        # that filtered candidate pool if the Scout response format is malformed.
+    if selected_candidate is not None:
         chosen = candidates[0]
+        print(f"[{spec.label}] 사용자가 승인한 후보를 그대로 사용합니다: {chosen.get('title', '')}")
+    else:
+        scout = build_scout_agent(judging_criteria=spec.scout_criteria)
+        from verify.topic_dedup import find_related_topics
 
-    chosen, ctx = _pick_candidate_with_context(spec, candidates, chosen)
+        scout_candidates = []
+        for candidate in candidates[:24]:
+            related = find_related_topics(
+                candidate.get("title", ""),
+                existing_topics,
+                context=candidate.get("body_excerpt", ""),
+                limit=2,
+            )
+            scout_candidates.append({
+                "title": candidate["title"],
+                "problem_excerpt": str(candidate.get("body_excerpt") or "")[:360],
+                "issue_signals": (candidate.get("topic_eligibility") or {}).get("signals", []),
+                "signal": candidate.get("signal"),
+                "source": candidate.get("source"),
+                "meta": candidate.get("meta"),
+                "topic_area": candidate.get("topic_area"),
+                "technology_tag": candidate.get("technology_tag"),
+                "tags": candidate.get("tags", []),
+                "related_existing_topics": related,
+            })
+        candidates_text = json.dumps(scout_candidates, ensure_ascii=False)
+        scout_task = Task(
+            description=(
+                f"{spec.scout_criteria}\n\n"
+                f"후보 목록(JSON):\n{candidates_text}\n\n"
+                "후보 객체의 related_existing_topics는 로컬 인덱스에서 추린 소수의 유사 주제다. "
+                "이 항목은 중복 여부를 확인하기 위한 참고 자료이며, 같은 라이브러리나 비슷한 단어만으로 "
+                "중복 판정하지 말 것. 실제 오류 원인과 해결 방법이 같은지 비교해라. "
+                "기존 주제 전체 목록은 프롬프트에 넣지 않는다. 중복 여부가 명확한 후보는 선택하지 말고, "
+                "서로 다른 문제는 같은 라이브러리를 사용해도 선택할 수 있다. "
+                "후보가 모두 중복이면 정확히 NO_UNIQUE_CANDIDATE만 출력해라. "
+                "트러블슈팅 후보의 issue_signals는 원문 질문/이슈에서 확인된 문제 단서다. "
+                "단서가 약하거나 제목/본문이 단순 사용법 질문에 가까우면 선택하지 말 것.\n\n"
+                "고유 후보 하나를 선택하면 해당 후보의 title 필드 값을 정확히 그대로 출력해라. "
+                "다른 설명은 붙이지 말 것."
+            ),
+            expected_output="후보 목록 중 하나의 title 값 그대로",
+            agent=scout,
+        )
+        Crew(agents=[scout], tasks=[scout_task], process=Process.sequential, verbose=CREW_VERBOSE).kickoff()
+        chosen_raw = _strip_think(str(scout_task.output.raw))
+        if "NO_UNIQUE_CANDIDATE" in chosen_raw.upper():
+            print(
+                f"⚠️ [{spec.label}] 현재 후보 묶음에서 선택 가능한 고유 주제를 찾지 못했습니다. "
+                "다음 검색 구간에서 다른 후보를 탐색합니다."
+            )
+            return {"ok": False, "reason": "no_candidates", "duplicate_skips": len(duplicate_skips)}
+        chosen = next((c for c in candidates if c["title"] == chosen_raw.strip()), None)
+        if chosen is None:
+            # Deterministic URL/title deduplication already ran; only fall back within
+            # that filtered candidate pool if the Scout response format is malformed.
+            chosen = candidates[0]
+
+    chosen, ctx = _pick_candidate_with_context(
+        spec,
+        candidates,
+        chosen,
+        allow_fallback=selected_candidate is None,
+    )
     if not chosen:
         print(f"⚠️ [{spec.label}] 어떤 후보도 상세 자료를 가져오지 못했습니다. 소스 접속/스크래핑 설정을 확인해주세요.")
         return {"ok": False, "reason": "no_context"}

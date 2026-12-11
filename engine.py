@@ -40,6 +40,14 @@ from publish.git_publish import publish_note
 def _parse_args():
     parser = argparse.ArgumentParser(description="기술 콘텐츠를 생성하고 설정된 저장소에 발행합니다")
     parser.add_argument("--topic", choices=[*TOPICS.keys(), "both", "all"], help="생성할 주제 (생략하면 메뉴가 뜸)")
+    parser.add_argument(
+        "--review-candidates",
+        nargs="?",
+        const="all",
+        choices=[*TOPICS.keys(), "all"],
+        metavar="TOPIC",
+        help="후보만 수집해 기존 글과 비교하고, 승인한 후보만 생성 (예: --review-candidates troubleshooting)",
+    )
     parser.add_argument("--discover-opensource", action="store_true", help="GitHub 인기/최근 활동 후보만 탐색하고 목록을 출력 (글 생성/발행 안 함)")
     parser.add_argument("--count", type=int, default=1,
                         help="주제별 생성 편수 (기본값: 1, --topic both이면 각 주제에 적용)")
@@ -90,6 +98,7 @@ def _resolve_via_inquirer() -> str:
             "어떤 작업을 할까요?",
             choices=[
                 "신규 게시글 작성",
+                "신규 주제 후보 검토",
                 "기존 초안 번역/발행 관리",
                 "게시 현황 확인",
                 "로컬 초안 정리/복구",
@@ -119,6 +128,9 @@ def _resolve_via_inquirer() -> str:
             if choice.startswith("전체 주제"):
                 return "all"
             return topic_labels[choice]
+
+        if category == "신규 주제 후보 검토":
+            return "candidate-review"
 
         if category == "기존 초안 번역/발행 관리":
             choice = inquirer.list_input(
@@ -220,9 +232,19 @@ def _save_publication_state(meta_path, status: str, *,
         print(f"발행 상태를 메타데이터에 기록하지 못했습니다: {path} ({exc})")
 
 
-def run_one(topic_key: str, publish: bool, target_names: list[str] | None = None) -> dict:
+def run_one(
+    topic_key: str,
+    publish: bool,
+    target_names: list[str] | None = None,
+    *,
+    selected_candidate: dict | None = None,
+) -> dict:
     print(f"\n{'=' * 60}\n[{topic_key}] 생성 시작\n{'=' * 60}")
-    result = TOPICS[topic_key].run()
+    if selected_candidate is None:
+        result = TOPICS[topic_key].run()
+    else:
+        from topics._common import run_topic
+        result = run_topic(TOPICS[topic_key].SPEC, selected_candidate=selected_candidate)
     if not result.get("ok"):
         print(f"[{topic_key}] 생성 실패/스킵: {result.get('reason')}")
         return result
@@ -344,6 +366,173 @@ def run_cleanup_manager(*, preview_only: bool = False) -> dict:
     return run_manager(preview_only=preview_only)
 
 
+def _prompt_candidate_publication_target() -> tuple[bool, list[str] | None]:
+    """Ask where one explicitly approved candidate should be published."""
+    import inquirer
+
+    if not PUBLISH_TARGETS:
+        print("ℹ️ PUBLISH_TARGETS가 없어 생성한 글은 로컬에만 저장됩니다.")
+        return False, None
+
+    labels = {
+        "발행하지 않고 로컬에만 저장": [],
+        "전체 등록 저장소에 발행": None,
+    }
+    for target in PUBLISH_TARGETS:
+        labels[f"{target['name']} ({target['branch']})"] = [target["name"]]
+
+    selected = inquirer.list_input(
+        "승인한 후보로 생성한 글의 저장 위치를 선택하세요.",
+        choices=list(labels),
+    )
+    target_names = labels[selected]
+    return bool(target_names is None or target_names), target_names
+
+
+def _candidate_area(candidate: dict) -> str:
+    area = (
+        candidate.get("topic_area")
+        or candidate.get("group")
+        or candidate.get("category")
+        or candidate.get("language")
+    )
+    if area:
+        return str(area)
+    tags = candidate.get("tags") or candidate.get("topics") or []
+    return ", ".join(str(tag) for tag in tags[:4]) if tags else "분야 미확인"
+
+
+def _print_candidate_details(topic_key: str, candidate: dict) -> None:
+    """Show source evidence and retrieved prior topics before asking for approval."""
+    title = str(candidate.get("title") or "(제목 없음)")
+    area = _candidate_area(candidate)
+    source = candidate.get("source") or candidate.get("platform") or "출처 미확인"
+    print("\n" + "=" * 72)
+    print(f"[{TOPICS[topic_key].LABEL}] {title}")
+    print(f"분야: {area}")
+    print(f"출처: {source}")
+    for key, label in (
+        ("signal", "검색 신호"),
+        ("meta", "출처 메타데이터"),
+        ("technology_tag", "검색 태그"),
+    ):
+        value = candidate.get(key)
+        if value:
+            print(f"{label}: {value}")
+    description = candidate.get("description") or candidate.get("summary") or candidate.get("body_excerpt")
+    if description:
+        print("\n후보 설명/원문 발췌:")
+        print(str(description).strip()[:900])
+    if candidate.get("link"):
+        print(f"원문: {candidate['link']}")
+
+    related = candidate.get("review_related_topics") or []
+    print("\n기존 글과 유사한 주제:")
+    if not related:
+        print("- 비교 인덱스에서 뚜렷한 관련 주제를 찾지 못했습니다.")
+    else:
+        for item in related:
+            score = float(item.get("score") or 0)
+            print(f"- 유사 점수 {score:.2f}: {item.get('title') or '(제목 없음)}")
+            context = str(item.get("topic_context") or "").strip()
+            if context:
+                print(f"  기존 글 요약: {context[:220]}")
+        print("  ※ 유사 점수는 제목·본문 핵심 단어 기반 참고값이며, 중복 판정이나 확률은 아닙니다.")
+    print("=" * 72)
+
+
+def run_candidate_review(topic_key: str | None = None, *, limit: int = 24) -> dict:
+    """Interactively inspect candidates, then generate only the candidate the user approves."""
+    import inquirer
+    from candidate_review import collect_candidate_preview
+
+    if topic_key is None:
+        topic_labels = {
+            f"{module.LABEL} ({key})": key
+            for key, module in TOPICS.items()
+        }
+        selected_topic = inquirer.list_input(
+            "어떤 분야의 신규 후보를 검토할까요?",
+            choices=[*topic_labels.keys(), "이전 메뉴"],
+        )
+        if selected_topic == "이전 메뉴":
+            return {"ok": True, "cancelled": True}
+        topic_key = topic_labels[selected_topic]
+
+    if topic_key not in TOPICS:
+        raise ValueError(f"알 수 없는 주제입니다: {topic_key}")
+
+    while True:
+        module = TOPICS[topic_key]
+        print(f"\n[{module.LABEL}] 신규 후보만 수집합니다. 글 생성이나 LLM 검수는 실행하지 않습니다.")
+        preview = collect_candidate_preview(module.SPEC, limit=limit)
+        print(
+            f"검색 결과 {preview['discovered_count']}개 / "
+            f"기존 글·이력 중복 제외 {len(preview['duplicate_skips'])}개 / "
+            f"검토 가능한 신규 후보 {preview['candidate_count']}개"
+        )
+        for skipped in preview["duplicate_skips"][:8]:
+            candidate = skipped.get("candidate") or {}
+            matched = skipped.get("matched_title")
+            suffix = f" (기존 글: {matched})" if matched else ""
+            print(f"  [중복 제외] {candidate.get('title', '')}: {skipped.get('reason', '')}{suffix}")
+
+        candidates = preview["candidates"]
+        if not candidates:
+            print("검토 가능한 신규 후보가 없습니다. 다음 실행에서는 새로운 검색 구간을 확인해보세요.")
+            return {"ok": False, "reason": "no_candidates", "preview": preview}
+
+        while True:
+            candidate_labels = {}
+            choices = []
+            for item in candidates:
+                index = item["preview_index"]
+                label = (
+                    f"[{index}] [{_candidate_area(item)}] "
+                    f"{str(item.get('title') or '(제목 없음)')[:100]}"
+                )
+                candidate_labels[label] = item
+                choices.append(label)
+            choices.extend(["후보 다시 수집", "이전 메뉴"])
+            selected_label = inquirer.list_input(
+                "상세 비교할 후보를 선택하세요.",
+                choices=choices,
+            )
+            if selected_label == "이전 메뉴":
+                return {"ok": True, "cancelled": True, "preview": preview}
+            if selected_label == "후보 다시 수집":
+                break
+
+            candidate = candidate_labels[selected_label]
+            _print_candidate_details(topic_key, candidate)
+            action = inquirer.list_input(
+                "이 후보를 어떻게 처리할까요?",
+                choices=[
+                    "이 후보로 생성 진행",
+                    "다른 후보 검토",
+                    "후보 다시 수집",
+                    "이전 메뉴",
+                ],
+            )
+            if action == "이전 메뉴":
+                return {"ok": True, "cancelled": True, "preview": preview}
+            if action == "후보 다시 수집":
+                break
+            if action == "다른 후보 검토":
+                continue
+
+            publish, target_names = _prompt_candidate_publication_target()
+            print("\n선택한 후보 하나만 기존 Writer/Verifier 파이프라인으로 전달합니다.")
+            return run_one(
+                topic_key,
+                publish=publish,
+                target_names=target_names,
+                selected_candidate=candidate,
+            )
+        # The user explicitly requested a fresh discovery pass.
+        continue
+
+
 def _prompt_generation_settings(default_count: int = 1, *, force_no_publish: bool = False):
     """Select the article count and publication target from the interactive menus."""
     import inquirer
@@ -393,6 +582,9 @@ def _prompt_generation_settings(default_count: int = 1, *, force_no_publish: boo
 def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> None:
     """Execute one selected menu action; the caller controls the return to the menu."""
     if topic_key == "exit":
+        return
+    if topic_key == "candidate-review":
+        run_candidate_review()
         return
     if topic_key in {"status", "status-refresh"}:
         run_status_report(refresh_remote=(topic_key == "status-refresh"))
@@ -567,6 +759,12 @@ def main():
     args = _parse_args()
     if args.backlog_limit is not None and args.backlog_limit < 1:
         raise SystemExit("--backlog-limit은 1 이상의 정수여야 합니다.")
+    if args.review_candidates is not None:
+        if not sys.stdin.isatty():
+            raise SystemExit("--review-candidates는 후보를 선택해야 하므로 대화형 터미널에서 실행해주세요.")
+        selected_topic = None if args.review_candidates == "all" else args.review_candidates
+        run_candidate_review(topic_key=selected_topic)
+        return
     if args.translate_pending:
         run_backlog_maintenance(mode="translate", limit=args.backlog_limit)
         return

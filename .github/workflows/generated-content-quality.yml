@@ -47,6 +47,7 @@ jobs:
           uv run python tests/test_history_dedup.py
           uv run python tests/test_troubleshooting_discovery.py
           uv run python tests/test_multistack_discovery.py
+          uv run python tests/test_candidate_review.py
           uv run python tests/test_troubleshooting_translation_consistency.py
           uv run python tests/test_mdx_quality.py
           uv run python tests/test_article_quality.py

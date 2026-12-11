@@ -10,6 +10,7 @@ Python Issue Crawler는 기술 콘텐츠를 조사하고, 초안을 작성하고
 - 기술 Q&A, GitHub, LeetCode, OpenAlex, arXiv 및 설정된 웹 소스에서 자료 수집
 - 트러블슈팅은 Python뿐 아니라 JavaScript/TypeScript, Java, Docker/Kubernetes, DB, 네트워크, 보안, 클라우드, AI 관련 Stack Overflow 태그를 순환 탐색
 - 알고리즘 후보는 LeetCode 주제 태그 분포를 고려해 특정 자료구조·풀이 유형에 치우치지 않도록 선택
+- 신규 후보만 별도 수집해 기존 게시글·초안과 중복 및 유사 주제를 검토한 뒤 승인한 소재만 생성
 - OmniRoute 등 OpenAI 호환 엔드포인트를 사용하는 주제 탐색·작성·검수·번역·선택적 수정 LLM 워크플로
 - Writer와 Verifier가 동일한 수집 근거를 검토할 수 있도록 공유 Evidence Bundle 구성
 - MDX 구조 검사, 코드 블록 검증, 출처 추적, 주제 중복 방지
@@ -154,7 +155,20 @@ uv run engine.py --topic algorithm --count 2 --publish-target baejoon
 uv run engine.py --topic both --no-publish
 ~~~
 
-오픈소스 분석은 글 생성 전에 후보 저장소만 탐색할 수 있습니다.
+오픈소스 분석은 글 생성 전에 후보 저장소만 탐색할 수 있습니다. 일반 주제도 후보 검토 메뉴에서 신규 소재만 수집하고 기존 글과 비교한 뒤 생성할 수 있습니다.
+
+~~~bash
+# 전체 주제 목록에서 검토할 분야를 선택
+uv run engine.py --review-candidates
+
+# 트러블슈팅 후보만 검토
+uv run engine.py --review-candidates troubleshooting
+
+# 알고리즘 후보만 검토
+uv run engine.py --review-candidates algorithm
+~~~
+
+후보 검토 단계에서는 Scout/Writer/Verifier를 호출하거나 초안을 만들지 않습니다. 승인한 후보 하나만 기존 생성·검수·번역·발행 흐름에 전달합니다. 상세 원문을 다시 가져오지 못하거나 검토 이후 중복으로 판정되면 다른 후보로 자동 전환하지 않습니다.
 
 ~~~bash
 uv run engine.py --discover-opensource

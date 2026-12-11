@@ -7,6 +7,7 @@ Python Issue Crawler is a content pipeline for researching, drafting, validating
 ## Features
 
 - Separate pipelines for troubleshooting, algorithms, open-source projects, and paper reviews.
+- Review new candidates against published articles and prior drafts before approving one topic for generation.
 - Source collection from technical Q&A sites, GitHub, LeetCode, OpenAlex, arXiv, and configured web sources.
 - Role-based LLM workflow for topic selection, writing, reviewing, translation, and optional repair through an OpenAI-compatible endpoint such as OmniRoute.
 - Shared evidence bundles so the writer and reviewer can evaluate the same collected source material.
@@ -156,6 +157,17 @@ The open-source workflow supports candidate discovery before article generation:
 
 ~~~bash
 uv run engine.py --discover-opensource
+~~~
+
+All topic types also support a candidate review flow. It gathers new topics, removes known duplicates, shows similar existing articles and source details, then sends only the explicitly approved candidate into the existing writing and review pipeline.
+
+~~~bash
+# Choose a topic interactively
+uv run engine.py --review-candidates
+
+# Review candidates for a specific topic
+uv run engine.py --review-candidates troubleshooting
+uv run engine.py --review-candidates algorithm
 ~~~
 
 Connection diagnostics:

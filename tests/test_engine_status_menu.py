@@ -15,6 +15,7 @@ class EngineStatusMenuTests(unittest.TestCase):
             choose.call_args.kwargs["choices"],
             [
                 "신규 게시글 작성",
+                "신규 주제 후보 검토",
                 "기존 초안 번역/발행 관리",
                 "게시 현황 확인",
                 "로컬 초안 정리/복구",
@@ -82,6 +83,16 @@ class EngineStatusMenuTests(unittest.TestCase):
                 self.assertEqual(selected, expected)
                 self.assertIn(label, choose.call_args_list[1].kwargs["choices"])
 
+    def test_candidate_review_menu_is_available_without_starting_generation(self):
+        with patch.object(
+            inquirer,
+            "list_input",
+            side_effect=["신규 주제 후보 검토"],
+        ):
+            selected = engine._resolve_via_inquirer()
+
+        self.assertEqual(selected, "candidate-review")
+
     def test_generation_submenu_keeps_topic_choices(self):
         with patch.object(
             inquirer,
@@ -140,6 +151,15 @@ class EngineStatusMenuTests(unittest.TestCase):
              patch("builtins.input", return_value="7"):
             count, publish, target_names = engine._prompt_generation_settings()
         self.assertEqual((count, publish, target_names), (7, True, ["blog-a"]))
+
+    def test_candidate_review_cli_flag_accepts_optional_topic(self):
+        with patch("sys.argv", ["engine.py", "--review-candidates"]):
+            args = engine._parse_args()
+        self.assertEqual(args.review_candidates, "all")
+
+        with patch("sys.argv", ["engine.py", "--review-candidates", "troubleshooting"]):
+            args = engine._parse_args()
+        self.assertEqual(args.review_candidates, "troubleshooting")
 
     def test_backlog_cli_flags_are_available(self):
         with patch("sys.argv", ["engine.py", "--translate-pending", "--backlog-limit", "3"]):
