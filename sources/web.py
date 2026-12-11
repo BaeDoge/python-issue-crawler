@@ -15,6 +15,7 @@
 
 import os
 import html
+import json
 import re
 import time
 import random
@@ -31,7 +32,8 @@ from sources.registry import (
     TROUBLESHOOTING_SEEDS_PER_RUN, TROUBLESHOOTING_PER_SEED,
     TROUBLESHOOTING_MAX_SEED_QUERIES, TROUBLESHOOTING_TARGET_CANDIDATES,
     TROUBLESHOOTING_BROAD_PAGESIZE, TROUBLESHOOTING_BROAD_MIN_SCORE,
-    TROUBLESHOOTING_BROAD_LANES,
+    TROUBLESHOOTING_BROAD_LANES, TROUBLESHOOTING_TECH_TAG_PROFILES,
+    TROUBLESHOOTING_TECH_PROFILES_PER_RUN, TROUBLESHOOTING_TECH_CANDIDATES_PER_TAG,
 )
 
 from verify.troubleshooting_eligibility import evaluate_troubleshooting_topic
@@ -233,39 +235,55 @@ def _looks_like_python_problem_title(title: str, body: str = "") -> bool:
     return bool(evaluate_troubleshooting_topic(title, body).get("eligible"))
 
 
-def _broad_discovery_page(lane: str) -> tuple[int, list[dict] | None]:
-    """Fetch one rotating page from the full Python Q&A corpus.
-
-    Page cursors are persisted locally so later runs explore different parts of
-    Stack Overflow instead of repeatedly sampling only the top popular page.
-    """
-    import json
+def _discovery_state_path():
     from config import OUTPUT_DIR
+    return OUTPUT_DIR / "troubleshooting_discovery_state.json"
 
-    state_path = OUTPUT_DIR / "troubleshooting_discovery_state.json"
+
+def _load_discovery_state() -> dict:
+    path = _discovery_state_path()
     try:
-        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
-        if not isinstance(state, dict):
-            state = {}
+        state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        return state if isinstance(state, dict) else {}
     except (ValueError, OSError):
-        state = {}
+        return {}
 
-    if state.get(f"{lane}_exhausted"):
-        return max(1, int(state.get(lane, 25) or 25)), []
 
-    page = max(1, min(25, int(state.get(lane, 1) or 1)))
+def _save_discovery_state(state: dict) -> None:
+    path = _discovery_state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
+def _broad_discovery_page(lane: str, tag: str = "python") -> tuple[int, list[dict] | None]:
+    """Fetch one rotating page for a single Stack Overflow technology tag.
+
+    The original Python cursors keep their existing keys for backward compatibility.
+    Non-Python tags have independent cursors, so one exhausted tag does not stop others.
+    """
+    state = _load_discovery_state()
+    state_key = lane if tag == "python" else f"{tag}:{lane}"
+    exhausted_key = f"{state_key}_exhausted"
+
+    if state.get(exhausted_key):
+        return max(1, int(state.get(state_key, 25) or 25)), []
+
+    page = max(1, min(25, int(state.get(state_key, 1) or 1)))
     params = {
         "order": "desc",
         "sort": lane,
         "accepted": "True",
         "answers": "1",
-        "tagged": "python",
-        "nottagged": TROUBLESHOOTING_EXCLUDED_TAGS,
+        "tagged": tag,
         "site": "stackoverflow",
         "pagesize": str(TROUBLESHOOTING_BROAD_PAGESIZE),
         "page": str(page),
         "filter": "withbody",
     }
+    if tag == "python":
+        params["nottagged"] = TROUBLESHOOTING_EXCLUDED_TAGS
     if lane == "votes":
         params["min"] = str(TROUBLESHOOTING_BROAD_MIN_SCORE)
     elif lane == "creation":
@@ -279,19 +297,19 @@ def _broad_discovery_page(lane: str) -> tuple[int, list[dict] | None]:
     if data is None or not isinstance(data.get("items"), list):
         return page, None
 
-    # Stack Exchange documents page 25 as the anonymous-access ceiling.
-    # Do not wrap to page 1 after the end; that would repeatedly rediscover old topics.
+    # Stack Exchange anonymous access is capped at page 25. Each tag keeps its own cursor.
     has_more = bool(data.get("has_more", False))
     if page >= 25 or not has_more:
-        state[f"{lane}_exhausted"] = True
-        state[lane] = page
+        state[exhausted_key] = True
+        state[state_key] = page
     else:
-        state[lane] = page + 1
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = state_path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(state_path)
+        state[state_key] = page + 1
+    _save_discovery_state(state)
 
+    topic_area = next(
+        (profile for profile, tags in TROUBLESHOOTING_TECH_TAG_PROFILES.items() if tag in tags),
+        "Python" if tag == "python" else "기타 기술",
+    )
     candidates = []
     for item in data["items"]:
         if not item.get("accepted_answer_id"):
@@ -319,13 +337,76 @@ def _broad_discovery_page(lane: str) -> tuple[int, list[dict] | None]:
             "body_excerpt": body_text[:1500],
             "raw_body": body,
             "author": _unescape((item.get("owner") or {}).get("display_name")),
-            "meta": f"StackOverflow · {year} · score {score} · tags: {', '.join(tags[:6])} · broad:{lane}:page{page}",
-            "seed": f"broad:{lane}",
+            "meta": f"StackOverflow · {year} · score {score} · tags: {', '.join(tags[:6])} · broad:{tag}:{lane}:page{page}",
+            "seed": f"broad:{tag}:{lane}",
+            "tags": tags[:8],
+            "topic_area": topic_area,
+            "technology_tag": tag,
             "topic_eligibility": eligibility,
             "accepted_answer_id": item.get("accepted_answer_id"),
         })
     return page, candidates
 
+
+def stackoverflow_technology_candidates(limit: int = 24) -> list[dict]:
+    """Rotate through non-Python Stack Overflow tags and return cross-stack issue candidates."""
+    if limit <= 0 or not TROUBLESHOOTING_TECH_TAG_PROFILES:
+        return []
+
+    state = _load_discovery_state()
+    profiles = list(TROUBLESHOOTING_TECH_TAG_PROFILES)
+    profile_cursor = int(state.get("technology_profile_cursor", 0) or 0) % len(profiles)
+    run_count = min(TROUBLESHOOTING_TECH_PROFILES_PER_RUN, len(profiles))
+    selected_profiles = [
+        profiles[(profile_cursor + offset) % len(profiles)]
+        for offset in range(run_count)
+    ]
+    state["technology_profile_cursor"] = (profile_cursor + run_count) % len(profiles)
+
+    lane_count = max(1, len(TROUBLESHOOTING_BROAD_LANES))
+    selections = []
+    for profile in selected_profiles:
+        tags = TROUBLESHOOTING_TECH_TAG_PROFILES[profile]
+        if not tags:
+            continue
+        tag_key = f"technology_tag_cursor:{profile}"
+        tag_cursor = int(state.get(tag_key, 0) or 0) % len(tags)
+        tag = tags[tag_cursor]
+        state[tag_key] = (tag_cursor + 1) % len(tags)
+
+        lane_key = f"technology_lane_cursor:{profile}"
+        lane_cursor = int(state.get(lane_key, 0) or 0) % lane_count
+        lane = TROUBLESHOOTING_BROAD_LANES[lane_cursor]
+        state[lane_key] = (lane_cursor + 1) % lane_count
+        selections.append((profile, tag, lane))
+    _save_discovery_state(state)
+
+    out: list[dict] = []
+    seen: set[str] = set()
+    for profile, tag, lane in selections:
+        page, candidates = _broad_discovery_page(lane, tag=tag)
+        if candidates is None:
+            print(f"[다중 기술 트러블슈팅] Stack Overflow 검색 실패: profile={profile}, tag={tag}, sort={lane}, page={page}")
+            continue
+        added = 0
+        for candidate in candidates:
+            link = str(candidate.get("link") or "")
+            canonical = link.casefold().rstrip("/")
+            if not canonical or canonical in seen:
+                continue
+            seen.add(canonical)
+            candidate["topic_area"] = profile
+            candidate["technology_tag"] = tag
+            out.append(candidate)
+            added += 1
+            if added >= TROUBLESHOOTING_TECH_CANDIDATES_PER_TAG or len(out) >= limit:
+                break
+    print(
+        "[다중 기술 트러블슈팅] "
+        + ", ".join(f"{profile}/{tag}({lane})" for profile, tag, lane in selections)
+        + f" → 후보 {len(out)}개"
+    )
+    return out[:limit]
 
 def stackoverflow_seed_candidates(
     exclude_links: set[str] | None = None,
