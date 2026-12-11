@@ -451,7 +451,7 @@ def _print_candidate_details(topic_key: str, candidate: dict) -> None:
     else:
         for item in related:
             score = float(item.get("score") or 0)
-            print(f"- 유사 점수 {score:.2f}: {item.get('title') or '(제목 없음)}")
+            print(f"- 유사 점수 {score:.2f}: {item.get('title') or '(제목 없음)'}")
             context = str(item.get("topic_context") or "").strip()
             if context:
                 print(f"  기존 글 요약: {context[:220]}")
