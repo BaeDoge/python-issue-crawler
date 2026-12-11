@@ -111,7 +111,7 @@ def has_real_code(content: str, *, allowed_languages: set[str] | None = None) ->
     """Return True when a fenced block contains code in an accepted language."""
     non_code_languages = {
         "text", "txt", "plain", "plaintext", "console", "output", "pycon",
-        "python-console", "flow", "mermaid", "json", "yaml", "yml",
+        "python-console", "flow", "mermaid", "json",
     }
     for block in iter_fenced_code_blocks(content or ""):
         if block.language in non_code_languages:
@@ -573,6 +573,9 @@ def run_topic(spec: TopicSpec) -> dict:
             "signal": candidate.get("signal"),
             "source": candidate.get("source"),
             "meta": candidate.get("meta"),
+            "topic_area": candidate.get("topic_area"),
+            "technology_tag": candidate.get("technology_tag"),
+            "tags": candidate.get("tags", []),
             "related_existing_topics": related,
         })
     candidates_text = json.dumps(scout_candidates, ensure_ascii=False)
