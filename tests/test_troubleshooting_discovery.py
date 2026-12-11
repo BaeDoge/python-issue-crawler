@@ -231,7 +231,7 @@ class TroubleshootingDiscoveryTests(unittest.TestCase):
         {"title": "github-1"}, {"title": "github-2"}
     ])
     def test_gather_candidates_interleaves_stackoverflow_and_github_sources(
-        self, _github, _broad, _seed
+        self, _technology, _github, _broad, _seed
     ):
         candidates = troubleshooting._gather_candidates()
         self.assertEqual(
