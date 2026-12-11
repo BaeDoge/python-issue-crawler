@@ -11,6 +11,7 @@ def _candidate_context(candidate: dict) -> str:
         candidate.get("body_excerpt"),
         candidate.get("description"),
         candidate.get("summary"),
+        candidate.get("abstract"),
         candidate.get("meta"),
         " ".join(str(tag) for tag in (candidate.get("tags") or [])),
     )

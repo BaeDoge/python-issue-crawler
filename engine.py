@@ -394,6 +394,7 @@ def _candidate_area(candidate: dict) -> str:
         candidate.get("topic_area")
         or candidate.get("group")
         or candidate.get("category")
+        or candidate.get("type")
         or candidate.get("language")
     )
     if area:
@@ -413,16 +414,33 @@ def _print_candidate_details(topic_key: str, candidate: dict) -> None:
     print(f"출처: {source}")
     for key, label in (
         ("signal", "검색 신호"),
+        ("ranking_score", "관심도 우선순위"),
+        ("publication_date", "발행일"),
+        ("year", "발행 연도"),
+        ("authors", "저자"),
+        ("venue", "학술지/학회"),
+        ("cited_by_count", "인용 수"),
+        ("language", "주요 언어"),
+        ("stars", "GitHub Stars"),
+        ("forks", "GitHub Forks"),
+        ("license", "라이선스"),
         ("meta", "출처 메타데이터"),
         ("technology_tag", "검색 태그"),
     ):
         value = candidate.get(key)
         if value:
+            if isinstance(value, (list, tuple)):
+                value = ", ".join(str(part) for part in value)
             print(f"{label}: {value}")
-    description = candidate.get("description") or candidate.get("summary") or candidate.get("body_excerpt")
+    description = (
+        candidate.get("description")
+        or candidate.get("summary")
+        or candidate.get("abstract")
+        or candidate.get("body_excerpt")
+    )
     if description:
-        print("\n후보 설명/원문 발췌:")
-        print(str(description).strip()[:900])
+        print("\n후보 설명/초록/원문 발췌:")
+        print(str(description).strip()[:1100])
     if candidate.get("link"):
         print(f"원문: {candidate['link']}")
 
