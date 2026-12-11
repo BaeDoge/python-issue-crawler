@@ -20,7 +20,14 @@ _EXPLICIT_ERROR_RE = re.compile(
     r"no module named|permission denied|connection refused|"
     r"list index out of range|maximum recursion depth exceeded|"
     r"not callable|not subscriptable|not iterable|has no attribute|"
-    r"cannot import name|cannot import|failed to import)\b",
+    r"cannot import name|cannot import|failed to import|"
+    r"failed to fetch|blocked by cors policy|cors error|hydration failed|"
+    r"econnrefused|econnreset|enotfound|eaddrinuse|eacces|"
+    r"connection reset by peer|connection timed out|"
+    r"502 bad gateway|503 service unavailable|504 gateway timeout|"
+    r"certificate verify failed|tls handshake failed|"
+    r"segmentation fault|kernel panic|crashloopbackoff|oomkilled|"
+    r"no space left on device|address already in use)\b",
     re.IGNORECASE,
 )
 _FAILURE_RE = re.compile(
@@ -29,7 +36,10 @@ _FAILURE_RE = re.compile(
     r"crashes?|crashed|crashing|hangs?|hung|deadlock|timed out|timeout|"
     r"stops responding|unexpected(?:ly)?|incorrect(?:ly)?|wrong result|"
     r"wrong output|incorrect output|unexpected result|unexpected output|"
-    r"not as expected|does not behave|doesn't behave)\b",
+    r"not as expected|does not behave|doesn't behave|"
+    r"build failed|build is failing|deployment failed|deploy failed|"
+    r"cannot connect|can't connect|connection reset|connection refused|"
+    r"handshake failed|service unavailable|bad gateway)\b",
     re.IGNORECASE,
 )
 _RESULT_MISMATCH_RE = re.compile(
@@ -49,7 +59,8 @@ _PERFORMANCE_RE = re.compile(
     r"performance (?:issue|problem|regression|bottleneck)|"
     r"memory leak|out of memory|memory usage is high|uses? too much memory|"
     r"cpu usage is high|high cpu usage|consumes? too many resources|"
-    r"hangs? on large input)\b",
+    r"hangs? on large input|high latency|slow query|query timeout|"
+    r"request timeout|response timeout|cpu throttling|memory pressure)\b",
     re.IGNORECASE,
 )
 _BEHAVIOR_SYMPTOM_RE = re.compile(
