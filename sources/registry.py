@@ -167,3 +167,21 @@ ALGORITHM_FALLBACK_SLUGS = [
     "find-minimum-in-rotated-sorted-array", "koko-eating-bananas",
     "minimum-size-subarray-sum", "subsets-ii",
 ]
+
+
+# ---------------------------------------------------------------------
+# 다중 기술 스택 트러블슈팅 — Python 외 분야도 순환 탐색
+# ---------------------------------------------------------------------
+# Stack Exchange의 실제 태그를 한 번에 하나씩 검색한다. 프로필/태그 순서는
+# state/troubleshooting_discovery_state.json에 저장되어 실행할 때마다 다음 분야로 이동한다.
+TROUBLESHOOTING_TECH_TAG_PROFILES = {
+    "웹·프런트엔드": ("javascript", "typescript", "reactjs", "next.js", "vue.js"),
+    "백엔드·언어": ("java", "spring-boot", "node.js", "go", "rust", "c#"),
+    "인프라·운영": ("docker", "kubernetes", "linux", "nginx", "git"),
+    "데이터베이스": ("postgresql", "mysql", "redis", "mongodb", "elasticsearch"),
+    "네트워크·보안": ("http", "ssl", "oauth-2.0", "cors", "tcp"),
+    "클라우드·자동화": ("amazon-web-services", "azure", "google-cloud-platform", "terraform", "github-actions"),
+    "AI·데이터": ("pytorch", "tensorflow", "machine-learning", "scikit-learn", "numpy"),
+}
+TROUBLESHOOTING_TECH_PROFILES_PER_RUN = 4
+TROUBLESHOOTING_TECH_CANDIDATES_PER_TAG = 6
