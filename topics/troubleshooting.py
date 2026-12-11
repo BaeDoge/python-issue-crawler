@@ -17,7 +17,7 @@ from sources.registry import (
 )
 from sources.web import (
     stackoverflow_seed_candidates, stackoverflow_common_errors,
-    github_issue_common_errors, stackoverflow_answer_detail,
+    stackoverflow_technology_candidates, github_issue_common_errors, stackoverflow_answer_detail,
     github_issue_comments_detail, _strip_html,
 )
 from sources import net
@@ -33,6 +33,7 @@ MIN_ANSWER_CHARS = 80   # 답변 본문이 이보다 짧으면 해결 단서가 
 
 
 def _gather_candidates() -> list:
+    technology_candidates = stackoverflow_technology_candidates(limit=24)
     seed_candidates = stackoverflow_seed_candidates(
         exclude_links=history.used_links(KEY),
         existing_topics=history.known_topics(KEY),
@@ -43,9 +44,8 @@ def _gather_candidates() -> list:
         if TROUBLESHOOTING_USE_GITHUB else []
     )
 
-    # Interleave discovery sources so the first Scout window is not monopolized
-    # by one source, while retaining extra candidates as a fallback pool.
-    pools = [seed_candidates, broad_candidates, github_candidates]
+    # 서로 다른 기술 스택과 출처가 Scout의 첫 후보 묶음에 함께 들어가도록 교차 배치한다.
+    pools = [technology_candidates, github_candidates, seed_candidates, broad_candidates]
     candidates = []
     for index in range(max((len(pool) for pool in pools), default=0)):
         for pool in pools:
@@ -53,8 +53,9 @@ def _gather_candidates() -> list:
                 candidates.append(pool[index])
 
     print(
-        f"[트러블슈팅 후보] Stack Overflow 시드/전체 검색 {len(seed_candidates)}개, "
-        f"일반 오류 검색 {len(broad_candidates)}개, GitHub closed issue {len(github_candidates)}개"
+        f"[트러블슈팅 후보] 다중 기술 스택 {len(technology_candidates)}개, "
+        f"GitHub closed issue {len(github_candidates)}개, "
+        f"Python 시드/검색 {len(seed_candidates)}개, Python 일반 오류 검색 {len(broad_candidates)}개"
     )
     return candidates
 
@@ -150,6 +151,8 @@ def _build_context(chosen: dict) -> dict:
 
     official_reference = _load_official_reference(chosen)
     parts = [f"제목: {chosen['title']}", f"출처: {link}"]
+    if chosen.get("topic_area"):
+        parts.append(f"기술 분야/태그: {chosen['topic_area']} / {chosen.get('technology_tag') or ', '.join(chosen.get('tags') or [])}")
     if chosen.get("meta"):
         parts.append(f"메타: {chosen['meta']}")
     if chosen.get("body_excerpt"):
@@ -239,7 +242,7 @@ def _build_context(chosen: dict) -> dict:
     ])
     try:
         articles = blog_references(
-            f"파이썬 {chosen['title']} 해결",
+            f"{chosen['title']} 오류 해결",
             max_articles=BLOG_MAX_ARTICLES,
             relevance_context=blog_relevance_context,
             topic_title=chosen.get("title", ""),
@@ -317,26 +320,28 @@ SPEC = TopicSpec(
     section_names=SECTION_NAMES,
     gather_candidates=_gather_candidates,
     scout_criteria=(
-        "아래 후보는 StackOverflow/GitHub에서 수집한 Python 문제 사례다. 먼저 원문 질문/이슈 자체에 "
-        "실제 오류, 실패, 예상과 다른 결과, 재현 가능한 동작 문제, 명시적인 성능/자원 증상이 있는지 확인한다. "
-        "정상적인 사용법·구현 방법·일반 개념을 묻는 질문은 선택하지 않는다. 채택 답변이 있다는 사실만으로 "
-        "트러블슈팅 소재가 되는 것은 아니다. 원문에 없는 느린 실행, 메모리 문제, 장애 증상을 만들어내지 말 것. "
-        "문제의 재현 조건과 해결 근거가 코드로 설명 가능하고 지금도 유효한 후보를 우선한다."
+        "아래 후보는 Stack Overflow와 GitHub에서 수집한 여러 기술 스택의 실제 문제 사례다. "
+        "Python에 한정하지 말고 JavaScript/TypeScript, Java, Go, Rust, 웹 프레임워크, DB, "
+        "Docker/Kubernetes, Linux, 네트워크, 보안, 클라우드, AI 도구 등 분야를 폭넓게 고려한다. "
+        "원문 질문/이슈 자체에 실제 오류, 빌드·배포 실패, 연결 장애, 잘못된 결과, 예상 밖의 동작, "
+        "재현 가능한 성능/자원 문제가 있는지 먼저 확인한다. 일반 사용법이나 개념 설명 요청은 선택하지 않는다. "
+        "가능한 경우 최근에 반복적으로 겪는 개발·운영 문제와 기존 글에서 다루지 않은 기술 분야를 우선한다. "
+        "다만 다양성을 위해 문제의 실재성·해결 근거·현재 유효성을 희생하지 말고, 원문에 없는 장애를 만들어내지 말 것."
     ),
-    writer_role="파이썬 트러블슈팅 노트 작성자",
-    writer_goal="주어진 자료를 바탕으로 현상-원인-해결 구조의 명확한 파이썬 에러 해결 노트를 작성한다",
+    writer_role="소프트웨어 엔지니어링 트러블슈팅 노트 작성자",
+    writer_goal="여러 언어·프레임워크·인프라 환경에서 발생한 실제 문제를 현상-원인-해결 구조의 실용적인 기술 노트로 정리한다",
     writer_backstory=(
-        "파이썬 개발자들이 자주 겪는 에러를 현상-원인-해결 구조로 정리해 레퍼런스 문서처럼 "
-        "제공하는 작성자. 장황한 설명 없이 핵심만, 실제로 따라 하면 해결되는 코드로 전달한다."
+        "웹 애플리케이션, 백엔드, 데이터베이스, 클라우드 인프라, 네트워크와 AI 개발 환경을 폭넓게 다루는 "
+        "소프트웨어 엔지니어. 원문과 공식 자료를 대조해 재현 가능한 문제와 해결 절차를 짧고 정확하게 정리한다."
     ),
     reviewer_role="기술 문서 검수자",
     reviewer_goal="노트가 정확하고 실용적이며 발행 가능한 수준인지 검토한다",
     reviewer_checklist=(
-        "원문에서 확인되는 증상과 오류 조건을 정확히 설명했는가, 원인 설명이 Python/라이브러리 동작과 일치하는가, "
-        "주 해결 코드가 실제 오류 원인을 제거하고 자료형·입력·출력에 맞는가, "
-        "대안이 있다면 적용 조건과 첫 해결책과의 차이를 정확히 설명했는가, "
+        "원문에서 확인되는 증상과 오류 조건을 정확히 설명했는가, 원인 설명이 해당 언어·프레임워크·DB·운영체제·인프라의 동작과 일치하는가, "
+        "주 해결 코드·설정·명령이 실제 문제 원인을 바로잡고 입력·출력·실행 환경에 맞는가, "
+        "대안이 있다면 적용 조건과 첫 해결책의 차이를 설명했는가, "
         "버전·환경·위험한 시스템 변경 명령을 근거와 함께 안전하게 설명했는가. "
-        "Python 코드의 오류는 실패 사유지만 REPL, traceback, 출력, 흐름도는 해당 언어 펜스로 구분한다. "
+        "소스 코드, 셸 명령, 설정 파일, 로그, 오류 출력은 각각 해당 언어 펜스로 구분한다. "
         "변수명을 바꾼 합리적인 수정이나 선택적인 추가 설명 부족은 실패 사유가 아니다."
     ),
     build_context=_build_context,
@@ -347,7 +352,8 @@ SPEC = TopicSpec(
     revision_guidance=(
         "현상·원인·해결 방법이 하나의 흐름으로 연결되는지 다시 확인할 것. "
         "원문 질문과 채택 답변의 실제 입력, 자료형, 오류 조건을 먼저 대조하고 최소 재현 예시가 같은 문제를 일으키는지 확인할 것. "
-        "Python 코드 펜스에는 실행 가능한 코드만 두고, 대화형 프롬프트는 pycon, 오류 출력은 text, 설명용 흐름은 flow로 분리할 것. "
+        "코드 펜스에는 해당 언어의 실행 가능한 코드만 두고, 셸 명령은 bash 또는 PowerShell, 설정은 yaml/json 등 실제 형식에 맞춰 표시할 것. "
+        "오류 출력과 로그는 text, 설명용 흐름은 flow로 분리할 것. "
         "수정 코드는 잘못된 동작을 직접 바로잡아야 하며, 변수명이나 API를 바꾸는 경우 바뀐 데이터 흐름과 이유가 설명되면 허용할 것. "
         "대안은 실제로 다른 적용 조건이나 trade-off가 있을 때만 제시하고, 첫 방법과 동등하지 않은 동작을 같은 해결책처럼 소개하지 말 것. "
         "버전·환경·명령어는 제공된 원문과 현재 공식 문서로 확인하고, 시스템 설정을 바꾸는 절차는 영향 범위와 되돌리는 방법을 함께 설명할 것. "
@@ -358,14 +364,14 @@ SPEC = TopicSpec(
     extra_writer_rules=(
         "- 현상에는 원문 질문/이슈에 실제로 나타난 실패·오류·예상 밖의 동작만 설명한다. 원문이 단순 사용법 질문이면 성능 병목이나 메모리 문제를 만들어내지 않는다.\n"
         "- 원문에서 오류 메시지나 traceback이 확인되지 않으면 임의의 예외 메시지를 만들지 말고, 실제로 보고된 잘못된 동작과 입력/출력 차이만 재현한다.\n"
-        "- 현상에는 원문 조건을 재현하는 최소 Python 코드와 오류 메시지를 분리해 제시한다. 오류 메시지/traceback은 text, 대화형 입력은 pycon 펜스를 사용한다.\n"
-        "- 원인 설명은 실제 Python 또는 라이브러리 동작을 중심으로 작성하고, 설명용 의사코드를 Python 코드처럼 표시하지 않는다.\n"
-        "- 해결 방법에는 필요한 import를 포함한 완전한 수정 코드를 넣고, 수정 후 기대 결과는 별도의 text 블록으로 구분한다.\n"
+        "- 현상에는 원문 조건을 재현하는 최소 코드, 설정, 명령 또는 요청 예시와 실제 오류 메시지를 분리해 제시한다. 오류 출력과 로그는 text 펜스를 사용한다.\n"
+        "- 원인 설명은 해당 언어·프레임워크·DB·운영체제·인프라의 실제 동작을 중심으로 작성하고, 설명용 의사코드를 실행 가능한 코드처럼 표시하지 않는다.\n"
+        "- 해결 방법에는 해당 환경에서 적용할 수 있는 완전한 수정 코드·설정·명령을 포함하고, 수정 후 기대 결과는 별도의 text 블록으로 구분한다.\n"
         "- 다른 해결 방법은 실제로 다른 상황·접근·trade-off가 있을 때만 제시하고, 그 방법이 유효한 전제 조건을 설명한다. 억지로 동등하지 않은 대안을 만들지 않는다.\n"
         "- 버전이나 환경은 원문 또는 제공된 공식 문서에서 확인된 경우에만 구체적으로 쓴다. 확인되지 않은 최신성/호환성을 단정하지 않는다.\n"
         "- 위험한 명령이나 환경 변경은 대상, 지속성, 영향 범위, 되돌리는 방법을 설명하고 기존 설정을 보존하는 절차를 우선한다.\n"
         "- 셸 명령은 CMD, PowerShell, Bash 등 대상 셸을 분명히 표시하고 해당 문법에 맞는 언어 펜스를 사용할 것. 임시 세션 변경과 영구 설정을 구분하고, 변경 범위·기존 값 보존·되돌리는 방법을 설명할 것.\n"
-        "- Python 패키지 설치는 가능한 경우 해당 인터프리터와 연결되는 python -m pip 또는 py -m pip 형식을 사용할 것.\n"
+        "- Python 패키지 설치 문제를 다루는 경우에만 해당 인터프리터와 연결되는 python -m pip 또는 py -m pip 형식을 사용할 것.\n"
         "- 출처 섹션과 숨김 검수용 JSON은 직접 작성하지 않는다. 출처와 내부 검수 메타데이터는 시스템이 자동으로 추가한다.\n"
         "- 문장은 자연스럽고 구체적으로 쓰되, 모든 섹션을 길게 만들거나 같은 원인을 반복하지 않는다.\n"
     ),
