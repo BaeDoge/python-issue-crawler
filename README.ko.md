@@ -8,6 +8,8 @@ Python Issue Crawler는 기술 콘텐츠를 조사하고, 초안을 작성하고
 
 - 트러블슈팅, 알고리즘, 오픈소스, 논문 리뷰를 위한 독립 파이프라인
 - 기술 Q&A, GitHub, LeetCode, OpenAlex, arXiv 및 설정된 웹 소스에서 자료 수집
+- 트러블슈팅은 Python뿐 아니라 JavaScript/TypeScript, Java, Docker/Kubernetes, DB, 네트워크, 보안, 클라우드, AI 관련 Stack Overflow 태그를 순환 탐색
+- 알고리즘 후보는 LeetCode 주제 태그 분포를 고려해 특정 자료구조·풀이 유형에 치우치지 않도록 선택
 - OmniRoute 등 OpenAI 호환 엔드포인트를 사용하는 주제 탐색·작성·검수·번역·선택적 수정 LLM 워크플로
 - Writer와 Verifier가 동일한 수집 근거를 검토할 수 있도록 공유 Evidence Bundle 구성
 - MDX 구조 검사, 코드 블록 검증, 출처 추적, 주제 중복 방지
@@ -209,6 +211,7 @@ uv run scheduler.py
 
 ## 품질 및 출처 처리
 
+- 트러블슈팅 후보는 Python에 한정하지 않습니다. 기술 분야별 Stack Overflow 태그를 순환 검색하고 GitHub closed issue를 함께 수집합니다.
 - 트러블슈팅 후보는 실제 오류, 실패한 작업, 예상과 다른 결과, 구체적인 성능·리소스 문제를 설명해야 합니다.
 - 알고리즘 풀이에는 구조화된 테스트 케이스를 포함하고, 제한된 import와 실행 시간 제한 등을 적용한 별도 Python 프로세스에서 실행합니다.
 - 트러블슈팅 글은 원문 문제, 재현, 원인, 해결 방법의 일관성을 검사합니다.
