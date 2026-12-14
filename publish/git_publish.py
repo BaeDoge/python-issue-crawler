@@ -219,6 +219,7 @@ def _publish_to_repo(
     category: str,
     overwrite_existing: bool = True,
     preflight_only: bool = False,
+    require_english: bool = True,
 ) -> dict:
     name = target["name"]
     repo_path = target["repo_path"]
@@ -248,7 +249,7 @@ def _publish_to_repo(
 
     en_posts_dir = target.get("en_posts_dir")
     en_note_path = note_path.parent / "en" / note_path.name
-    if en_posts_dir and not en_note_path.is_file():
+    if en_posts_dir and require_english and not en_note_path.is_file():
         result["stage"] = "영문 MDX 사전 확인"
         result["message"] = (
             f"{name}: 영문 MDX가 없어 발행을 중단했습니다: {en_note_path}. "
@@ -446,6 +447,55 @@ def _publish_to_repo(
             f"오류 내용: {exc}"
         )
         return result
+
+
+def preflight_note(
+    note_path: Path,
+    *,
+    title: str,
+    content_type: str,
+    image_files: list | None = None,
+    require_english: bool = True,
+) -> dict:
+    """Check every configured destination without writing files or creating commits."""
+    category = {
+        "algorithm": "algorithm",
+        "troubleshooting": "troubleshooting",
+        "paper-review": "paper",
+        "paper": "paper",
+        "opensource": "opensource",
+    }.get((content_type or "troubleshooting").strip().lower(), "troubleshooting")
+    results = [
+        _publish_to_repo(
+            target=target,
+            note_path=note_path,
+            title=title,
+            content_type=content_type,
+            image_files=image_files,
+            category=category,
+            overwrite_existing=False,
+            preflight_only=True,
+            require_english=require_english,
+        )
+        for target in PUBLISH_TARGETS
+    ]
+    conflicts = [
+        item for item in results
+        if (
+            item.get("stage") == "기존 게시글 충돌 확인"
+            and "같은 경로에 다른 내용" in str(item.get("message") or "")
+        ) or (
+            item.get("stage") == "기존 이미지 충돌 확인"
+            and "같은 이름의 다른 이미지" in str(item.get("message") or "")
+        )
+    ]
+    return {
+        "ok": bool(results) and all(item.get("ok") for item in results),
+        "targets": results,
+        "conflicts": conflicts,
+        "message": "\n".join(str(item.get("message") or "") for item in results),
+    }
+
 
 def publish_note(
     note_path: Path,
