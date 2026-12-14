@@ -166,9 +166,6 @@ def _ko_markdown(spec, ko: dict) -> str:
     return "\n".join(parts)
 
 
-def _source_bold_emphasis_guidance(ko: dict) -> str:
-
-
 _VISUAL_COMPONENT_NAMES = {
     "Callout", "Steps", "Step", "Compare", "ComparePanel", "Checklist",
     "StatGrid", "Stat", "Terminal", "FileTree", "Timeline", "TimelineItem",
@@ -222,6 +219,7 @@ def _visual_structure_contract(ko: dict) -> str:
     ])
     return "\n".join(lines)
 
+def _source_bold_emphasis_guidance(ko: dict) -> str:
     """Tell the translator exactly which Korean emphasis spans must remain emphasized."""
     spans = []
     for body in (ko.get("sections") or {}).values():
