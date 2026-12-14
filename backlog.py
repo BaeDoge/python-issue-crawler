@@ -466,6 +466,52 @@ def _save_review_state(meta_path: Path, meta: dict, *, passed: bool, details: di
     _write_json(meta_path, meta)
 
 
+
+def _preflight_backlog_publication(
+    path: Path,
+    meta: dict,
+    spec,
+    *,
+    require_english: bool,
+) -> dict | None:
+    """Return a held result when a destination already contains different content."""
+    from publish.git_publish import preflight_note
+
+    result = preflight_note(
+        path,
+        title=str(meta.get("title") or path.stem),
+        content_type=spec.key,
+        image_files=meta.get("image_files", []) if isinstance(meta.get("image_files"), list) else [],
+        require_english=require_english,
+    )
+    conflicts = result.get("conflicts") if isinstance(result.get("conflicts"), list) else []
+    if not conflicts:
+        return None
+
+    meta["publication_preflight"] = {
+        "status": "held_conflict",
+        "checked_at": _now(),
+        "targets": [
+            {
+                "target": item.get("target"),
+                "stage": item.get("stage"),
+                "message": str(item.get("message") or "")[:1200],
+            }
+            for item in conflicts
+        ],
+    }
+    _write_json(path.with_suffix(".meta.json"), meta)
+    details = "\n".join(str(item.get("message") or "") for item in conflicts)
+    return {
+        "ok": False,
+        "held": True,
+        "reason": (
+            "기존 게시글/이미지와 경로 충돌이 확인되어 자동 수정·발행을 보류했습니다. "
+            "기존 게시글은 덮어쓰지 않았습니다.\n" + details
+        ),
+    }
+
+
 def _review_and_publish(path: Path, meta: dict, spec) -> dict:
     from crew_builder import build_writer_agent, build_reviewer_agent
     from topics._common import _writer_prompt, _deterministic_check, _refine_with_retries
@@ -481,10 +527,22 @@ def _review_and_publish(path: Path, meta: dict, spec) -> dict:
         return {"ok": False, "reason": "제목/요약/섹션 구조를 파싱할 수 없습니다."}
     data, original_raw, images, source_footer = article
 
+    # A known destination collision cannot be repaired by changing the draft.
+    # Detect it before spending tokens on review and translation.
+    preflight_hold = _preflight_backlog_publication(
+        path, meta, spec, require_english=False,
+    )
+    if preflight_hold:
+        return preflight_hold
+
     context = _refresh_context(spec.key, meta, spec)
     evidence_text = str(context.get("review_context") or context.get("context_text") or "").strip()
     if len(evidence_text) < 200:
-        return {"ok": False, "reason": context.get("reason") or "검수에 사용할 원문 근거가 부족합니다."}
+        return {
+            "ok": False,
+            "held": True,
+            "reason": context.get("reason") or "검수에 사용할 원문 근거가 부족해 자동 정비를 보류합니다.",
+        }
 
     if HOLD_THIRD_PARTY and (
         bool(meta.get("image_files"))
@@ -691,6 +749,12 @@ def _publish_reviewed_article(path: Path, meta: dict, spec) -> dict:
     """Publish an already-reviewed draft without invoking Writer, Reviewer, or Translator."""
     if meta.get("review_passed") is not True:
         return {"ok": False, "reason": "한국어 검수 통과 기록이 없어 발행하지 않습니다."}
+
+    preflight_hold = _preflight_backlog_publication(
+        path, meta, spec, require_english=True,
+    )
+    if preflight_hold:
+        return preflight_hold
 
     if HOLD_THIRD_PARTY:
         # Preserve the same rights gate as full maintenance. This mode skips LLM
