@@ -167,6 +167,61 @@ def _ko_markdown(spec, ko: dict) -> str:
 
 
 def _source_bold_emphasis_guidance(ko: dict) -> str:
+
+
+_VISUAL_COMPONENT_NAMES = {
+    "Callout", "Steps", "Step", "Compare", "ComparePanel", "Checklist",
+    "StatGrid", "Stat", "Terminal", "FileTree", "Timeline", "TimelineItem",
+}
+_COMPONENT_TAG_SEQUENCE_RE = re.compile(r"</?([A-Z][A-Za-z0-9_.]*)\b[^<>]*?/?>", re.DOTALL)
+
+
+def _visual_structure_contract(ko: dict) -> str:
+    """Describe the exact component sequence the English translation must retain."""
+    lines = [
+        "",
+        "--- REQUIRED MDX STRUCTURE CONTRACT ---",
+        "This is a structural translation, not a redesign. Preserve the exact component tag sequence "
+        "for every section. The sequence below is extracted from the Korean source outside code; "
+        "the English section must contain the same opening/closing tags, nesting, and counts.",
+    ]
+    for heading, body in (ko.get("sections") or {}).items():
+        source = mask_fenced_code_blocks(str(body or ""))
+        source = re.sub(r"<!--[\s\S]*?-->", " ", source)
+        source = _INLINE_LITERAL_RE.sub(" ", source)
+        sequence = []
+        counts: dict[str, int] = {}
+        for match in _COMPONENT_TAG_SEQUENCE_RE.finditer(source):
+            whole = match.group(0)
+            name = match.group(1)
+            if name not in _VISUAL_COMPONENT_NAMES:
+                continue
+            counts[name] = counts.get(name, 0) + 1
+            if whole.startswith("</"):
+                token = f"</{name}>"
+            elif whole.rstrip().endswith("/>"):
+                token = f"<{name} />"
+            else:
+                token = f"<{name}>"
+            sequence.append(token)
+        bold_count = count_markdown_bold_spans(body)
+        if sequence:
+            count_text = ", ".join(f"{name}={count}" for name, count in sorted(counts.items()))
+            lines.append(
+                f"- Section '{heading}': {' → '.join(sequence)} (counts: {count_text}). "
+                "Reproduce this sequence exactly; do not flatten nested components into Markdown."
+            )
+        lines.append(
+            f"- Section '{heading}': the Korean source has {bold_count} short bold span(s). "
+            "Keep all translated emphasis bold; the final English body must have at least two."
+        )
+    lines.extend([
+        "- Do not omit a block because its inner text appears repetitive. Translate its text in place.",
+        "- Do not move a component to another section or replace Steps/Compare/Checklist with a plain list or table.",
+        "- Keep component tag names, self-closing syntax, nesting, and attribute names unchanged. Translate only human-readable attribute values.",
+    ])
+    return "\n".join(lines)
+
     """Tell the translator exactly which Korean emphasis spans must remain emphasized."""
     spans = []
     for body in (ko.get("sections") or {}).values():
@@ -239,7 +294,7 @@ def _fixed_translation_issues(spec, ko: dict, en: dict | None) -> list:
         if missing_literals:
             preview = ", ".join(missing_literals[:5])
             issues.append(f"'{en_name}' 섹션에서 인라인 코드/링크/MDX 컴포넌트가 변경되거나 누락됨: {preview}")
-    korean_body = "\\n\\n".join((ko.get("sections") or {}).values())
+    korean_body = "\n\n".join((ko.get("sections") or {}).values())
     if any(anchor.startswith("component:") for anchor in extract_literal_anchors(korean_body)):
         english_body = "\\n\\n".join((en.get("sections") or {}).values())
         issues.extend(validate_rich_mdx_components(english_body))
@@ -280,6 +335,7 @@ def _flexible_translation_prompt(spec, ko: dict) -> str:
         f"{output_sections}\n\n--- SOURCE ---\n"
         f"Title: {ko['title']}\nSummary: {ko['summary']}\n\n{source_sections}"
         + _source_bold_emphasis_guidance(ko)
+        + "\n\n" + _visual_structure_contract(ko)
     )
 
 
@@ -312,6 +368,7 @@ def _fixed_translation_prompt(spec, ko: dict) -> str:
         f"{output_sections}\n\n--- SOURCE ---\n"
         f"{_ko_markdown(spec, ko)}"
         + _source_bold_emphasis_guidance(ko)
+        + "\n\n" + _visual_structure_contract(ko)
     )
 
 
@@ -374,7 +431,7 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
 
     if len(translated_sections) != len(ko_items):
         issues.append("영문 섹션 제목을 모두 추출하지 못함")
-    korean_body = "\\n\\n".join(body for _, body in ko_items)
+    korean_body = "\n\n".join(body for _, body in ko_items)
     if translated_sections and any(
         anchor.startswith("component:") for anchor in extract_literal_anchors(korean_body)
     ):
@@ -389,7 +446,13 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
     }, []
 
 
-def _translation_retry_prompt(base: str, issues: list[str], previous_output: str | None = None) -> str:
+def _translation_retry_prompt(
+    base: str,
+    issues: list[str],
+    previous_output: str | None = None,
+    *,
+    structure_guidance: str = "",
+) -> str:
     """Build a repair prompt that carries the exact failed draft into the next attempt."""
     parts = [base, "--- PREVIOUS TRANSLATION FAILED VALIDATION ---"]
     parts.extend(f"- {issue}" for issue in issues)
@@ -413,9 +476,12 @@ def _translation_retry_prompt(base: str, issues: list[str], previous_output: str
         )
     if any("시각 구조" in issue or "시각 블록" in issue or "Callout" in issue for issue in issues):
         parts.append(
-            "Preserve the original Callout and all other visual MDX component families. "
-            "Do not replace components with plain paragraphs."
+            "The previous draft failed the visual-structure gate. Repair the previous draft in place. "
+            "Rebuild every missing wrapper and nested component from the exact source sequence below. "
+            "Do not replace a component with prose, a Markdown quote, a list, or a table."
         )
+        if structure_guidance:
+            parts.append(structure_guidance)
     return "\n\n".join(parts)
 
 
@@ -488,6 +554,7 @@ def translate_note(
         diagnostics = []
     flexible = bool(spec.flexible_sections)
     base = _flexible_translation_prompt(spec, ko) if flexible else _fixed_translation_prompt(spec, ko)
+    structure_guidance = _visual_structure_contract(ko)
     routes = [("primary", build_translator_agent())]
     routes.extend(
         (f"fallback_{index}", build_translator_agent(llm_override=llm))
@@ -499,7 +566,10 @@ def translate_note(
 
     for route_index, (route_name, agent) in enumerate(routes):
         prompt = (
-            _translation_retry_prompt(base, last_failed_issues, last_failed_output)
+            _translation_retry_prompt(
+                base, last_failed_issues, last_failed_output,
+                structure_guidance=structure_guidance,
+            )
             if last_failed_issues else base
         )
         waited_for_circuit = False
@@ -546,7 +616,10 @@ def translate_note(
                         time.sleep(wait)
                         waited_for_circuit = True
                         prompt = (
-                            _translation_retry_prompt(base, last_failed_issues, last_failed_output)
+                            _translation_retry_prompt(
+                base, last_failed_issues, last_failed_output,
+                structure_guidance=structure_guidance,
+            )
                             if last_failed_issues else base
                         )
                         continue
@@ -554,7 +627,10 @@ def translate_note(
                     break
 
                 last_failed_issues = [*last_failed_issues, *issues]
-                prompt = _translation_retry_prompt(base, last_failed_issues, last_failed_output)
+                prompt = _translation_retry_prompt(
+                base, last_failed_issues, last_failed_output,
+                structure_guidance=structure_guidance,
+            )
                 continue
 
             if flexible:
@@ -598,7 +674,10 @@ def translate_note(
             print(f"[번역 {route_name} {attempt}/{MAX_ATTEMPTS}] 지적: {issues}")
             last_failed_output = raw
             last_failed_issues = list(issues)
-            prompt = _translation_retry_prompt(base, last_failed_issues, last_failed_output)
+            prompt = _translation_retry_prompt(
+                base, last_failed_issues, last_failed_output,
+                structure_guidance=structure_guidance,
+            )
 
     circuit_open = [
         item for item in diagnostics
