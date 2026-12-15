@@ -514,12 +514,11 @@ def _translation_retry_prompt(
         ])
     else:
         parts.append("Retry the translation while preserving the original meaning and structure.")
-    if any("굵게 강조" in issue for issue in issues):
+    if any("굵은 강조" in issue or "bold" in issue.casefold() for issue in issues):
         parts.append(
-            "The previous output did not contain at least two detectable bold spans. "
-            "Use two or more separate short **English phrases** in the body, preferably in "
-            "different sections or paragraphs. Do not bold headings or entire paragraphs. "
-            "Check the final body for at least two distinct **...** spans."
+            "The previous output changed the source's emphasis. Preserve exactly the bold spans "
+            "that exist in the Korean source, translated into English. Do not add bold spans when "
+            "the source has none and do not impose a minimum number of bold spans."
         )
     if any("시각 구조" in issue or "시각 블록" in issue or "Callout" in issue for issue in issues):
         parts.append(
