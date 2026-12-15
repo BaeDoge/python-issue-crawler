@@ -985,6 +985,7 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
                 encoding="utf-8",
             )
             translation_meta["diagnostic_path"] = str(diagnostic_path)
+            result["english_translation_diagnostic_path"] = str(diagnostic_path)
             if result["passed"]:
                 print(f"[{spec.key}] 영문 번역 검증에 실패했습니다. 진단 로그: {diagnostic_path}")
                 for item in translation_diagnostics:
@@ -1030,6 +1031,7 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
         "english_ready": (not wants_english or bool(en_path)),
         "english_translation_failed": bool(result.get("english_translation_failed", False)),
         "english_translation_diagnostics": translation_diagnostics,
+        "english_translation_diagnostic_path": result.get("english_translation_diagnostic_path"),
         "review_issues": list(result.get("final_issues") or []),
         "review_diagnostic_path": result.get("review_diagnostic_path"),
         "cloud_repair_issues": list(result.get("cloud_repair_issues") or []),
