@@ -425,6 +425,30 @@ class PublisherConflictTests(unittest.TestCase):
         self.assertEqual(destination.read_text(encoding="utf-8"), original)
         self.assertFalse((self.repo / "content" / "en" / "post.mdx").exists())
 
+    def test_korean_path_preflight_works_before_english_file_exists(self):
+        (self.local / "en" / "post.mdx").unlink()
+        destination = self.repo / "content" / "post.mdx"
+        destination.write_text("A different existing Korean article.\n", encoding="utf-8")
+
+        with patch.object(git_publish, "_run_git", return_value=""), \
+             patch.object(git_publish, "_sync_branch"):
+            result = git_publish._publish_to_repo(
+                target=self.target,
+                note_path=self.note,
+                title="Example",
+                content_type="troubleshooting",
+                image_files=[],
+                category="troubleshooting",
+                overwrite_existing=False,
+                preflight_only=True,
+                require_english=False,
+            )
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["stage"], "기존 게시글 충돌 확인")
+        self.assertIn("기존 파일은 덮어쓰지 않았습니다", result["message"])
+        self.assertEqual(destination.read_text(encoding="utf-8"), "A different existing Korean article.\n")
+
     def test_identical_existing_bilingual_post_is_a_noop_success(self):
         ko_dest = self.repo / "content" / "post.mdx"
         en_dest = self.repo / "content" / "en" / "post.mdx"
