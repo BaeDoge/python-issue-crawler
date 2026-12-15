@@ -386,8 +386,8 @@ class TranslationAnchorQualityTests(unittest.TestCase):
     def test_fixed_translation_uses_real_line_breaks_for_rich_mdx_validation(self):
         spec = SimpleNamespace(
             category_prefix_en="[Troubleshooting]",
-            section_names=("현상",),
-            section_names_en=("Symptoms",),
+            section_names=("현상", "원인"),
+            section_names_en=("Symptoms", "Cause"),
         )
         ko_body = (
             '<Callout type="warning" title="원인">원인입니다.</Callout>\n'
@@ -399,13 +399,22 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             '<Steps><Step title="Check">Check it.</Step></Steps>\n'
             '**Root cause** and **the fix** are shown.'
         )
-        ko = {"title": "[트러블슈팅] Example", "summary": "요약", "sections": {"현상": ko_body}}
-        en = {"title": "[Troubleshooting] Example", "summary": "Summary", "sections": {"Symptoms": en_body}}
+        ko = {
+            "title": "[트러블슈팅] Example",
+            "summary": "요약",
+            "sections": {"현상": ko_body, "원인": "**중요한 원인**입니다."},
+        }
+        en = {
+            "title": "[Troubleshooting] Example",
+            "summary": "Summary",
+            "sections": {"Symptoms": en_body, "Cause": "**The key cause** matters."},
+        }
         with patch("topics.translate.validate_rich_mdx_components", return_value=[]) as validator:
             self.assertEqual(_fixed_translation_issues(spec, ko, en), [])
         validated_body = validator.call_args.args[0]
         self.assertIn("\n\n", validated_body)
         self.assertNotIn("\\n\\n", validated_body)
+
 
     def test_attempt_metrics_include_component_counts_and_source_match(self):
         spec = SimpleNamespace(section_names_en=("Symptoms",))
