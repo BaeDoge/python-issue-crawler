@@ -763,14 +763,25 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
                     revision_guidance=spec.revision_guidance,
                 )
                 if repaired.get("passed"):
+                    original_attempts = int(result.get("attempts", 1))
+                    original_rounds = int(result.get("rounds", 0))
+                    original_best_attempt = result.get("best_attempt", original_attempts)
+                    repair_rounds = int(repaired.get("rounds", 0))
                     result = {
                         **repaired,
-                        "history": (result.get("history") or []) + (repaired.get("history") or []),
+                        "attempts": original_attempts,
+                        "rounds": original_rounds + repair_rounds,
+                        "best_attempt": original_best_attempt,
+                        "cloud_repair_rounds": repair_rounds,
+                        "history": (result.get("history") or []) + repaired.get("history", []),
                         "cloud_repair_attempted": True,
                         "cloud_repair_passed": True,
                     }
                     print(f"[{spec.key}] 외부 모델 최종 교정 및 재검수 통과")
                 else:
+                    repair_rounds = int(repaired.get("rounds", 0))
+                    result["rounds"] = int(result.get("rounds", 0)) + repair_rounds
+                    result["cloud_repair_rounds"] = repair_rounds
                     repair_issues = [
                         str(issue).strip()
                         for issue in (repaired.get("final_issues") or _quality_issues(repaired))
