@@ -179,7 +179,8 @@ def _visual_structure_contract(ko: dict) -> str:
         "--- REQUIRED MDX STRUCTURE CONTRACT ---",
         "This is a structural translation, not a redesign. Preserve the exact component tag sequence "
         "for every section. The sequence below is extracted from the Korean source outside code; "
-        "the English section must contain the same opening/closing tags, nesting, and counts.",
+        "the English section must contain the same opening/closing tags, nesting, and counts. "
+        "Do not add components to sections whose Korean source has no components.",
     ]
     for heading, body in (ko.get("sections") or {}).items():
         source = mask_fenced_code_blocks(str(body or ""))
@@ -251,10 +252,8 @@ def _visual_component_counts(text: str) -> dict[str, int]:
 
 
 def _visual_structure_issues(source: str, translated: str, section_name: str) -> list[str]:
-    """Require the translation to retain the source's exact visual component sequence."""
+    """Require the translation to retain exactly the source's visual component sequence."""
     expected = _visual_component_sequence(source)
-    if not expected:
-        return []
     actual = _visual_component_sequence(translated)
     if expected == actual:
         return []
