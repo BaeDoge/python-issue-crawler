@@ -18,7 +18,7 @@ from verify.code_blocks import iter_fenced_code_blocks, mask_fenced_code_blocks,
 from verify.rich_mdx import (
     extract_markdown_bold_spans,
     count_markdown_bold_spans,
-    validate_rich_mdx_components,
+    validate_rich_mdx_attributes,
 )
 
 MAX_ATTEMPTS = 4
@@ -348,7 +348,7 @@ def _fixed_translation_issues(spec, ko: dict, en: dict | None) -> list:
         english_body = "\\n\\n".join((en.get("sections") or {}).values())
         # The Korean source already passed the editorial gate. Recheck component
         # attributes/enums in English without using this gate to invent new blocks.
-        issues.extend(validate_rich_mdx_components(english_body))
+        issues.extend(validate_rich_mdx_attributes(english_body))
     return list(dict.fromkeys(issues))
 
 
@@ -492,7 +492,7 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
         issues.append("영문 섹션 제목을 모두 추출하지 못함")
     korean_body = "\\n\\n".join(body for _, body in ko_items)
     if translated_sections and _visual_component_sequence(korean_body):
-        issues.extend(validate_rich_mdx_components("\\n\\n".join(translated_sections.values())))
+        issues.extend(validate_rich_mdx_attributes("\\n\\n".join(translated_sections.values())))
     if issues:
         return None, list(dict.fromkeys(issues))
     return {
