@@ -153,7 +153,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         guidance = _source_bold_emphasis_guidance(ko)
         self.assertIn("최소 라운드", guidance)
         self.assertIn("exactly 1 phrase", guidance)
-        self.assertIn("do not add bold spans", guidance)
+        self.assertIn("Do not add bold spans", guidance)
         self.assertNotIn("at least two separate short Markdown bold spans", guidance)
 
     def test_retry_prompt_carries_previous_translation_and_specific_repair(self):
@@ -164,7 +164,8 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             previous,
         )
         self.assertIn(previous, prompt)
-        self.assertIn("two or more separate short **English phrases**", prompt)
+        self.assertIn("Preserve exactly the bold spans", prompt)
+        self.assertNotIn("two or more separate short **English phrases**", prompt)
         self.assertIn("Repair the previous English draft", prompt)
 
     def test_attempt_metrics_include_hash_and_bold_count(self):
@@ -218,7 +219,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
                 "Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT " + str(index)
                 + " " + " ".join(f"**phrase {phrase}**" for phrase in range(index))
             )))
-            for index in range(1, 7)
+            for index in range(1, 9)
         ]
         agents = [object(), object()]
         descriptions = []
@@ -235,17 +236,20 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             translated = translate_note(spec, ko, diagnostics=diagnostics)
 
         self.assertIsNone(translated)
-        self.assertEqual(len(descriptions), 6)
+        self.assertEqual(len(descriptions), 8)
         self.assertIn("FAILED DRAFT 1", descriptions[1])
         self.assertIn("FAILED DRAFT 2", descriptions[2])
         self.assertIn("FAILED DRAFT 3", descriptions[3])
         self.assertIn("FAILED DRAFT 4", descriptions[4])
+        self.assertIn("FAILED DRAFT 5", descriptions[5])
+        self.assertIn("FAILED DRAFT 6", descriptions[6])
+        self.assertIn("FAILED DRAFT 7", descriptions[7])
         self.assertEqual([item["output_chars"] for item in diagnostics], [
             len(
                 f"Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT {index} "
                 + " ".join(f"**phrase {phrase}**" for phrase in range(index))
             )
-            for index in range(1, 7)
+            for index in range(1, 9)
         ])
         self.assertTrue(all(item["output_sha256"] for item in diagnostics))
 
