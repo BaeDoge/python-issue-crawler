@@ -623,6 +623,10 @@ def _translation_call_metrics(prompt: str, crew_output=None, task_output=None) -
 def _log_translation_attempt(route_name: str, attempt: int, metrics: dict, *, passed: bool) -> None:
     counts = metrics.get("component_counts") or {}
     component_text = ", ".join(f"{name}={count}" for name, count in counts.items()) or "none"
+    expected_counts = metrics.get("source_component_counts") or {}
+    expected_text = ", ".join(
+        f"{name}={count}" for name, count in expected_counts.items()
+    ) or "none"
     usage = metrics.get("token_usage")
     if usage:
         token_text = "/".join(
@@ -641,7 +645,7 @@ def _log_translation_attempt(route_name: str, attempt: int, metrics: dict, *, pa
         f"{'통과' if passed else '검수 실패'} | "
         f"prompt={metrics.get('prompt_chars', 0)}자/{metrics.get('prompt_words', 0)}단어 | "
         f"output={metrics.get('output_chars', 0)}자 | "
-        f"components=[{component_text}]({structure_text}) | "
+        f"components=[{component_text}] expected=[{expected_text}]({structure_text}) | "
         f"bold={metrics.get('bold_span_count', 0)} | "
         f"{token_text} | finish={finish} | "
         f"sha256={str(metrics.get('output_sha256', ''))[:12]}"
