@@ -205,6 +205,9 @@ uv run engine.py --cleanup
 
 # Process at most four drafts in one maintenance run (overrides the .env default)
 uv run engine.py --maintenance --backlog-limit 4
+
+# Retry only drafts marked failed or held in an earlier maintenance run
+uv run engine.py --retry-failed --backlog-limit 40
 ~~~
 
 The status report compares local drafts with files on configured remote branches. It does not verify that a downstream Vercel deployment has completed.
