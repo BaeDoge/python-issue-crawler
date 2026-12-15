@@ -322,7 +322,9 @@ def _deterministic_check(
                 issues.append(f"'{name}' 섹션이 너무 짧음(현재 {len(content)}자, 최소 {spec.min_section_chars}자)")
             if any(not block.complete for block in iter_fenced_code_blocks(content)):
                 issues.append(f"'{name}' 섹션의 코드블록이 닫히지 않았습니다.")
-            if name in spec.code_required_sections:
+            # Troubleshooting has its own evidence-aware, language-specific block check below.
+            # Avoid emitting a second generic finding for the same missing reproduction/fix block.
+            if name in spec.code_required_sections and spec.key != "troubleshooting":
                 if spec.key == "troubleshooting":
                     required_languages = TROUBLESHOOTING_CODE_LANGUAGES
                 elif spec.key == "algorithm":
