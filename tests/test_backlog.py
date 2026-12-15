@@ -551,5 +551,41 @@ class BacklogSafetyGateTests(unittest.TestCase):
 
 
 
+    def test_retry_attempted_scans_only_previous_failed_or_held_drafts(self):
+        output = self.root / "output_files"
+        topic_dir = output / "troubleshooting"
+        topic_dir.mkdir(parents=True)
+        spec = SimpleNamespace(key="troubleshooting")
+        now = "2026-12-14T19:40:14+09:00"
+
+        for name, state in (
+            ("failed", {"attempt_count": 1, "last_outcome": "failed", "last_attempt_at": now}),
+            ("held", {"attempt_count": 2, "last_outcome": "held", "last_attempt_at": now}),
+            ("success", {"attempt_count": 1, "last_outcome": "success", "last_attempt_at": now}),
+            ("untouched", {}),
+        ):
+            article = topic_dir / f"{name}.mdx"
+            article.write_text(
+                "---\ntitle: Example\nsummary: Summary\n---\n\n## Symptoms\n\nContent.\n",
+                encoding="utf-8",
+            )
+            article.with_suffix(".meta.json").write_text(json.dumps({
+                "content_type": "troubleshooting",
+                "title": name,
+                "review_passed": True,
+                "backlog_maintenance": state,
+            }), encoding="utf-8")
+
+        with patch.object(backlog, "OUTPUT_DIR", output), \
+             patch.object(backlog, "TOPICS", {"troubleshooting": SimpleNamespace(SPEC=spec)}), \
+             patch.object(backlog, "_already_published_everywhere", return_value=False):
+            rows = backlog.scan_backlog(mode="all", retry_attempted=True)
+
+        self.assertEqual(
+            {row["path"].stem for row in rows},
+            {"failed", "held"},
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
