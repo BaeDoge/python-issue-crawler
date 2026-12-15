@@ -298,7 +298,7 @@ def _publish_to_repo(
             note_content = note_content.replace("/blogs/", image_url_prefix + "/")
 
         en_content = None
-        if en_dest_path is not None:
+        if en_dest_path is not None and en_note_path.is_file():
             en_content = en_note_path.read_text(encoding="utf-8")
             en_content, _ = normalize_mdx_text(en_content)
             if image_url_prefix != "/blogs":
