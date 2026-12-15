@@ -55,6 +55,40 @@ def _attributes(raw: str) -> dict[str, str]:
     return result
 
 
+def validate_rich_mdx_attributes(text: str) -> list[str]:
+    """Validate attributes on components that exist without imposing article-wide style minimums."""
+    source = mask_fenced_code_blocks(text or "")
+    source = re.sub(r"<!--[\s\S]*?-->", " ", source)
+    source = _INLINE_CODE_RE.sub(" ", source)
+
+    issues: list[str] = []
+    for match in _TAG_RE.finditer(source):
+        whole = match.group(0)
+        if whole.startswith("</"):
+            continue
+        name, attrs_raw, _slash = match.groups()
+        attrs = _attributes(attrs_raw)
+
+        if name == "Callout":
+            if not attrs.get("title", "").strip():
+                issues.append('<Callout>에는 독자가 내용을 즉시 파악할 수 있는 title 속성을 지정할 것.')
+            if attrs.get("type") and attrs["type"] not in {"info", "tip", "warning", "success", "important"}:
+                issues.append("<Callout>의 type은 info, tip, warning, success, important 중 하나여야 합니다.")
+        elif name == "Step":
+            if not attrs.get("title", "").strip():
+                issues.append('<Step>에는 단계의 행동을 요약하는 title 속성을 지정할 것.')
+        elif name == "ComparePanel":
+            if not attrs.get("title", "").strip():
+                issues.append('<ComparePanel>에는 title 속성을 지정할 것. label/description 속성은 지원하지 않습니다.')
+            if attrs.get("tone") and attrs["tone"] not in {"good", "bad", "info", "neutral"}:
+                issues.append("<ComparePanel>의 tone은 good, bad, info, neutral 중 하나여야 합니다.")
+        elif name == "Stat":
+            if not attrs.get("value", "").strip() or not attrs.get("label", "").strip():
+                issues.append('<Stat>에는 value와 label 속성이 모두 필요합니다.')
+
+    return list(dict.fromkeys(issues))[:10]
+
+
 def validate_rich_mdx_components(text: str) -> list[str]:
     """Require scannable editorial structure and reject common fake/malformed blocks."""
     source = mask_fenced_code_blocks(text or "")

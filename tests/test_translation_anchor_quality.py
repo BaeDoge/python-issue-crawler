@@ -52,6 +52,48 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             [],
         )
 
+    def test_translation_does_not_add_styles_missing_from_the_korean_source(self):
+        spec = SimpleNamespace(
+            category_prefix_en="[Troubleshooting]",
+            section_names=("현상",),
+            section_names_en=("Symptom",),
+        )
+        ko = {
+            "title": "[트러블슈팅] Plain example",
+            "summary": "평문 요약입니다.",
+            "sections": {"현상": "강조나 컴포넌트 없이 원문 설명만 있습니다."},
+        }
+        en = {
+            "title": "[Troubleshooting] Plain example",
+            "summary": "A plain summary.",
+            "sections": {"Symptom": "The source contains only plain explanatory text."},
+        }
+        self.assertEqual(_fixed_translation_issues(spec, ko, en), [])
+        en["sections"]["Symptom"] = (
+            '<Callout type="info" title="New style">A new callout was added.</Callout>'
+        )
+        issues = _fixed_translation_issues(spec, ko, en)
+        self.assertTrue(any("컴포넌트 순서·중첩" in issue for issue in issues), issues)
+
+    def test_translation_requires_the_same_bold_emphasis_count_as_the_source(self):
+        spec = SimpleNamespace(
+            category_prefix_en="[Troubleshooting]",
+            section_names=("현상",),
+            section_names_en=("Symptom",),
+        )
+        ko = {
+            "title": "[트러블슈팅] Emphasis example",
+            "summary": "요약입니다.",
+            "sections": {"현상": "**핵심 원인**을 설명합니다."},
+        }
+        en = {
+            "title": "[Troubleshooting] Emphasis example",
+            "summary": "A summary.",
+            "sections": {"Symptom": "The core cause is explained without emphasis."},
+        }
+        issues = _fixed_translation_issues(spec, ko, en)
+        self.assertTrue(any("굵은 강조 개수" in issue for issue in issues), issues)
+
     def test_all_fixed_topics_preserve_inline_code_and_links(self):
         tick = chr(96)
         spec = SimpleNamespace(
@@ -93,9 +135,10 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertIn("Translate human-readable string attribute values", prompt)
         self.assertIn("Preserve non-linguistic enum and technical values", prompt)
         self.assertIn("Never leave Korean UI text in these attributes", prompt)
-        self.assertIn("Preserve every Markdown bold-emphasis span", prompt)
-        self.assertIn("at least two separate bold spans", prompt)
-        self.assertIn("at least one additional visual component family", prompt)
+        self.assertIn("Preserve the source's Markdown bold emphasis exactly", prompt)
+        self.assertIn("Preserve only the visual components that exist in the source", prompt)
+        self.assertNotIn("at least two separate bold spans", prompt)
+        self.assertNotIn("at least one additional visual component family", prompt)
         self.assertIn("Never flatten them into plain paragraphs", prompt)
 
     def test_emphasis_guidance_lists_source_phrases_to_translate(self):
@@ -105,12 +148,13 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertIn("빈도별 그룹", guidance)
         self.assertIn("keep each translated phrase bold", guidance)
 
-    def test_emphasis_guidance_adds_a_second_phrase_when_source_has_only_one(self):
+    def test_emphasis_guidance_does_not_add_new_emphasis_when_source_has_one_span(self):
         ko = {"sections": {"풀이": "**최소 라운드**를 계산합니다."}}
         guidance = _source_bold_emphasis_guidance(ko)
         self.assertIn("최소 라운드", guidance)
-        self.assertIn("at least two separate short Markdown bold spans", guidance)
-        self.assertIn("add enough additional short bold phrases", guidance)
+        self.assertIn("exactly 1 phrase", guidance)
+        self.assertIn("Do not add bold spans", guidance)
+        self.assertNotIn("at least two separate short Markdown bold spans", guidance)
 
     def test_retry_prompt_carries_previous_translation_and_specific_repair(self):
         previous = "Title: [Coding Test] Example\nSummary: Summary\n## Solution\nOnly one **bold phrase**."
@@ -120,7 +164,8 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             previous,
         )
         self.assertIn(previous, prompt)
-        self.assertIn("two or more separate short **English phrases**", prompt)
+        self.assertIn("Preserve exactly the bold spans", prompt)
+        self.assertNotIn("two or more separate short **English phrases**", prompt)
         self.assertIn("Repair the previous English draft", prompt)
 
     def test_attempt_metrics_include_hash_and_bold_count(self):
@@ -174,7 +219,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
                 "Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT " + str(index)
                 + " " + " ".join(f"**phrase {phrase}**" for phrase in range(index))
             )))
-            for index in range(1, 7)
+            for index in range(1, 9)
         ]
         agents = [object(), object()]
         descriptions = []
@@ -191,17 +236,20 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             translated = translate_note(spec, ko, diagnostics=diagnostics)
 
         self.assertIsNone(translated)
-        self.assertEqual(len(descriptions), 6)
+        self.assertEqual(len(descriptions), 8)
         self.assertIn("FAILED DRAFT 1", descriptions[1])
         self.assertIn("FAILED DRAFT 2", descriptions[2])
         self.assertIn("FAILED DRAFT 3", descriptions[3])
         self.assertIn("FAILED DRAFT 4", descriptions[4])
+        self.assertIn("FAILED DRAFT 5", descriptions[5])
+        self.assertIn("FAILED DRAFT 6", descriptions[6])
+        self.assertIn("FAILED DRAFT 7", descriptions[7])
         self.assertEqual([item["output_chars"] for item in diagnostics], [
             len(
                 f"Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT {index} "
                 + " ".join(f"**phrase {phrase}**" for phrase in range(index))
             )
-            for index in range(1, 7)
+            for index in range(1, 9)
         ])
         self.assertTrue(all(item["output_sha256"] for item in diagnostics))
 
@@ -350,7 +398,8 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             guidance,
         )
         self.assertIn("counts: Callout=2, Step=4, Steps=2", guidance)
-        self.assertIn("at least two", guidance)
+        self.assertIn("exactly 2 bold span(s)", guidance)
+        self.assertNotIn("at least two", guidance)
 
     def test_fixed_translation_prompt_includes_source_structure_contract(self):
         spec = SimpleNamespace(
@@ -388,7 +437,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertIn("MDX 컴포넌트 순서·중첩", issues[0])
         self.assertEqual(_visual_component_sequence(escaped), [])
 
-    def test_fixed_translation_uses_real_line_breaks_for_rich_mdx_validation(self):
+    def test_fixed_translation_accepts_source_visual_structure_and_real_line_breaks(self):
         spec = SimpleNamespace(
             category_prefix_en="[Troubleshooting]",
             section_names=("현상", "원인"),
@@ -414,11 +463,9 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             "summary": "Summary",
             "sections": {"Symptoms": en_body, "Cause": "**The key cause** matters."},
         }
-        with patch("topics.translate.validate_rich_mdx_components", return_value=[]) as validator:
-            self.assertEqual(_fixed_translation_issues(spec, ko, en), [])
-        validated_body = validator.call_args.args[0]
-        self.assertIn("\n\n", validated_body)
-        self.assertNotIn("\\n\\n", validated_body)
+        self.assertEqual(_fixed_translation_issues(spec, ko, en), [])
+        self.assertIn("\n", en_body)
+        self.assertNotIn("\\n", en_body)
 
 
     def test_attempt_metrics_include_component_counts_and_source_match(self):
@@ -473,13 +520,14 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             translated = translate_note(spec, ko, diagnostics=diagnostics)
 
         self.assertIsNone(translated)
-        self.assertEqual(len(descriptions), 3)
+        self.assertEqual(len(descriptions), 4)
         self.assertEqual([item["route"] for item in diagnostics], [
-            "primary", "primary", "fallback_1"
+            "primary", "primary", "fallback_1", "fallback_1"
         ])
         self.assertFalse(diagnostics[0].get("identical_failure_repeat", False))
         self.assertTrue(diagnostics[1]["identical_failure_repeat"])
-        self.assertTrue(diagnostics[2]["identical_failure_repeat"])
+        self.assertFalse(diagnostics[2]["identical_failure_repeat"])
+        self.assertTrue(diagnostics[3]["identical_failure_repeat"])
 
 
     def test_call_metrics_include_provider_usage_when_exposed(self):
@@ -499,7 +547,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertEqual(metrics["finish_reason"], "stop")
 
 
-    def test_flexible_translation_uses_real_line_breaks_for_rich_mdx_validation(self):
+    def test_flexible_translation_keeps_real_line_breaks_without_rich_style_recheck(self):
         spec = SimpleNamespace(
             flexible_sections=True,
             category_prefix_en="[Paper Review]",
@@ -524,16 +572,15 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             "## [SECTION 2] Additional details\n"
             "A secondary explanation."
         )
-        with patch("topics.translate.validate_rich_mdx_components", return_value=[]) as validator:
-            translated, issues = _translate_flexible_result(spec, ko, raw)
+        translated, issues = _translate_flexible_result(spec, ko, raw)
         self.assertEqual(issues, [])
         self.assertIsNotNone(translated)
-        validated_body = validator.call_args.args[0]
+        validated_body = "\n\n".join(translated["sections"].values())
         self.assertIn("\n\n", validated_body)
         self.assertNotIn("\\n\\n", validated_body)
 
 
-    def test_same_validation_state_stops_even_when_prose_hash_changes(self):
+    def test_same_validation_state_keeps_retrying_when_translation_text_changes(self):
         spec = SimpleNamespace(
             flexible_sections=False,
             category_prefix_en="[Coding Test]",
@@ -552,6 +599,12 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             SimpleNamespace(output=SimpleNamespace(raw=(
                 "Title: wrong prefix\nSummary: summary\n## Problem\nDifferent prose B."
             ))),
+            SimpleNamespace(output=SimpleNamespace(raw=(
+                "Title: wrong prefix\nSummary: summary\n## Problem\nDifferent prose C."
+            ))),
+            SimpleNamespace(output=SimpleNamespace(raw=(
+                "Title: wrong prefix\nSummary: summary\n## Problem\nDifferent prose D."
+            ))),
         ]
         descriptions = []
 
@@ -559,19 +612,16 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             descriptions.append(description)
             return outputs[len(descriptions) - 1]
 
-        with patch("topics.translate.build_translator_agent", return_value=object()), \
-             patch("topics.translate.llm_translator_fallbacks", ()), \
-             patch("topics.translate.Task", side_effect=capture_task), \
-             patch("topics.translate.Crew") as crew:
+        with patch("topics.translate.build_translator_agent", return_value=object()), patch("topics.translate.llm_translator_fallbacks", ()), patch("topics.translate.Task", side_effect=capture_task), patch("topics.translate.Crew") as crew:
             crew.return_value.kickoff.return_value = None
             diagnostics = []
             translated = translate_note(spec, ko, diagnostics=diagnostics)
 
         self.assertIsNone(translated)
-        self.assertEqual(len(descriptions), 2)
-        self.assertNotEqual(diagnostics[0]["output_sha256"], diagnostics[1]["output_sha256"])
-        self.assertTrue(diagnostics[1]["same_validation_state_repeat"])
-        self.assertFalse(diagnostics[1]["identical_failure_repeat"])
+        self.assertEqual(len(descriptions), 4)
+        self.assertEqual(len(diagnostics), 4)
+        self.assertTrue(all(item["same_validation_state_repeat"] for item in diagnostics[1:]))
+        self.assertFalse(any(item["identical_failure_repeat"] for item in diagnostics))
 
 
 if __name__ == "__main__":

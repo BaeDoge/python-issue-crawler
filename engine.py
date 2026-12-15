@@ -274,6 +274,13 @@ def run_one(
         return result
 
     if not result.get("passed"):
+        review_issues = result.get("review_issues") or result.get("final_issues") or []
+        if review_issues:
+            print(f"[{topic_key}] 최선의 초안에 대한 최종 검수 지적:")
+            for issue_index, issue in enumerate(review_issues, 1):
+                print(f"  {issue_index}. {issue}")
+        if result.get("review_diagnostic_path"):
+            print(f"[{topic_key}] 라운드별 상세 진단: {result['review_diagnostic_path']}")
         _save_publication_state(
             result.get("meta_path"), "blocked_review",
             reason="한국어 검수 또는 최종 MDX 검증을 통과하지 못했습니다.",
@@ -727,6 +734,11 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
                 "held": held,
                 "english_translation_failed": bool(result.get("english_translation_failed", False)),
                 "english_translation_diagnostics": result.get("english_translation_diagnostics", []),
+                "english_translation_diagnostic_path": result.get("english_translation_diagnostic_path", ""),
+                "review_issues": result.get("review_issues", []),
+                "review_diagnostic_path": result.get("review_diagnostic_path", ""),
+                "cloud_repair_issues": result.get("cloud_repair_issues", []),
+                "cloud_repair_error": result.get("cloud_repair_error", ""),
             })
             if result.get("reason") == "all_candidates_duplicate":
                 print(
@@ -773,10 +785,27 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
         else:
             status = "성공"
         print(f"- [{item['topic']}] {item['index']}/{count}: {status}")
+        if item.get("review_issues"):
+            for issue_index, issue in enumerate(item["review_issues"], 1):
+                print(f"  검수 지적 {issue_index}: {issue}")
+            if item.get("review_diagnostic_path"):
+                print(f"  상세 진단: {item['review_diagnostic_path']}")
+        if item.get("cloud_repair_issues"):
+            for issue_index, issue in enumerate(item["cloud_repair_issues"], 1):
+                print(f"  외부 교정 지적 {issue_index}: {issue}")
+        if item.get("cloud_repair_error"):
+            print(f"  외부 교정 호출 오류: {item['cloud_repair_error']}")
         if item["english_translation_failed"]:
             for attempt in item.get("english_translation_diagnostics", []):
                 if not attempt.get("passed"):
-                    print(f"  번역 {attempt.get('attempt')}: {'; '.join(attempt.get('issues', []))}")
+                    route = attempt.get("route") or "unknown-route"
+                    model = attempt.get("model") or "model metadata unavailable"
+                    print(
+                        f"  번역 [{route}] 시도 {attempt.get('attempt')} / {model}: "
+                        f"{'; '.join(attempt.get('issues', []))}"
+                    )
+            if item.get("english_translation_diagnostic_path"):
+                print(f"  번역 상세 진단 JSON: {item['english_translation_diagnostic_path']}")
         elif item["publish_attempted"] and not item["publish_ok"]:
             print(item["publish_message"] or "발행 실패: 상세 메시지가 반환되지 않았습니다.")
         else:
@@ -784,6 +813,33 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
             if detail:
                 print(f"  상세: {detail}")
     print("=" * 60)
+
+    report_path = LOG_DIR / f"generation_{datetime.now():%Y%m%d_%H%M%S}.json"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report = {
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "topics": keys,
+        "count_per_topic": count,
+        "publish_requested": publish,
+        "publish_targets": target_names,
+        "stop_on_error": bool(args.stop_on_error),
+        "summary": {
+            "requested": len(summary),
+            "generated": generated_count,
+            "review_passed": review_passed_count,
+            "published": publish_success_count,
+            "translation_failed": english_translation_failed_count,
+            "held": held_count,
+            "failed_or_incomplete": failed,
+            "succeeded": succeeded,
+        },
+        "items": summary,
+    }
+    report_path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    print(f"[전체 실행 보고서] {report_path}")
     if failed:
         raise SystemExit(1)
 

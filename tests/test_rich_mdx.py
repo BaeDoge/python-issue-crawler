@@ -1,6 +1,10 @@
 import unittest
 
-from verify.rich_mdx import extract_markdown_bold_spans, validate_rich_mdx_components
+from verify.rich_mdx import (
+    extract_markdown_bold_spans,
+    validate_rich_mdx_attributes,
+    validate_rich_mdx_components,
+)
 
 
 class RichMdxComponentTests(unittest.TestCase):
@@ -56,6 +60,24 @@ class RichMdxComponentTests(unittest.TestCase):
         )
         issues = validate_rich_mdx_components(source)
         self.assertTrue(any("title 속성" in issue for issue in issues))
+
+    def test_attribute_validator_does_not_require_editorial_style_minimums(self):
+        self.assertEqual(validate_rich_mdx_attributes("A plain translated paragraph."), [])
+        self.assertEqual(
+            validate_rich_mdx_attributes(
+                '<Callout type="info" title="Key point">A translated explanation.</Callout>'
+            ),
+            [],
+        )
+
+    def test_attribute_validator_checks_existing_components_without_requiring_more_blocks(self):
+        source = (
+            '<Callout type="invalid" title="">Explanation.</Callout>'
+        )
+        issues = validate_rich_mdx_attributes(source)
+        self.assertTrue(any("title 속성" in issue for issue in issues))
+        self.assertTrue(any("type은 info" in issue for issue in issues))
+        self.assertFalse(any("시각 구조" in issue or "시각 블록" in issue for issue in issues))
 
     def test_ignores_component_examples_inside_code(self):
         fence = chr(96) * 3

@@ -1,0 +1,135 @@
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import verify.quality as quality
+from topics._common import _refine_with_retries
+
+
+class QuietCrewAndRetryProgressionTests(unittest.TestCase):
+    def test_refine_loop_respects_crew_verbose_false_and_retries_changed_drafts(self):
+        writer_outputs = iter([
+            "draft version one",
+            "draft version two",
+            "draft version three",
+        ])
+        crew_verbose_values = []
+
+        class FakeTask:
+            def __init__(self, *, description, expected_output, agent):
+                self.agent = agent
+                self.output = None
+
+        class FakeCrew:
+            def __init__(self, *, agents, tasks, process, verbose):
+                self.agent = agents[0]
+                self.task = tasks[0]
+                crew_verbose_values.append(verbose)
+
+            def kickoff(self):
+                if self.agent == "writer":
+                    raw = next(writer_outputs)
+                else:
+                    raw = json.dumps({
+                        "passed": False,
+                        "issues": ["같은 핵심 검수 지적"],
+                    })
+                self.task.output = SimpleNamespace(raw=raw)
+
+        with patch.object(quality, "CREW_VERBOSE", False), \
+             patch.object(quality, "Task", FakeTask), \
+             patch.object(quality, "Crew", FakeCrew):
+            result = quality.refine_loop(
+                writer_agent="writer",
+                critic_agent="critic",
+                initial_prompt="write",
+                critique_instructions="review",
+                expected_output="markdown",
+                deterministic_check_fn=lambda raw: {"passed": True, "issues": []},
+                max_rounds=3,
+                stop_on_repeated_issues=True,
+            )
+
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["rounds"], 3)
+        self.assertEqual(len(result["history"]), 3)
+        self.assertEqual(crew_verbose_values, [False] * 6)
+        self.assertEqual(result["final_issues"], ["같은 핵심 검수 지적"])
+
+    def test_quality_attempts_uses_three_attempts_when_drafts_change(self):
+        calls = []
+
+        def fake_refine_loop(**kwargs):
+            index = len(calls) + 1
+            calls.append(index)
+            return {
+                "raw": f"draft version {index}",
+                "passed": False,
+                "rounds": 1,
+                "history": [{
+                    "round": 1,
+                    "stage": "critic",
+                    "verdict": {"passed": False, "issues": ["same issue"]},
+                }],
+                "final_issues": ["same issue"],
+            }
+
+        with patch("topics._common.QUALITY_ATTEMPTS", 3), \
+             patch("topics._common.refine_loop", side_effect=fake_refine_loop), \
+             patch("topics._common.build_revision_prompt", return_value="retry"):
+            result = _refine_with_retries(
+                writer_agent=object(),
+                critic_agent=object(),
+                initial_prompt="initial",
+                critique_instructions="review",
+                expected_output="markdown",
+                deterministic_check_fn=lambda raw: {"passed": True, "issues": []},
+                max_rounds=3,
+                log_prefix="[test] ",
+                stop_on_repeated_issues=True,
+            )
+
+        self.assertEqual(calls, [1, 2, 3])
+        self.assertEqual(result["attempts"], 3)
+        self.assertEqual(result["best_attempt"], 3)
+        self.assertEqual(result["final_issues"], ["same issue"])
+
+    def test_quality_attempts_stop_when_output_and_issues_are_identical(self):
+        calls = []
+
+        def fake_refine_loop(**kwargs):
+            calls.append(1)
+            return {
+                "raw": "identical draft",
+                "passed": False,
+                "rounds": 1,
+                "history": [{
+                    "round": 1,
+                    "stage": "critic",
+                    "verdict": {"passed": False, "issues": ["same issue"]},
+                }],
+                "final_issues": ["same issue"],
+            }
+
+        with patch("topics._common.QUALITY_ATTEMPTS", 3), \
+             patch("topics._common.refine_loop", side_effect=fake_refine_loop), \
+             patch("topics._common.build_revision_prompt", return_value="retry"):
+            result = _refine_with_retries(
+                writer_agent=object(),
+                critic_agent=object(),
+                initial_prompt="initial",
+                critique_instructions="review",
+                expected_output="markdown",
+                deterministic_check_fn=lambda raw: {"passed": True, "issues": []},
+                max_rounds=3,
+                log_prefix="[test] ",
+                stop_on_repeated_issues=True,
+            )
+
+        self.assertEqual(calls, [1, 1])
+        self.assertEqual(result["attempts"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
