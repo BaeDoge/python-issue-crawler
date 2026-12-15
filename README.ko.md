@@ -209,6 +209,9 @@ uv run engine.py --cleanup
 
 # 관리 실행에서 한 번에 최대 4편 처리 (.env 설정값보다 우선)
 uv run engine.py --maintenance --backlog-limit 4
+
+# 이전 실행에서 실패/보류된 초안만 다시 처리
+uv run engine.py --retry-failed --backlog-limit 40
 ~~~
 
 상태 보고서는 로컬 초안과 설정된 원격 브랜치의 파일을 비교합니다. 후속 Vercel 배포의 완료 여부까지 확인하지는 않습니다.

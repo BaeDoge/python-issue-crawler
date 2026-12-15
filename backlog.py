@@ -1044,7 +1044,12 @@ def _refresh_publish_remotes() -> list[str]:
     return errors
 
 
-def scan_backlog(*, mode: str = "all", refresh_remotes: bool = False) -> list[dict]:
+def scan_backlog(
+    *,
+    mode: str = "all",
+    refresh_remotes: bool = False,
+    retry_attempted: bool = False,
+) -> list[dict]:
     """Return eligible local drafts in oldest-first order; no files are changed."""
     remote_snapshot_valid = True
     if refresh_remotes and mode in {"all", "publish"}:
@@ -1096,6 +1101,15 @@ def scan_backlog(*, mode: str = "all", refresh_remotes: bool = False) -> list[di
             except OSError:
                 mtime = float("inf")
             maintenance_state = meta.get("backlog_maintenance") if isinstance(meta.get("backlog_maintenance"), dict) else {}
+            try:
+                attempt_count = max(0, int(maintenance_state.get("attempt_count", 0)))
+            except (TypeError, ValueError):
+                attempt_count = 0
+            last_outcome = str(maintenance_state.get("last_outcome") or "")
+            if retry_attempted and (
+                attempt_count < 1 or last_outcome not in {"failed", "held"}
+            ):
+                continue
             last_attempt = str(maintenance_state.get("last_attempt_at") or "")
             try:
                 last_attempt_epoch = datetime.fromisoformat(last_attempt.replace("Z", "+00:00")).timestamp() if last_attempt else 0.0
@@ -1115,10 +1129,12 @@ def scan_backlog(*, mode: str = "all", refresh_remotes: bool = False) -> list[di
                 "spec": spec,
                 "mtime": mtime,
                 "last_attempt_epoch": last_attempt_epoch,
+                "attempt_count": attempt_count,
+                "last_outcome": last_outcome,
                 "status": pub_status or ("review_passed" if meta.get("review_passed") else "review_failed"),
             })
-    # Never let a repeatedly failing oldest draft monopolise the daily limit.
-    # Untouched/changed drafts are processed first; prior attempts rotate to the back.
+    # Default mode spreads work across untouched and previously attempted drafts.
+    # Explicit retry mode filters to previously failed/held items only.
     rows.sort(key=lambda row: (row["last_attempt_epoch"], row["mtime"], str(row["path"]).casefold()))
     return rows
 
@@ -1128,6 +1144,7 @@ def run_backlog_maintenance(
     mode: str = "all",
     limit: int | None = None,
     refresh_remotes: bool = True,
+    retry_attempted: bool = False,
 ) -> dict:
     """Run English-only recovery or full source-backed review/repair/publication."""
     if mode not in {"translate", "publish", "all"}:
@@ -1145,7 +1162,11 @@ def run_backlog_maintenance(
         limit = BACKLOG_MAX_PER_RUN
     limit = max(1, int(limit))
 
-    rows = scan_backlog(mode=mode, refresh_remotes=refresh_remotes)
+    rows = scan_backlog(
+        mode=mode,
+        refresh_remotes=refresh_remotes,
+        retry_attempted=retry_attempted,
+    )
     selected = rows[:limit]
     results = []
     for index, row in enumerate(selected, 1):
@@ -1202,6 +1223,7 @@ def run_backlog_maintenance(
     report = {
         "generated_at": _now(),
         "mode": mode,
+        "retry_attempted": retry_attempted,
         "selected": len(selected),
         "remaining": max(0, len(rows) - len(selected)),
         "completed": completed,
@@ -1219,6 +1241,8 @@ def run_backlog_maintenance(
         "publish": "검수 완료 초안 발행만",
         "all": "누적 초안 재검수·번역·발행",
     }.get(mode, mode)
+    if retry_attempted:
+        mode_label += " (이전 실패/보류 초안만)"
     print(
         f"\n[백로그 결과: {mode_label}] 처리 {len(results)}건 | 완료 {completed}건 | "
         f"권한/근거/경로 보류 {held}건 | 실패 {report['failed']}건 | 남은 후보 {report['remaining']}건"

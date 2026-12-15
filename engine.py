@@ -82,6 +82,8 @@ def _parse_args():
                         help="--maintenance의 이전 이름과 호환되는 별칭 (누적 초안 재검수/번역/발행)")
     parser.add_argument("--maintenance", action="store_true",
                         help="누적 미발행 초안을 원문 기반으로 재검수/수정하고 필요한 영문 번역 후 자동 발행")
+    parser.add_argument("--retry-failed", action="store_true",
+                        help="이전 백로그 실행에서 실패/보류된 초안만 다시 처리")
     parser.add_argument("--backlog-limit", type=int, default=None,
                         help="한 번에 처리할 누적 초안 수 (기본: BACKLOG_MAX_PER_RUN 환경변수 또는 8)")
     return parser.parse_args()
@@ -139,6 +141,7 @@ def _resolve_via_inquirer() -> str:
                     f"영문 번역만 처리 (발행하지 않음, 기본 최대 {BACKLOG_MAX_PER_RUN}편/회)",
                     f"번역 완료 + 한국어 검수 통과 글만 발행 (재검수 없음, 기본 최대 {BACKLOG_MAX_PER_RUN}편/회)",
                     f"누적 미발행 초안 전체 정비 (재검수 + 필요한 번역 + 발행, 기본 최대 {BACKLOG_MAX_PER_RUN}편/회)",
+                    "이전 실패/보류 초안만 재시도",
                     "이전 메뉴",
                 ],
             )
@@ -148,6 +151,8 @@ def _resolve_via_inquirer() -> str:
                 return "translate-pending"
             if choice.startswith("번역 완료"):
                 return "publish-ready"
+            if choice.startswith("이전 실패/보류"):
+                return "retry-failed"
             return "maintenance"
 
         if category == "게시 현황 확인":
@@ -354,10 +359,20 @@ def run_status_report(*, refresh_remote: bool = False, json_destination=None) ->
 
 
 
-def run_backlog_maintenance(*, mode: str = "all", limit: int | None = None) -> dict:
+def run_backlog_maintenance(
+    *,
+    mode: str = "all",
+    limit: int | None = None,
+    retry_attempted: bool = False,
+) -> dict:
     from backlog import run_backlog_maintenance as run_manager
 
-    return run_manager(mode=mode, limit=limit, refresh_remotes=True)
+    return run_manager(
+        mode=mode,
+        limit=limit,
+        refresh_remotes=True,
+        retry_attempted=retry_attempted,
+    )
 
 
 def run_cleanup_manager(*, preview_only: bool = False) -> dict:
@@ -783,6 +798,13 @@ def main():
         selected_topic = None if args.review_candidates == "all" else args.review_candidates
         run_candidate_review(topic_key=selected_topic)
         return
+    if args.retry_failed:
+        run_backlog_maintenance(
+            mode="all",
+            limit=args.backlog_limit,
+            retry_attempted=True,
+        )
+        return
     if args.translate_pending:
         run_backlog_maintenance(mode="translate", limit=args.backlog_limit)
         return
@@ -836,6 +858,13 @@ def main():
             topic_key = _resolve_via_inquirer()
             if topic_key == "exit":
                 return
+            if topic_key == "retry-failed":
+                run_backlog_maintenance(
+                    mode="all",
+                    limit=args.backlog_limit,
+                    retry_attempted=True,
+                )
+                continue
             _run_selected_topic(args, topic_key, interactive=True)
         except KeyboardInterrupt:
             print("\n사용자 요청으로 메뉴를 종료합니다.")
