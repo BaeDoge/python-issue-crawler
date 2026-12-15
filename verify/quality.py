@@ -7,6 +7,7 @@
 """
 
 import ast
+import hashlib
 import json
 import os
 import re
@@ -15,6 +16,7 @@ from difflib import SequenceMatcher
 from verify.code_blocks import iter_fenced_code_blocks, mask_fenced_code_blocks
 
 from crewai import Task, Crew, Process
+from config import CREW_VERBOSE
 
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
 
@@ -233,7 +235,7 @@ def refine_loop(
     prompt = initial_prompt
     history = []
     last_raw = ""
-    previous_issues: list[str] = []
+    previous_failures: dict[str, dict] = {}
     stopped_early = False
     best_raw = ""
     best_issues: list[str] = []
@@ -241,7 +243,12 @@ def refine_loop(
 
     for round_no in range(1, max_rounds + 1):
         write_task = Task(description=prompt, expected_output=expected_output, agent=writer_agent)
-        Crew(agents=[writer_agent], tasks=[write_task], process=Process.sequential, verbose=True).kickoff()
+        Crew(
+            agents=[writer_agent],
+            tasks=[write_task],
+            process=Process.sequential,
+            verbose=CREW_VERBOSE,
+        ).kickoff()
         raw = str(write_task.output.raw)
         last_raw = raw
 
@@ -253,12 +260,38 @@ def refine_loop(
                 if draft_score < best_score:
                     best_raw, best_issues, best_score = raw, [str(item) for item in issues], draft_score
             print(f"{log_prefix}[{round_no}라운드] 기계적 검사 실패: {issues}")
-            history.append({"round": round_no, "stage": "deterministic", "issues": issues, "raw_head": raw[:2500]})
-            if stop_on_repeated_issues and previous_issues and _similar_issue_sets(previous_issues, issues):
-                print(f"{log_prefix}[{round_no}라운드] 같은 기계적 오류가 반복되어 추가 재작성을 중단합니다.")
+            raw_sha256 = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+            issue_list = [str(item) for item in issues]
+            history.append({
+                "round": round_no,
+                "stage": "deterministic",
+                "issues": issue_list,
+                "raw_head": raw[:2500],
+                "raw_chars": len(raw),
+                "raw_sha256": raw_sha256,
+            })
+            previous = previous_failures.get("deterministic")
+            repeated_same_failure = bool(
+                previous
+                and previous.get("raw_sha256") == raw_sha256
+                and _similar_issue_sets(previous.get("issues", []), issue_list)
+            )
+            if stop_on_repeated_issues and repeated_same_failure:
+                print(
+                    f"{log_prefix}[{round_no}라운드] 동일한 초안과 기계적 지적이 반복되어 "
+                    "추가 재작성을 중단합니다."
+                )
                 stopped_early = True
                 break
-            previous_issues = [str(item) for item in issues]
+            if stop_on_repeated_issues and previous and _similar_issue_sets(previous.get("issues", []), issue_list):
+                print(
+                    f"{log_prefix}[{round_no}라운드] 지적은 같지만 초안 내용이 변경되어 "
+                    "개선을 위해 다음 라운드를 계속합니다."
+                )
+            previous_failures["deterministic"] = {
+                "raw_sha256": raw_sha256,
+                "issues": issue_list,
+            }
             prompt = build_revision_prompt(
                 initial_prompt, raw, [str(issue) for issue in issues], stage="deterministic",
                 revision_guidance=revision_guidance,
@@ -310,7 +343,12 @@ def refine_loop(
             expected_output='{"passed": true/false, "issues": [...]}',
             agent=critic_agent,
         )
-        Crew(agents=[critic_agent], tasks=[critic_task], process=Process.sequential, verbose=True).kickoff()
+        Crew(
+            agents=[critic_agent],
+            tasks=[critic_task],
+            process=Process.sequential,
+            verbose=CREW_VERBOSE,
+        ).kickoff()
         critic_raw = str(critic_task.output.raw)
         verdict = extract_json(critic_raw)
 
@@ -328,7 +366,12 @@ def refine_loop(
                 expected_output='{"passed": true/false, "issues": [...]}',
                 agent=critic_agent,
             )
-            Crew(agents=[critic_agent], tasks=[repair_task], process=Process.sequential, verbose=True).kickoff()
+            Crew(
+                agents=[critic_agent],
+                tasks=[repair_task],
+                process=Process.sequential,
+                verbose=CREW_VERBOSE,
+            ).kickoff()
             verdict = extract_json(str(repair_task.output.raw))
             if verdict is None:
                 history.append({
@@ -349,7 +392,15 @@ def refine_loop(
         if verdict is None:
             verdict = {"passed": False, "issues": ["검수 응답 파싱 실패"]}
 
-        history.append({"round": round_no, "stage": "critic", "verdict": verdict, "raw_head": raw[:2500]})
+        raw_sha256 = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        history.append({
+            "round": round_no,
+            "stage": "critic",
+            "verdict": verdict,
+            "raw_head": raw[:2500],
+            "raw_chars": len(raw),
+            "raw_sha256": raw_sha256,
+        })
         if verdict.get("passed"):
             print(f"{log_prefix}[{round_no}라운드] 통과")
             return {"raw": raw, "passed": True, "rounds": round_no, "history": history}
@@ -361,11 +412,28 @@ def refine_loop(
             if draft_score < best_score:
                 best_raw, best_issues, best_score = raw, issue_list, draft_score
         print(f"{log_prefix}[{round_no}라운드] 검수 미통과: {issues}")
-        if stop_on_repeated_issues and previous_issues and _similar_issue_sets(previous_issues, issue_list):
-            print(f"{log_prefix}[{round_no}라운드] 검수 지적이 반복되어 추가 재작성을 중단합니다.")
+        previous = previous_failures.get("critic")
+        repeated_same_failure = bool(
+            previous
+            and previous.get("raw_sha256") == raw_sha256
+            and _similar_issue_sets(previous.get("issues", []), issue_list)
+        )
+        if stop_on_repeated_issues and repeated_same_failure:
+            print(
+                f"{log_prefix}[{round_no}라운드] 동일한 초안과 검수 지적이 반복되어 "
+                "추가 재작성을 중단합니다."
+            )
             stopped_early = True
             break
-        previous_issues = issue_list
+        if stop_on_repeated_issues and previous and _similar_issue_sets(previous.get("issues", []), issue_list):
+            print(
+                f"{log_prefix}[{round_no}라운드] 지적은 같지만 초안 내용이 변경되어 "
+                "개선을 위해 다음 라운드를 계속합니다."
+            )
+        previous_failures["critic"] = {
+            "raw_sha256": raw_sha256,
+            "issues": issue_list,
+        }
         prompt = build_revision_prompt(
             initial_prompt, raw, issue_list, stage="LLM 검수",
             revision_guidance=revision_guidance,
@@ -382,6 +450,13 @@ def refine_loop(
         "passed": False,
         "rounds": len(history),
         "history": history,
+        "final_issues": list(best_issues) if stop_on_repeated_issues else (
+            [str(item) for item in (history[-1].get("issues") or [])]
+            if history and history[-1].get("stage") == "deterministic"
+            else [str(item) for item in ((history[-1].get("verdict") or {}).get("issues") or [])]
+            if history and history[-1].get("stage") == "critic"
+            else []
+        ),
     }
     if stop_on_repeated_issues:
         result["final_issues"] = best_issues
