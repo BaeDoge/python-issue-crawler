@@ -651,9 +651,11 @@ def _log_translation_attempt(route_name: str, attempt: int, metrics: dict, *, pa
     structure = metrics.get("component_sequence_matches_source")
     structure_text = "n/a" if structure is None else ("match" if structure else "mismatch")
     finish = metrics.get("finish_reason") or "not exposed"
+    model = metrics.get("model") or "model metadata unavailable"
     print(
         f"[번역 {route_name} {attempt}/{MAX_ATTEMPTS}] "
         f"{'통과' if passed else '검수 실패'} | "
+        f"model={model} | "
         f"prompt={metrics.get('prompt_chars', 0)}자/{metrics.get('prompt_words', 0)}단어 | "
         f"output={metrics.get('output_chars', 0)}자 | "
         f"components=[{component_text}] expected=[{expected_text}]({structure_text}) | "
@@ -725,6 +727,9 @@ def translate_note(
     last_failed_issues: list[str] = []
 
     for route_index, (route_name, agent) in enumerate(routes):
+        model_name = getattr(getattr(agent, "llm", None), "model", None)
+        if not isinstance(model_name, str) or not model_name.strip():
+            model_name = None
         # Each model route gets an independent retry history. A fallback's first
         # output must not be mistaken for a repeated failure from the primary.
         previous_failure_signature = None
@@ -760,6 +765,7 @@ def translate_note(
                 issues = [f"번역 모델 호출 오류: {type(exc).__name__}: {str(exc)[:400]}"]
                 item = {
                     "route": route_name,
+                    "model": model_name,
                     "attempt": attempt,
                     "passed": False,
                     "issues": issues,
@@ -840,6 +846,7 @@ def translate_note(
             metrics = {
                 **_translation_attempt_metrics(raw, spec, flexible, ko=ko),
                 **call_metrics,
+                "model": model_name,
             }
             if translated:
                 item = {
@@ -847,6 +854,8 @@ def translate_note(
                     "attempt": attempt,
                     "passed": True,
                     "issues": [],
+                    "output_preview": raw[:5000],
+                    "output_truncated": len(raw) > 5000,
                     **metrics,
                 }
                 diagnostics.append(item)
@@ -872,6 +881,9 @@ def translate_note(
                 "attempt": attempt,
                 "passed": False,
                 "issues": list(issues),
+                "output_preview": raw[:5000],
+                "output_tail": raw[-1000:] if len(raw) > 5000 else "",
+                "output_truncated": len(raw) > 5000,
                 **metrics,
             })
             _log_translation_attempt(route_name, attempt, metrics, passed=False)
