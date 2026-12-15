@@ -452,7 +452,20 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
         checker = _deterministic_check(SPEC, review_context=context)
         result = checker(raw)
         self.assertFalse(result["passed"])
-        self.assertTrue(any("실행 코드·명령·설정 블록" in issue for issue in result["issues"]))
+        symptom_findings = [
+            issue for issue in result["issues"]
+            if "현상 섹션에 문제 입력을 재현하는 실행 코드·명령·설정 블록" in issue
+        ]
+        solution_findings = [
+            issue for issue in result["issues"]
+            if "해결 방법 섹션에 해당 기술에 맞는 수정 코드·명령·설정 블록" in issue
+        ]
+        self.assertEqual(len(symptom_findings), 1, result["issues"])
+        self.assertEqual(len(solution_findings), 1, result["issues"])
+        self.assertFalse(
+            any("해당 주제의 실제 코드·명령·설정 블록" in issue for issue in result["issues"]),
+            result["issues"],
+        )
 
 if __name__ == "__main__":
     unittest.main()
