@@ -20,6 +20,27 @@ MANIFEST_MARKER = "TROUBLESHOOTING_CHECKS"
 MAX_MANIFEST_CHARS = 16_000
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,79}$")
 
+# Troubleshooting articles span languages, shells, debuggers, databases, and
+# configuration formats. Output/REPL/diagram fences are intentionally absent.
+TROUBLESHOOTING_CODE_LANGUAGES = frozenset({
+    # Programming languages
+    "python", "py", "python3", "javascript", "js", "typescript", "ts",
+    "jsx", "tsx", "java", "kotlin", "scala", "groovy", "go", "golang",
+    "rust", "rs", "c", "cpp", "c++", "csharp", "cs", "php", "ruby", "rb",
+    "perl", "lua", "r", "swift", "dart", "elixir", "erlang", "clojure",
+    "haskell", "ocaml", "fsharp", "sql",
+    # Shells, debuggers, and command interfaces
+    "bash", "sh", "shell", "zsh", "fish", "powershell", "pwsh", "ps1",
+    "cmd", "bat", "batch", "gdb", "gdb-cli",
+    # Assembly and build/tooling languages
+    "asm", "assembly", "nasm", "gas", "makefile", "dockerfile",
+    # Configuration, query, and request formats
+    "yaml", "yml", "toml", "ini", "properties", "conf", "config", "env",
+    "dotenv", "json", "xml", "hcl", "terraform", "nginx", "http",
+    "graphql", "mysql", "postgres", "postgresql", "sqlite", "plsql", "tsql",
+    "diff", "patch",
+})
+
 
 def _normalize_evidence(value: str) -> str:
     """Normalize case, whitespace, Markdown, HTML entities, and punctuation."""
@@ -187,17 +208,26 @@ def _extract_manifest_payload(raw: str) -> str | None:
     return None
 
 def _resolve_code_block(blocks, requested: Any = None):
-    """Choose a complete Python block; output, REPL, and diagram fences are never executable."""
-    python_blocks = [
+    """Choose a complete domain-appropriate code/command/config block.
+
+    Output, REPL, and diagram fences are excluded by the explicit allowlist.
+    The requested index remains a hint into all fences in the section; if it
+    points to a log or output block, fall back to the first supported block.
+    """
+    supported_blocks = [
         (index, block)
         for index, block in enumerate(blocks)
-        if block.complete and block.language in {"python", "py", "python3"} and block.body.strip()
+        if (
+            block.complete
+            and block.language in TROUBLESHOOTING_CODE_LANGUAGES
+            and block.body.strip()
+        )
     ]
     if isinstance(requested, int) and not isinstance(requested, bool):
-        for index, block in python_blocks:
+        for index, block in supported_blocks:
             if index == requested:
                 return block, index
-    return python_blocks[0] if python_blocks else (None, None)
+    return supported_blocks[0] if supported_blocks else (None, None)
 
 
 def _valid_terms(value: Any, field: str, issues: list[str], *, minimum: int = 1, maximum: int = 3) -> list[str]:
@@ -269,7 +299,7 @@ def validate_troubleshooting_consistency(
         elif normalized_error and normalized_error not in _normalize_evidence(symptom):
             issues.append("현상 섹션에 원문에서 확인된 오류명이나 오류 서명이 나타나지 않습니다.")
 
-    # Legacy indexes are hints only. The first actual Python block is selected automatically.
+    # Legacy indexes are hints only. Select the first supported code, command, or config block.
     reproduction_index = manifest.get("reproduction_block_index")
     fix_index = manifest.get("fix_block_index")
     symptom_blocks = list(iter_fenced_code_blocks(symptom))
@@ -277,9 +307,14 @@ def validate_troubleshooting_consistency(
     reproduction_block, _ = _resolve_code_block(symptom_blocks, reproduction_index)
     fix_block, _ = _resolve_code_block(solution_blocks, fix_index)
     if reproduction_block is None:
-        issues.append("현상 섹션에 실행 가능한 Python 재현 코드 블록이 없습니다. 오류 출력은 text/pycon으로 분리할 것.")
+        issues.append(
+            "현상 섹션에 문제 입력을 재현하는 실행 코드·명령·설정 블록이 없습니다. "
+            "로그와 오류 출력은 text, 대화형 예시는 pycon으로 분리할 것."
+        )
     if fix_block is None:
-        issues.append("해결 방법 섹션에 실행 가능한 Python 수정 코드 블록이 없습니다.")
+        issues.append(
+            "해결 방법 섹션에 해당 기술에 맞는 수정 코드·명령·설정 블록이 없습니다."
+        )
 
     # Backward compatibility: validate explicitly claimed environment versions.
     environment = manifest.get("environment", {})

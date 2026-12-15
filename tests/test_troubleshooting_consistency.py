@@ -1,5 +1,6 @@
 import json
 import unittest
+from unittest.mock import patch
 
 from topics.note_format import parse_note_text
 from topics.troubleshooting import SPEC
@@ -357,6 +358,101 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
 
         self.assertTrue(result["passed"], result["issues"])
 
+
+
+    def test_resolver_accepts_domain_code_command_and_config_languages(self):
+        from verify.code_blocks import iter_fenced_code_blocks
+        from verify.troubleshooting_quality import _resolve_code_block
+
+        for language in ("python", "bash", "powershell", "sql", "yaml", "properties", "gdb", "asm"):
+            with self.subTest(language=language):
+                block_text = FENCE + language + "\n" + "valid_command_or_setting\n" + FENCE
+                block, _ = _resolve_code_block(list(iter_fenced_code_blocks(block_text)))
+                self.assertIsNotNone(block)
+
+    def test_resolver_rejects_output_repl_and_diagram_languages(self):
+        from verify.code_blocks import iter_fenced_code_blocks
+        from verify.troubleshooting_quality import _resolve_code_block
+
+        for language in ("text", "console", "pycon", "flow", "mermaid"):
+            with self.subTest(language=language):
+                block_text = FENCE + language + "\n" + "an output line\n" + FENCE
+                block, _ = _resolve_code_block(list(iter_fenced_code_blocks(block_text)))
+                self.assertIsNone(block)
+
+    def test_full_gdb_troubleshooting_article_passes_without_python_blocks(self):
+        context = (
+            "원문 질문/이슈 본문:\n"
+            "Why does until *<addr> fail with a memory error while tbreak *<addr> works in GDB?\n\n"
+            "채택 답변/해결 코멘트:\n"
+            "until sets a temporary breakpoint at the requested location and another at the caller return address. "
+            "GDB must unwind the stack to find that caller address; the outermost _start frame has no caller. "
+            "tbreak only sets the requested address breakpoint."
+        )
+        raw = (
+            "제목: [트러블슈팅] GDB until 주소 중단점 오류 해결\n"
+            "요약: 최외곽 프레임에서 until 명령이 잘못된 주소에 중단점을 삽입하는 원인과 GDB 명령 대안을 설명합니다.\n\n"
+            "## 현상\n"
+            "GDB 17.2에서 최외곽 _start 프레임을 디버깅할 때 주소 지정 until이 잘못된 주소에 중단점을 삽입하려고 실패합니다. "
+            "동일한 목표 주소를 지정한 tbreak는 정상적으로 설정됩니다.\n\n"
+            + FENCE + "gdb\n"
+            + "until *0x40100a\n"
+            + FENCE + "\n\n"
+            + FENCE + "text\n"
+            + "Cannot insert breakpoint. Cannot access memory at address 0x1\n"
+            + FENCE + "\n\n"
+            + "## 원인\n"
+            + "주소를 잘못 입력한 문제가 아니라 until의 추가 중단점 처리에서 발생합니다. "
+            + "GDB는 목표 위치에 도달하기 전에 현재 프레임이 반환하는 경우도 처리하려고 **호출자 반환 주소**에 중단점을 하나 더 설정합니다. "
+            + "최외곽 _start 프레임에는 유효한 호출자 프레임이 없습니다.\n"
+            + '<Callout type="warning" title="최외곽 프레임의 한계">호출자 반환 주소를 얻을 프레임이 없는 상태에서는 until의 보조 중단점 설정이 실패할 수 있습니다.</Callout>\n\n'
+            + "## 해결 방법\n"
+            + "목표 주소에서 한 번만 멈추면 되는 경우에는 **주소 기반 임시 중단점**인 tbreak를 사용합니다. "
+            + "이는 until이 추가로 설정하는 호출자 반환 주소 중단점을 요구하지 않습니다.\n\n"
+            + FENCE + "gdb\n"
+            + "tbreak *0x40100a\n"
+            + "continue\n"
+            + FENCE + "\n\n"
+            + '<Steps><Step title="주소 확인">disassemble 명령으로 현재 코드의 목표 주소를 확인합니다.</Step>'
+            + '<Step title="임시 중단점 설정">확인한 주소를 tbreak에 전달합니다.</Step>'
+            + '<Step title="실행 재개">continue로 실행하고 목표 주소에서 멈추는지 확인합니다.</Step></Steps>\n\n'
+            + "## 다른 해결 방법\n"
+            + "현재 프레임 안에서 소스 위치까지 진행하려는 경우와 임의 주소에서 중단하려는 경우를 구분합니다. "
+            + "유효한 호출자 프레임이 있는 함수 내부라면 until의 프레임 반환 처리도 정상적으로 의미를 가질 수 있습니다.\n"
+            + '<Compare><ComparePanel title="tbreak" tone="good">정확한 주소에 한 번만 멈추려는 최외곽 프레임 디버깅에 적합합니다.</ComparePanel>'
+            + '<ComparePanel title="until" tone="info">현재 프레임의 종료도 함께 감지해야 하는 함수 내부 실행에 적합합니다.</ComparePanel></Compare>\n\n'
+            + "## 추가 참고사항\n"
+            + "이 현상은 모든 until 사용에서 발생한다고 일반화하면 안 됩니다. **현재 프레임이 최외곽인지**와 디버깅 대상의 호출 구조를 함께 확인해야 합니다. "
+            + "0x40100a는 해당 실행 예시의 주소이므로 실제 바이너리에서는 disassemble 결과를 사용합니다."
+        )
+        checker = _deterministic_check(SPEC, review_context=context)
+        with patch("topics._common.MDX_ALLOWED_COMPONENTS", {
+            "Callout", "Steps", "Step", "Compare", "ComparePanel"
+        }):
+            result = checker(raw)
+        self.assertTrue(result["passed"], result["issues"])
+        self.assertNotIn(FENCE + "python", raw)
+
+    def test_text_only_logs_do_not_satisfy_troubleshooting_code_requirements(self):
+        context = (
+            "원문 질문/이슈 본문:\n"
+            "A GDB until command fails at the outermost _start frame while tbreak works."
+        )
+        raw = (
+            "제목: [트러블슈팅] GDB until 주소 중단점 오류 해결\n"
+            "요약: 최외곽 프레임에서 GDB 중단점을 설정하는 방법을 설명합니다.\n\n"
+            "## 현상\n"
+            + FENCE + "text\nCannot access memory at address 0x1\n" + FENCE + "\n\n"
+            + "## 원인\nGDB는 until 명령의 위치 외에도 현재 프레임의 반환 위치를 처리합니다.\n\n"
+            + "## 해결 방법\n"
+            + FENCE + "text\nTemporary breakpoint 1 at 0x40100a\n" + FENCE + "\n\n"
+            + "## 다른 해결 방법\n다른 명령을 적용할 때에는 현재 프레임 조건을 확인합니다.\n\n"
+            + "## 추가 참고사항\n로그 출력과 실행 명령은 별도의 펜스로 구분해야 합니다."
+        )
+        checker = _deterministic_check(SPEC, review_context=context)
+        result = checker(raw)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("실행 코드·명령·설정 블록" in issue for issue in result["issues"]))
 
 if __name__ == "__main__":
     unittest.main()
