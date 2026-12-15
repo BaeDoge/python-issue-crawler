@@ -425,6 +425,30 @@ class PublisherConflictTests(unittest.TestCase):
         self.assertEqual(destination.read_text(encoding="utf-8"), original)
         self.assertFalse((self.repo / "content" / "en" / "post.mdx").exists())
 
+    def test_korean_path_preflight_works_before_english_file_exists(self):
+        (self.local / "en" / "post.mdx").unlink()
+        destination = self.repo / "content" / "post.mdx"
+        destination.write_text("A different existing Korean article.\n", encoding="utf-8")
+
+        with patch.object(git_publish, "_run_git", return_value=""), \
+             patch.object(git_publish, "_sync_branch"):
+            result = git_publish._publish_to_repo(
+                target=self.target,
+                note_path=self.note,
+                title="Example",
+                content_type="troubleshooting",
+                image_files=[],
+                category="troubleshooting",
+                overwrite_existing=False,
+                preflight_only=True,
+                require_english=False,
+            )
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["stage"], "기존 게시글 충돌 확인")
+        self.assertIn("기존 파일은 덮어쓰지 않았습니다", result["message"])
+        self.assertEqual(destination.read_text(encoding="utf-8"), "A different existing Korean article.\n")
+
     def test_identical_existing_bilingual_post_is_a_noop_success(self):
         ko_dest = self.repo / "content" / "post.mdx"
         en_dest = self.repo / "content" / "en" / "post.mdx"
@@ -439,6 +463,92 @@ class PublisherConflictTests(unittest.TestCase):
         self.assertTrue(result["pushed"])
         self.assertIn("원격 브랜치 동기화", result["message"])
         self.assertTrue(any(call.args[1:4] == ("push", "origin", "main") for call in run_git.call_args_list))
+
+
+class BacklogSafetyGateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.article = self.root / "opensource" / "rust-servo.mdx"
+        self.article.parent.mkdir(parents=True)
+        self.article.write_text(
+            '---\ntitle: "[오픈소스 분석] Servo"\nsummary: "Summary."\n---\n\n## Overview\n\nDraft.\n',
+            encoding="utf-8",
+        )
+        self.spec = SimpleNamespace(
+            key="opensource",
+            section_names=("Overview",),
+            flexible_sections=False,
+        )
+        self.meta = {"title": "[오픈소스 분석] Servo", "image_files": []}
+        self.article_data = (
+            {"title": self.meta["title"], "summary": "Summary.", "sections": {"Overview": "Draft."}},
+            "Title: Servo\nSummary: Summary.\n\n## Overview\n\nDraft.",
+            {},
+            "",
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_known_destination_conflict_holds_before_source_fetch_or_llm(self):
+        held = {
+            "ok": False,
+            "held": True,
+            "reason": "destination already contains a different article",
+        }
+        with patch("backlog._parse_frontmatter", return_value=("front", "body", "summary")), \
+             patch("backlog._article_data", return_value=self.article_data), \
+             patch("backlog._preflight_backlog_publication", return_value=held), \
+             patch("backlog._refresh_context") as refresh, \
+             patch("crew_builder.build_writer_agent") as writer:
+            result = backlog._review_and_publish(self.article, dict(self.meta), self.spec)
+
+        self.assertTrue(result["held"])
+        self.assertIn("different article", result["reason"])
+        refresh.assert_not_called()
+        writer.assert_not_called()
+
+    def test_missing_source_evidence_is_classified_as_held(self):
+        with patch("backlog._parse_frontmatter", return_value=("front", "body", "summary")), \
+             patch("backlog._article_data", return_value=self.article_data), \
+             patch("backlog._preflight_backlog_publication", return_value=None), \
+             patch("backlog._refresh_context", return_value={
+                 "reason": "카테고리별 원문 컨텍스트가 비어 있습니다.",
+             }), \
+             patch("crew_builder.build_writer_agent") as writer:
+            result = backlog._review_and_publish(self.article, dict(self.meta), self.spec)
+
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["held"])
+        self.assertIn("원문 컨텍스트", result["reason"])
+        writer.assert_not_called()
+
+    def test_preflight_note_reports_known_path_conflict_without_writing(self):
+        conflict = {
+            "target": "baejoon",
+            "ok": False,
+            "stage": "기존 게시글 충돌 확인",
+            "message": "baejoon: 같은 경로에 다른 내용의 한국어 게시글이 이미 있습니다.",
+        }
+        target = {"name": "baejoon"}
+        with patch.object(git_publish, "PUBLISH_TARGETS", [target]), \
+             patch.object(git_publish, "_publish_to_repo", return_value=conflict) as check:
+            result = git_publish.preflight_note(
+                self.article,
+                title="Servo",
+                content_type="opensource",
+                image_files=[],
+                require_english=False,
+            )
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["conflicts"], [conflict])
+        self.assertTrue(check.call_args.kwargs["preflight_only"])
+        self.assertFalse(check.call_args.kwargs["require_english"])
+        self.assertFalse(check.call_args.kwargs["overwrite_existing"])
+
+
 
 
 if __name__ == "__main__":

@@ -466,6 +466,68 @@ def _save_review_state(meta_path: Path, meta: dict, *, passed: bool, details: di
     _write_json(meta_path, meta)
 
 
+
+def _preflight_backlog_publication(
+    path: Path,
+    meta: dict,
+    spec,
+    *,
+    require_english: bool,
+) -> dict | None:
+    """Return a held result when a destination already contains different content."""
+    from publish.git_publish import preflight_note
+
+    result = preflight_note(
+        path,
+        title=str(meta.get("title") or path.stem),
+        content_type=spec.key,
+        image_files=meta.get("image_files", []) if isinstance(meta.get("image_files"), list) else [],
+        require_english=require_english,
+    )
+    conflicts = result.get("conflicts") if isinstance(result.get("conflicts"), list) else []
+    if not conflicts:
+        return None
+
+    meta["publication_preflight"] = {
+        "status": "held_conflict",
+        "checked_at": _now(),
+        "targets": [
+            {
+                "target": item.get("target"),
+                "stage": item.get("stage"),
+                "message": str(item.get("message") or "")[:1200],
+            }
+            for item in conflicts
+        ],
+    }
+    _write_json(path.with_suffix(".meta.json"), meta)
+    details = "\n".join(str(item.get("message") or "") for item in conflicts)
+    return {
+        "ok": False,
+        "held": True,
+        "reason": (
+            "기존 게시글/이미지와 경로 충돌이 확인되어 자동 수정·발행을 보류했습니다. "
+            "기존 게시글은 덮어쓰지 않았습니다.\n" + details
+        ),
+    }
+
+
+
+def _has_publish_destination_conflict(result: dict) -> bool:
+    """Distinguish a known destination collision from unrelated Git/preflight errors."""
+    targets = result.get("targets") if isinstance(result.get("targets"), list) else []
+    return any(
+        (
+            item.get("stage") == "기존 게시글 충돌 확인"
+            and "같은 경로에 다른 내용" in str(item.get("message") or "")
+        ) or (
+            item.get("stage") == "기존 이미지 충돌 확인"
+            and "같은 이름의 다른 이미지" in str(item.get("message") or "")
+        )
+        for item in targets if isinstance(item, dict)
+    )
+
+
 def _review_and_publish(path: Path, meta: dict, spec) -> dict:
     from crew_builder import build_writer_agent, build_reviewer_agent
     from topics._common import _writer_prompt, _deterministic_check, _refine_with_retries
@@ -481,10 +543,22 @@ def _review_and_publish(path: Path, meta: dict, spec) -> dict:
         return {"ok": False, "reason": "제목/요약/섹션 구조를 파싱할 수 없습니다."}
     data, original_raw, images, source_footer = article
 
+    # A known destination collision cannot be repaired by changing the draft.
+    # Detect it before spending tokens on review and translation.
+    preflight_hold = _preflight_backlog_publication(
+        path, meta, spec, require_english=False,
+    )
+    if preflight_hold:
+        return preflight_hold
+
     context = _refresh_context(spec.key, meta, spec)
     evidence_text = str(context.get("review_context") or context.get("context_text") or "").strip()
     if len(evidence_text) < 200:
-        return {"ok": False, "reason": context.get("reason") or "검수에 사용할 원문 근거가 부족합니다."}
+        return {
+            "ok": False,
+            "held": True,
+            "reason": context.get("reason") or "검수에 사용할 원문 근거가 부족해 자동 정비를 보류합니다.",
+        }
 
     if HOLD_THIRD_PARTY and (
         bool(meta.get("image_files"))
@@ -669,6 +743,7 @@ def _review_and_publish(path: Path, meta: dict, spec) -> dict:
         "status": (
             "pushed" if publish_result.get("ok") and publish_result.get("pushed")
             else "committed_or_already_present" if publish_result.get("ok")
+            else "held_for_conflict" if _has_publish_destination_conflict(publish_result)
             else "partial_publish" if any(item.get("ok") for item in publish_result.get("targets", []))
             else "publish_failed"
         ),
@@ -680,6 +755,7 @@ def _review_and_publish(path: Path, meta: dict, spec) -> dict:
     _write_json(meta_path, meta)
     return {
         "ok": bool(publish_result.get("ok")),
+        "held": _has_publish_destination_conflict(publish_result),
         "reason": publish_result.get("message", ""),
         "publish": publish_result,
         "path": str(path),
@@ -691,6 +767,12 @@ def _publish_reviewed_article(path: Path, meta: dict, spec) -> dict:
     """Publish an already-reviewed draft without invoking Writer, Reviewer, or Translator."""
     if meta.get("review_passed") is not True:
         return {"ok": False, "reason": "한국어 검수 통과 기록이 없어 발행하지 않습니다."}
+
+    preflight_hold = _preflight_backlog_publication(
+        path, meta, spec, require_english=True,
+    )
+    if preflight_hold:
+        return preflight_hold
 
     if HOLD_THIRD_PARTY:
         # Preserve the same rights gate as full maintenance. This mode skips LLM
@@ -751,6 +833,7 @@ def _publish_reviewed_article(path: Path, meta: dict, spec) -> dict:
         "status": (
             "pushed" if result.get("ok") and result.get("pushed")
             else "committed_or_already_present" if result.get("ok")
+            else "held_for_conflict" if _has_publish_destination_conflict(result)
             else "partial_publish" if any(item.get("ok") for item in result.get("targets", []))
             else "publish_failed"
         ),
@@ -763,6 +846,7 @@ def _publish_reviewed_article(path: Path, meta: dict, spec) -> dict:
     print(f"[검수 완료 초안 발행] {result.get('message', '')}")
     return {
         "ok": bool(result.get("ok")),
+        "held": _has_publish_destination_conflict(result),
         "reason": result.get("message", ""),
         "publish": result,
         "path": str(path),
@@ -1137,7 +1221,7 @@ def run_backlog_maintenance(
     }.get(mode, mode)
     print(
         f"\n[백로그 결과: {mode_label}] 처리 {len(results)}건 | 완료 {completed}건 | "
-        f"권한/근거 보류 {held}건 | 실패 {report['failed']}건 | 남은 후보 {report['remaining']}건"
+        f"권한/근거/경로 보류 {held}건 | 실패 {report['failed']}건 | 남은 후보 {report['remaining']}건"
     )
     print(f"[백로그 보고서] {report_path}")
     return {**report, "ok": report["failed"] == 0 and report["held"] == 0, "report_path": str(report_path)}

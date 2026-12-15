@@ -11,6 +11,7 @@ from topics.translate import (
     _source_bold_emphasis_guidance,
     _translation_retry_prompt,
     _translation_attempt_metrics,
+    _visual_structure_contract,
 )
 
 
@@ -321,6 +322,47 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         en = {"title": "[Coding Test] Example", "summary": " ", "sections": {"Problem": "Description"}}
         issues = _fixed_translation_issues(spec, ko, en)
         self.assertTrue(any("Summary가 비어" in issue for issue in issues))
+
+
+    def test_visual_structure_contract_lists_exact_component_order(self):
+        ko = {
+            "sections": {
+                "원인": (
+                    '<Callout type="warning" title="핵심 원인">**누락된 키**가 원인입니다.</Callout>\n\n'
+                    '<Steps><Step title="입력 확인">**입력 값**을 확인합니다.</Step>'
+                    '<Step title="결과 확인">결과를 확인합니다.</Step></Steps>'
+                )
+            }
+        }
+        guidance = _visual_structure_contract(ko)
+        self.assertIn(
+            "Section '원인': <Callout> → </Callout> → <Steps> → <Step> → </Step> "
+            "→ <Step> → </Step> → </Steps>",
+            guidance,
+        )
+        self.assertIn("counts: Callout=2, Step=4, Steps=2", guidance)
+        self.assertIn("at least two", guidance)
+
+    def test_fixed_translation_prompt_includes_source_structure_contract(self):
+        spec = SimpleNamespace(
+            category_prefix_en="[Troubleshooting]",
+            section_names=("현상",),
+            section_names_en=("Symptom",),
+        )
+        ko = {
+            "title": "[트러블슈팅] 예시 오류",
+            "summary": "예시 요약입니다.",
+            "sections": {
+                "현상": (
+                    '<Callout type="warning" title="핵심 원인">오류가 발생합니다.</Callout>\n'
+                    '<Steps><Step title="입력 확인">입력을 확인합니다.</Step></Steps>\n'
+                    '**핵심 원인**과 **해결 방법**을 확인합니다.'
+                )
+            },
+        }
+        prompt = _fixed_translation_prompt(spec, ko)
+        self.assertIn("--- REQUIRED MDX STRUCTURE CONTRACT ---", prompt)
+        self.assertIn("<Steps> → <Step> → </Step> → </Steps>", prompt)
 
 
 if __name__ == "__main__":
