@@ -18,10 +18,9 @@ from verify.code_blocks import iter_fenced_code_blocks, mask_fenced_code_blocks,
 from verify.rich_mdx import (
     extract_markdown_bold_spans,
     count_markdown_bold_spans,
-    validate_rich_mdx_components,
 )
 
-MAX_ATTEMPTS = 3
+MAX_ATTEMPTS = 4
 _HANGUL = re.compile(r"[가-힣]")
 _COMMENT_STARTS = ("#", "//", "--", "/*", "*")
 _SECTION_MARKER = re.compile(r"^\[SECTION\s+(\d+)\]\s*(?:[-:—]\s*)?(.+?)\s*$", re.IGNORECASE)
@@ -209,8 +208,8 @@ def _visual_structure_contract(ko: dict) -> str:
                 "Reproduce this sequence exactly; do not flatten nested components into Markdown."
             )
         lines.append(
-            f"- Section '{heading}': the Korean source has {bold_count} short bold span(s). "
-            "Keep all translated emphasis bold; the final English body must have at least two."
+            f"- Section '{heading}': the Korean source has exactly {bold_count} bold span(s). "
+            "Preserve exactly this count in the English section; do not add or remove emphasis."
         )
     lines.extend([
         "- Do not omit a block because its inner text appears repetitive. Translate its text in place.",
@@ -275,26 +274,21 @@ def _source_bold_emphasis_guidance(ko: dict) -> str:
     items = "\n".join(f"{index}. {span}" for index, span in enumerate(spans, 1))
     guidance = [
         "",
-        "--- TRANSLATION EMPHASIS REQUIREMENTS ---",
-        "The final English body MUST contain at least two separate short Markdown bold spans "
-        "using **...**. Do not bold headings or entire paragraphs.",
+        "--- PRESERVE SOURCE EMPHASIS; DO NOT REDESIGN ---",
+        "Keep exactly the same number of Markdown bold spans in each section as the Korean source.",
+        "Translate text inside existing **...** spans and keep those markers. Do not add bold spans "
+        "where the source has none, and do not remove emphasis that already exists.",
     ]
     if spans:
         guidance.extend([
-            f"The Korean source marks these {len(spans)} phrase(s) as bold. Translate each phrase "
-            "into English and keep each translated phrase bold. Do not copy Korean text or drop "
-            "these emphasis markers.",
+            f"The Korean source marks exactly {len(spans)} phrase(s) as bold. Translate each phrase "
+            "into English and preserve its existing bold markers without adding or removing emphasis.",
             items,
         ])
     else:
         guidance.append(
-            "The source has no detectable bold spans. Add two brief, meaningful bold spans "
-            "around translated key terms or conclusions without changing the source meaning."
-        )
-    if len(spans) < 2:
-        guidance.append(
-            "The source has fewer than two bold spans, so add enough additional short bold "
-            "phrases in the English body to reach at least two."
+            "The source has no detectable bold spans. Keep the English translation unbolded; "
+            "do not invent emphasis that was not present in the source."
         )
     return "\n".join(guidance)
 
@@ -324,6 +318,13 @@ def _fixed_translation_issues(spec, ko: dict, en: dict | None) -> list:
         ko_text = ko["sections"].get(ko_name, "")
         en_text = en["sections"].get(en_name, "")
         issues.extend(_visual_structure_issues(ko_text, en_text, en_name))
+        source_bold_count = count_markdown_bold_spans(ko_text)
+        translated_bold_count = count_markdown_bold_spans(en_text)
+        if translated_bold_count != source_bold_count:
+            issues.append(
+                f"'{en_name}' 섹션의 굵은 강조 개수가 원문({source_bold_count}개)과 다름 "
+                f"(번역 {translated_bold_count}개); 원문의 강조만 그대로 보존할 것"
+            )
         if not en_text.strip():
             issues.append(f"'## {en_name}' 섹션이 비어 있음")
             continue
@@ -341,10 +342,6 @@ def _fixed_translation_issues(spec, ko: dict, en: dict | None) -> list:
         if missing_literals:
             preview = ", ".join(missing_literals[:5])
             issues.append(f"'{en_name}' 섹션에서 인라인 코드/링크/MDX 컴포넌트가 변경되거나 누락됨: {preview}")
-    korean_body = "\n\n".join((ko.get("sections") or {}).values())
-    if any(anchor.startswith("component:") for anchor in extract_literal_anchors(korean_body)):
-        english_body = "\n\n".join((en.get("sections") or {}).values())
-        issues.extend(validate_rich_mdx_components(english_body))
     return list(dict.fromkeys(issues))
 
 
@@ -367,8 +364,8 @@ def _flexible_translation_prompt(spec, ko: dict) -> str:
         "- Keep executable code blocks (Python, shell, JSON, etc.) exactly as written. For fenced 'flow' diagrams only, translate visible labels into English while preserving every line and arrow connector in the same order.\n"
         "- Preserve all custom MDX component tag names, opening/closing structure, nesting, and attribute names exactly as the Korean source. These components are required document structure, not optional decoration.\n"
         "- Preserve the source's component structure and counts. When the source contains Callout plus Steps, Compare, StatGrid, Terminal, FileTree, Timeline, or Checklist, keep the matching components in the English output. Never flatten them into plain paragraphs.\n"
-        "- The translated body must retain at least one real Callout with a non-empty English title, at least one additional visual component family beyond Callout, and at least two major visual blocks. Keep nested wrappers such as Steps/Step and Compare/ComparePanel intact.\n"
-        "- Preserve every Markdown bold-emphasis span as a bold span. Translate the words inside **...**, but keep the surrounding double-asterisk markers. The final English body must contain at least two separate bold spans outside code blocks; do not bold entire paragraphs.\n"
+        "- Preserve only the visual components that exist in the source. Keep their exact order, nesting, and counts; never add a new Callout, Steps, Compare, or other block just to change the style.\n"
+        "- Preserve the source's Markdown bold emphasis exactly. Translate text inside existing **...** spans and keep their markers; do not add bold spans when the source has none or remove existing ones.\n"
         "- Preserve non-linguistic enum and technical values exactly, especially Callout type and ComparePanel tone.\n"
         "- Translate human-readable string attribute values such as title, label, detail, alt, and date into natural English, just like the surrounding prose. Never leave Korean UI text in these attributes.\n"
         "- Do not remove components, rename attributes, alter enum values, or replace a real Callout with a Markdown blockquote.\n"
@@ -400,8 +397,8 @@ def _fixed_translation_prompt(spec, ko: dict) -> str:
         "- Keep executable code blocks exactly as is. In fenced 'flow' diagrams, translate visible labels but preserve line count and arrow connectors. Never change commands, error messages, filenames, or identifiers.\n"
         "- Preserve all custom MDX component tag names, opening/closing structure, nesting, and attribute names exactly as the Korean source. These components are required document structure, not optional decoration.\n"
         "- Preserve the source's component structure and counts. When the source contains Callout plus Steps, Compare, StatGrid, Terminal, FileTree, Timeline, or Checklist, keep the matching components in the English output. Never flatten them into plain paragraphs.\n"
-        "- The translated body must retain at least one real Callout with a non-empty English title, at least one additional visual component family beyond Callout, and at least two major visual blocks. Keep nested wrappers such as Steps/Step and Compare/ComparePanel intact.\n"
-        "- Preserve every Markdown bold-emphasis span as a bold span. Translate the words inside **...**, but keep the surrounding double-asterisk markers. The final English body must contain at least two separate bold spans outside code blocks; do not bold entire paragraphs.\n"
+        "- Preserve only the visual components that exist in the source. Keep their exact order, nesting, and counts; never add a new Callout, Steps, Compare, or other block just to change the style.\n"
+        "- Preserve the source's Markdown bold emphasis exactly. Translate text inside existing **...** spans and keep their markers; do not add bold spans when the source has none or remove existing ones.\n"
         "- Preserve non-linguistic enum and technical values exactly, especially Callout type and ComparePanel tone.\n"
         "- Translate human-readable string attribute values such as title, label, detail, alt, and date into natural English, just like the surrounding prose. Never leave Korean UI text in these attributes.\n"
         "- Do not remove components, rename attributes, alter enum values, or replace a real Callout with a Markdown blockquote.\n"
@@ -464,6 +461,13 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
             continue
         if _HANGUL.search(_outside_code(en_heading + " " + en_body)):
             issues.append(f"'{en_heading}' 섹션에 코드 밖 한글이 남아 있음")
+        source_bold_count = count_markdown_bold_spans(ko_body)
+        translated_bold_count = count_markdown_bold_spans(en_body)
+        if translated_bold_count != source_bold_count:
+            issues.append(
+                f"'{en_heading}' 섹션의 굵은 강조 개수가 원문({source_bold_count}개)과 다름 "
+                f"(번역 {translated_bold_count}개); 원문의 강조만 그대로 보존할 것"
+            )
         if any(not block.complete for block in iter_fenced_code_blocks(en_body)):
             issues.append(f"'{en_heading}' 섹션에 닫히지 않은 코드 펜스가 있습니다.")
         if len(_blocks(en_body)) != len(_blocks(ko_body)):
@@ -479,11 +483,6 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
 
     if len(translated_sections) != len(ko_items):
         issues.append("영문 섹션 제목을 모두 추출하지 못함")
-    korean_body = "\n\n".join(body for _, body in ko_items)
-    if translated_sections and any(
-        anchor.startswith("component:") for anchor in extract_literal_anchors(korean_body)
-    ):
-        issues.extend(validate_rich_mdx_components("\n\n".join(translated_sections.values())))
     if issues:
         return None, list(dict.fromkeys(issues))
     return {
@@ -712,10 +711,12 @@ def translate_note(
 
     last_failed_output = None
     last_failed_issues: list[str] = []
-    previous_failure_signature = None
-    previous_validation_signature = None
 
     for route_index, (route_name, agent) in enumerate(routes):
+        # Each model route gets an independent retry history. A fallback's first
+        # output must not be mistaken for a repeated failure from the primary.
+        previous_failure_signature = None
+        previous_validation_signature = None
         prompt = (
             _translation_retry_prompt(
                 base, last_failed_issues, last_failed_output,
@@ -868,16 +869,17 @@ def translate_note(
             last_failed_issues = list(issues)
             previous_failure_signature = failure_signature
             previous_validation_signature = validation_signature
-            if identical_failure or same_validation_state:
-                if identical_failure:
-                    stop_reason = "출력 SHA-256과 지적 사항이 동일"
-                else:
-                    stop_reason = "지적 사항과 컴포넌트/굵게 구조 지표가 연속으로 동일"
+            if identical_failure:
                 print(
-                    f"[번역 {route_name}] {stop_reason}하여 "
-                    "같은 모델의 추가 재시도를 중단합니다."
+                    f"[번역 {route_name}] 출력 SHA-256과 지적 사항이 동일하여 "
+                    "동일 모델의 추가 재시도를 중단하고 다음 경로로 전환합니다."
                 )
                 break
+            if same_validation_state:
+                print(
+                    f"[번역 {route_name}] 검수 지표는 아직 같지만 번역문이 변경되어 "
+                    "다음 시도에서 개선을 한 번 더 확인합니다."
+                )
 
             prompt = _translation_retry_prompt(
                 base,
