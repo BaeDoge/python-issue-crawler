@@ -734,6 +734,7 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
                 "held": held,
                 "english_translation_failed": bool(result.get("english_translation_failed", False)),
                 "english_translation_diagnostics": result.get("english_translation_diagnostics", []),
+                "english_translation_diagnostic_path": result.get("english_translation_diagnostic_path", ""),
                 "review_issues": result.get("review_issues", []),
                 "review_diagnostic_path": result.get("review_diagnostic_path", ""),
                 "cloud_repair_issues": result.get("cloud_repair_issues", []),
@@ -797,7 +798,14 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
         if item["english_translation_failed"]:
             for attempt in item.get("english_translation_diagnostics", []):
                 if not attempt.get("passed"):
-                    print(f"  번역 {attempt.get('attempt')}: {'; '.join(attempt.get('issues', []))}")
+                    route = attempt.get("route") or "unknown-route"
+                    model = attempt.get("model") or "model metadata unavailable"
+                    print(
+                        f"  번역 [{route}] 시도 {attempt.get('attempt')} / {model}: "
+                        f"{'; '.join(attempt.get('issues', []))}"
+                    )
+            if item.get("english_translation_diagnostic_path"):
+                print(f"  번역 상세 진단 JSON: {item['english_translation_diagnostic_path']}")
         elif item["publish_attempted"] and not item["publish_ok"]:
             print(item["publish_message"] or "발행 실패: 상세 메시지가 반환되지 않았습니다.")
         else:
