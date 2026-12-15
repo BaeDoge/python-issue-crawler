@@ -771,11 +771,28 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
                     }
                     print(f"[{spec.key}] 외부 모델 최종 교정 및 재검수 통과")
                 else:
+                    repair_issues = [
+                        str(issue).strip()
+                        for issue in (repaired.get("final_issues") or _quality_issues(repaired))
+                        if str(issue).strip()
+                    ]
+                    repair_history = [
+                        {"stage_group": "cloud_repair", **entry}
+                        for entry in (repaired.get("history") or [])
+                    ]
+                    result["history"] = (result.get("history") or []) + repair_history
                     result["cloud_repair_attempted"] = True
                     result["cloud_repair_passed"] = False
+                    result["cloud_repair_issues"] = repair_issues
                     print(f"[{spec.key}] 외부 모델 최종 교정도 미통과 — 자동 발행하지 않습니다.")
+                    for issue_index, issue in enumerate(repair_issues, 1):
+                        print(f"  외부 교정 지적 {issue_index}: {issue}")
             except Exception as exc:
                 result["cloud_repair_attempted"] = True
+                result["cloud_repair_passed"] = False
+                result["cloud_repair_issues"] = [
+                    f"외부 교정 호출 오류: {type(exc).__name__}: {str(exc)[:500]}"
+                ]
                 result["cloud_repair_error"] = f"{type(exc).__name__}: {str(exc)[:500]}"
                 print(f"[{spec.key}] 외부 모델 최종 교정 실패: {type(exc).__name__}: {str(exc)[:240]}")
 
@@ -803,6 +820,8 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
             "review_error": bool(result.get("review_error")),
             "cloud_repair_attempted": bool(result.get("cloud_repair_attempted")),
             "cloud_repair_passed": result.get("cloud_repair_passed"),
+            "cloud_repair_issues": result.get("cloud_repair_issues", []),
+            "cloud_repair_error": result.get("cloud_repair_error"),
             "history": result.get("history", []),
             "final_raw": str(result.get("raw", ""))[:12000],
         }, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -826,6 +845,8 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
         "review_diagnostic_path": result.get("review_diagnostic_path"),
         "cloud_repair_attempted": bool(result.get("cloud_repair_attempted", False)),
         "cloud_repair_passed": result.get("cloud_repair_passed"),
+        "cloud_repair_issues": result.get("cloud_repair_issues", []),
+        "cloud_repair_error": result.get("cloud_repair_error"),
         "refine_rounds": result["rounds"],
         "quality_attempts": result.get("attempts", 1),
         "best_quality_attempt": result.get("best_attempt", 1),
@@ -1000,6 +1021,8 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
         "english_translation_diagnostics": translation_diagnostics,
         "review_issues": list(result.get("final_issues") or []),
         "review_diagnostic_path": result.get("review_diagnostic_path"),
+        "cloud_repair_issues": list(result.get("cloud_repair_issues") or []),
+        "cloud_repair_error": result.get("cloud_repair_error"),
         **rendered,
         **({"en_path": en_path} if en_path else {}),
     }
