@@ -524,7 +524,10 @@ def _translation_retry_prompt(
         ])
     else:
         parts.append("Retry the translation while preserving the original meaning and structure.")
-    if any("굵은 강조" in issue or "bold" in issue.casefold() for issue in issues):
+    if any(
+        "굵게 강조" in issue or "굵은 강조" in issue or "bold" in issue.casefold()
+        for issue in issues
+    ):
         parts.append(
             "The previous output changed the source's emphasis. Preserve exactly the bold spans "
             "that exist in the Korean source, translated into English. Do not add bold spans when "
