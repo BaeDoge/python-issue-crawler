@@ -274,6 +274,13 @@ def run_one(
         return result
 
     if not result.get("passed"):
+        review_issues = result.get("review_issues") or result.get("final_issues") or []
+        if review_issues:
+            print(f"[{topic_key}] 최선의 초안에 대한 최종 검수 지적:")
+            for issue_index, issue in enumerate(review_issues, 1):
+                print(f"  {issue_index}. {issue}")
+        if result.get("review_diagnostic_path"):
+            print(f"[{topic_key}] 라운드별 상세 진단: {result['review_diagnostic_path']}")
         _save_publication_state(
             result.get("meta_path"), "blocked_review",
             reason="한국어 검수 또는 최종 MDX 검증을 통과하지 못했습니다.",
@@ -727,6 +734,8 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
                 "held": held,
                 "english_translation_failed": bool(result.get("english_translation_failed", False)),
                 "english_translation_diagnostics": result.get("english_translation_diagnostics", []),
+                "review_issues": result.get("review_issues", []),
+                "review_diagnostic_path": result.get("review_diagnostic_path", ""),
             })
             if result.get("reason") == "all_candidates_duplicate":
                 print(
@@ -773,6 +782,11 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
         else:
             status = "성공"
         print(f"- [{item['topic']}] {item['index']}/{count}: {status}")
+        if item.get("review_issues"):
+            for issue_index, issue in enumerate(item["review_issues"], 1):
+                print(f"  검수 지적 {issue_index}: {issue}")
+            if item.get("review_diagnostic_path"):
+                print(f"  상세 진단: {item['review_diagnostic_path']}")
         if item["english_translation_failed"]:
             for attempt in item.get("english_translation_diagnostics", []):
                 if not attempt.get("passed"):
