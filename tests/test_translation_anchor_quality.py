@@ -172,6 +172,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         outputs = [
             SimpleNamespace(output=SimpleNamespace(raw=(
                 "Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT " + str(index)
+                + " " + " ".join(f"**phrase {phrase}**" for phrase in range(index))
             )))
             for index in range(1, 7)
         ]
@@ -196,7 +197,10 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertIn("FAILED DRAFT 3", descriptions[3])
         self.assertIn("FAILED DRAFT 4", descriptions[4])
         self.assertEqual([item["output_chars"] for item in diagnostics], [
-            len(f"Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT {index}")
+            len(
+                f"Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT {index} "
+                + " ".join(f"**phrase {phrase}**" for phrase in range(index))
+            )
             for index in range(1, 7)
         ])
         self.assertTrue(all(item["output_sha256"] for item in diagnostics))
@@ -527,6 +531,47 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         validated_body = validator.call_args.args[0]
         self.assertIn("\n\n", validated_body)
         self.assertNotIn("\\n\\n", validated_body)
+
+
+    def test_same_validation_state_stops_even_when_prose_hash_changes(self):
+        spec = SimpleNamespace(
+            flexible_sections=False,
+            category_prefix_en="[Coding Test]",
+            section_names=("문제",),
+            section_names_en=("Problem",),
+        )
+        ko = {
+            "title": "[코딩테스트] Example",
+            "summary": "요약입니다.",
+            "sections": {"문제": "문제 설명입니다."},
+        }
+        outputs = [
+            SimpleNamespace(output=SimpleNamespace(raw=(
+                "Title: wrong prefix\nSummary: summary\n## Problem\nDifferent prose A."
+            ))),
+            SimpleNamespace(output=SimpleNamespace(raw=(
+                "Title: wrong prefix\nSummary: summary\n## Problem\nDifferent prose B."
+            ))),
+        ]
+        descriptions = []
+
+        def capture_task(*, description, expected_output, agent):
+            descriptions.append(description)
+            return outputs[len(descriptions) - 1]
+
+        with patch("topics.translate.build_translator_agent", return_value=object()), \
+             patch("topics.translate.llm_translator_fallbacks", ()), \
+             patch("topics.translate.Task", side_effect=capture_task), \
+             patch("topics.translate.Crew") as crew:
+            crew.return_value.kickoff.return_value = None
+            diagnostics = []
+            translated = translate_note(spec, ko, diagnostics=diagnostics)
+
+        self.assertIsNone(translated)
+        self.assertEqual(len(descriptions), 2)
+        self.assertNotEqual(diagnostics[0]["output_sha256"], diagnostics[1]["output_sha256"])
+        self.assertTrue(diagnostics[1]["same_validation_state_repeat"])
+        self.assertFalse(diagnostics[1]["identical_failure_repeat"])
 
 
 if __name__ == "__main__":
