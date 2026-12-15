@@ -12,6 +12,7 @@
   6. output/note.py로 mdx 렌더링, 이력 기록
 """
 
+import hashlib
 import json
 import re
 from difflib import SequenceMatcher
@@ -475,10 +476,10 @@ def _refine_with_retries(*, writer_agent, critic_agent, initial_prompt: str,
     """검수 사이클을 반복하고, 통과 결과가 없으면 가장 나은 초안을 보존한다.
 
     장문 및 트러블슈팅 주제는 같은 검수 지적이 반복되면 재작성 루프를 조기에 종료한다.
-    특히 트러블슈팅은 무의미한 동일 수정 반복을 막기 위해 최대 2회 시도만 허용한다.
+    같은 지적만 반복된다는 이유로 중단하지 않는다. 초안 내용과 지적이 모두 동일할 때만 중단한다.
     """
     configured_attempts = max(1, QUALITY_ATTEMPTS)
-    attempts = min(configured_attempts, 2) if stop_on_repeated_issues else configured_attempts
+    attempts = min(configured_attempts, 3) if stop_on_repeated_issues else configured_attempts
     best_result = None
     best_score = 10_000
     best_attempt = 1
@@ -486,7 +487,7 @@ def _refine_with_retries(*, writer_agent, critic_agent, initial_prompt: str,
     total_rounds = 0
     completed_attempts = 0
     retry_prompt = initial_prompt
-    previous_attempt_issues: list[str] = []
+    previous_attempt_failure: dict | None = None
     review_error_seen = False
 
     for attempt in range(1, attempts + 1):
@@ -526,14 +527,32 @@ def _refine_with_retries(*, writer_agent, critic_agent, initial_prompt: str,
                     "best_attempt": attempt, "history": all_history}
 
         issues = _quality_issues(current)
-        if stop_on_repeated_issues and previous_attempt_issues and _similar_issue_sets(previous_attempt_issues, issues):
+        current_raw = str(current.get("raw", ""))
+        current_sha256 = hashlib.sha256(current_raw.encode("utf-8")).hexdigest()
+        repeated_same_failure = bool(
+            previous_attempt_failure
+            and previous_attempt_failure.get("raw_sha256") == current_sha256
+            and _similar_issue_sets(previous_attempt_failure.get("issues", []), issues)
+        )
+        if stop_on_repeated_issues and repeated_same_failure:
             print(
-                f"{log_prefix}직전 시도와 검수 지적이 사실상 같아 추가 재시도를 중단합니다. "
-                "최선의 결과물을 보존합니다."
+                f"{log_prefix}직전 시도와 초안 내용 및 검수 지적이 동일하여 "
+                "추가 재시도를 중단합니다. 최선의 결과물을 보존합니다."
             )
             break
-
-        previous_attempt_issues = issues
+        if (
+            stop_on_repeated_issues
+            and previous_attempt_failure
+            and _similar_issue_sets(previous_attempt_failure.get("issues", []), issues)
+        ):
+            print(
+                f"{log_prefix}검수 지적은 비슷하지만 초안 내용이 변경되어 "
+                "추가 개선을 위해 재시도를 계속합니다."
+            )
+        previous_attempt_failure = {
+            "raw_sha256": current_sha256,
+            "issues": list(issues),
+        }
         if attempt < attempts:
             retry_prompt = build_revision_prompt(
                 initial_prompt, str(current.get("raw", "")), issues,
@@ -766,10 +785,35 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
     )
     if not result["passed"]:
         log_path = LOG_DIR / f"{spec.key}_{datetime.now():%Y%m%d_%H%M%S}.json"
-        log_path.write_text(json.dumps({"chosen": chosen["title"], "history": result["history"],
-                                        "final_raw": result["raw"][:4000]}, ensure_ascii=False, indent=2),
-                            encoding="utf-8")
-        print(f"[{spec.key}] 라운드별 작성 결과/지적 사항을 저장했습니다: {log_path}")
+        review_issues = [
+            str(issue).strip()
+            for issue in (result.get("final_issues") or _quality_issues(result))
+            if str(issue).strip()
+        ]
+        log_path.write_text(json.dumps({
+            "topic": spec.key,
+            "chosen": chosen["title"],
+            "source_url": chosen.get("link"),
+            "passed": False,
+            "quality_attempts_configured": QUALITY_ATTEMPTS,
+            "quality_attempts_used": result.get("attempts", 1),
+            "rounds_used": result.get("rounds", 0),
+            "best_attempt": result.get("best_attempt", 1),
+            "final_issues": review_issues,
+            "review_error": bool(result.get("review_error")),
+            "cloud_repair_attempted": bool(result.get("cloud_repair_attempted")),
+            "cloud_repair_passed": result.get("cloud_repair_passed"),
+            "history": result.get("history", []),
+            "final_raw": str(result.get("raw", ""))[:12000],
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+        result["review_diagnostic_path"] = str(log_path)
+        result["final_issues"] = review_issues
+        print(f"[{spec.key}] 품질 검수에 실패했습니다.")
+        if review_issues:
+            print("[최종 지적 — 최선의 초안 기준]")
+            for issue_index, issue in enumerate(review_issues, 1):
+                print(f"  {issue_index}. {issue}")
+        print(f"[상세 진단 JSON] {log_path}")
     if not data or not any(data["sections"].values()):
         print(f"⚠️ [{spec.label}] Writer가 형식에 맞는 글을 끝내 만들지 못해서 파일을 저장하지 않았습니다 "
               "(이 소재는 이력에 기록하지 않아 다음에 다시 시도할 수 있습니다). 위 로그 파일을 확인해주세요.")
@@ -778,6 +822,8 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
 
     refine_meta = {
         "review_passed": result["passed"],
+        "review_issues": list(result.get("final_issues") or []),
+        "review_diagnostic_path": result.get("review_diagnostic_path"),
         "cloud_repair_attempted": bool(result.get("cloud_repair_attempted", False)),
         "cloud_repair_passed": result.get("cloud_repair_passed"),
         "refine_rounds": result["rounds"],
@@ -952,6 +998,8 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
         "english_ready": (not wants_english or bool(en_path)),
         "english_translation_failed": bool(result.get("english_translation_failed", False)),
         "english_translation_diagnostics": translation_diagnostics,
+        "review_issues": list(result.get("final_issues") or []),
+        "review_diagnostic_path": result.get("review_diagnostic_path"),
         **rendered,
         **({"en_path": en_path} if en_path else {}),
     }
