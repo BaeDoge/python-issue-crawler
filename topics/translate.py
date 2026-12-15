@@ -779,7 +779,8 @@ def translate_note(
                 diagnostics.append(item)
                 print(
                     f"[번역 {route_name} {attempt}/{MAX_ATTEMPTS}] 호출 오류: "
-                    f"{issues[0]} | prompt={len(prompt)}자/{len(prompt.split())}단어"
+                    f"model={model_name or 'model metadata unavailable'} | {issues[0]} | "
+                    f"prompt={len(prompt)}자/{len(prompt.split())}단어"
                 )
 
                 if circuit_info:
