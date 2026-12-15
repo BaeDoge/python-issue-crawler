@@ -69,6 +69,11 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             "sections": {"Symptom": "The source contains only plain explanatory text."},
         }
         self.assertEqual(_fixed_translation_issues(spec, ko, en), [])
+        en["sections"]["Symptom"] = (
+            '<Callout type="info" title="New style">A new callout was added.</Callout>'
+        )
+        issues = _fixed_translation_issues(spec, ko, en)
+        self.assertTrue(any("컴포넌트 순서·중첩" in issue for issue in issues), issues)
 
     def test_translation_requires_the_same_bold_emphasis_count_as_the_source(self):
         spec = SimpleNamespace(
