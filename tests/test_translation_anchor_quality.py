@@ -12,6 +12,10 @@ from topics.translate import (
     _translation_retry_prompt,
     _translation_attempt_metrics,
     _visual_structure_contract,
+    _visual_component_sequence,
+    _visual_structure_issues,
+    _translation_call_metrics,
+    _translate_flexible_result,
 )
 
 
@@ -148,7 +152,8 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             crew.return_value.kickoff.return_value = None
             translated = translate_note(spec, ko, diagnostics=diagnostics)
         self.assertIsNone(translated)
-        self.assertEqual(len(diagnostics), 3)
+        self.assertEqual(len(diagnostics), 2)
+        self.assertTrue(diagnostics[-1]["identical_failure_repeat"])
         self.assertTrue(all(item["passed"] is False for item in diagnostics))
         self.assertTrue(all(item["issues"] for item in diagnostics))
 
@@ -167,6 +172,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         outputs = [
             SimpleNamespace(output=SimpleNamespace(raw=(
                 "Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT " + str(index)
+                + " " + " ".join(f"**phrase {phrase}**" for phrase in range(index))
             )))
             for index in range(1, 7)
         ]
@@ -191,7 +197,10 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertIn("FAILED DRAFT 3", descriptions[3])
         self.assertIn("FAILED DRAFT 4", descriptions[4])
         self.assertEqual([item["output_chars"] for item in diagnostics], [
-            len(f"Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT {index}")
+            len(
+                f"Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT {index} "
+                + " ".join(f"**phrase {phrase}**" for phrase in range(index))
+            )
             for index in range(1, 7)
         ])
         self.assertTrue(all(item["output_sha256"] for item in diagnostics))
@@ -363,6 +372,206 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         prompt = _fixed_translation_prompt(spec, ko)
         self.assertIn("--- REQUIRED MDX STRUCTURE CONTRACT ---", prompt)
         self.assertIn("<Steps> → <Step> → </Step> → </Steps>", prompt)
+
+
+    def test_visual_structure_check_rejects_escaped_or_flattened_mdx(self):
+        source = (
+            '<Callout type="warning" title="Root cause">Cause.</Callout>\n'
+            '<Steps><Step title="Check">Check it.</Step></Steps>'
+        )
+        escaped = (
+            '&lt;Callout type="warning" title="Root cause"&gt;Cause.&lt;/Callout&gt;\n'
+            '&lt;Steps&gt;&lt;Step title="Check"&gt;Check it.&lt;/Step&gt;&lt;/Steps&gt;'
+        )
+        issues = _visual_structure_issues(source, escaped, "Symptoms")
+        self.assertEqual(len(issues), 1)
+        self.assertIn("MDX 컴포넌트 순서·중첩", issues[0])
+        self.assertEqual(_visual_component_sequence(escaped), [])
+
+    def test_fixed_translation_uses_real_line_breaks_for_rich_mdx_validation(self):
+        spec = SimpleNamespace(
+            category_prefix_en="[Troubleshooting]",
+            section_names=("현상", "원인"),
+            section_names_en=("Symptoms", "Cause"),
+        )
+        ko_body = (
+            '<Callout type="warning" title="원인">원인입니다.</Callout>\n'
+            '<Steps><Step title="확인">확인합니다.</Step></Steps>\n'
+            '**핵심 원인**과 **수정 사항**을 확인합니다.'
+        )
+        en_body = (
+            '<Callout type="warning" title="Cause">The cause.</Callout>\n'
+            '<Steps><Step title="Check">Check it.</Step></Steps>\n'
+            '**Root cause** and **the fix** are shown.'
+        )
+        ko = {
+            "title": "[트러블슈팅] Example",
+            "summary": "요약",
+            "sections": {"현상": ko_body, "원인": "**중요한 원인**입니다."},
+        }
+        en = {
+            "title": "[Troubleshooting] Example",
+            "summary": "Summary",
+            "sections": {"Symptoms": en_body, "Cause": "**The key cause** matters."},
+        }
+        with patch("topics.translate.validate_rich_mdx_components", return_value=[]) as validator:
+            self.assertEqual(_fixed_translation_issues(spec, ko, en), [])
+        validated_body = validator.call_args.args[0]
+        self.assertIn("\n\n", validated_body)
+        self.assertNotIn("\\n\\n", validated_body)
+
+
+    def test_attempt_metrics_include_component_counts_and_source_match(self):
+        spec = SimpleNamespace(section_names_en=("Symptoms",))
+        raw = (
+            "Title: [Troubleshooting] Example\nSummary: Summary\n## Symptoms\n"
+            '<Callout type="warning" title="Cause">Cause.</Callout>\n'
+            '<Steps><Step title="Check">Check it.</Step></Steps>\n'
+            '**Root cause** and **the fix**.'
+        )
+        ko = {
+            "sections": {
+                "현상": (
+                    '<Callout type="warning" title="원인">원인입니다.</Callout>\n'
+                    '<Steps><Step title="확인">확인합니다.</Step></Steps>\n'
+                    '**핵심 원인**과 **수정 사항**.'
+                )
+            }
+        }
+        metrics = _translation_attempt_metrics(raw, spec, False, ko=ko)
+        self.assertEqual(metrics["component_counts"], {"Callout": 1, "Step": 1, "Steps": 1})
+        self.assertEqual(metrics["source_component_counts"], metrics["component_counts"])
+        self.assertTrue(metrics["component_sequence_matches_source"])
+
+    def test_identical_failed_translation_stops_retries_and_advances_to_fallback(self):
+        spec = SimpleNamespace(
+            flexible_sections=False,
+            category_prefix_en="[Coding Test]",
+            section_names=("문제",),
+            section_names_en=("Problem",),
+        )
+        ko = {
+            "title": "[코딩테스트] Example",
+            "summary": "요약입니다.",
+            "sections": {"문제": "문제 설명입니다."},
+        }
+        raw = "Title: wrong prefix\nSummary: summary\n## Problem\nSame failed draft."
+        task = SimpleNamespace(output=SimpleNamespace(raw=raw))
+        agents = [object(), object()]
+        descriptions = []
+
+        def capture_task(*, description, expected_output, agent):
+            descriptions.append(description)
+            return task
+
+        with patch("topics.translate.build_translator_agent", side_effect=agents), \
+             patch("topics.translate.llm_translator_fallbacks", ("fallback-model",)), \
+             patch("topics.translate.Task", side_effect=capture_task), \
+             patch("topics.translate.Crew") as crew:
+            crew.return_value.kickoff.return_value = None
+            diagnostics = []
+            translated = translate_note(spec, ko, diagnostics=diagnostics)
+
+        self.assertIsNone(translated)
+        self.assertEqual(len(descriptions), 3)
+        self.assertEqual([item["route"] for item in diagnostics], [
+            "primary", "primary", "fallback_1"
+        ])
+        self.assertFalse(diagnostics[0].get("identical_failure_repeat", False))
+        self.assertTrue(diagnostics[1]["identical_failure_repeat"])
+        self.assertTrue(diagnostics[2]["identical_failure_repeat"])
+
+
+    def test_call_metrics_include_provider_usage_when_exposed(self):
+        crew_output = SimpleNamespace(
+            token_usage=SimpleNamespace(
+                prompt_tokens=321,
+                completion_tokens=654,
+                total_tokens=975,
+            )
+        )
+        task_output = SimpleNamespace(finish_reason="stop")
+        metrics = _translation_call_metrics("one two three", crew_output, task_output)
+        self.assertEqual(metrics["prompt_chars"], len("one two three"))
+        self.assertEqual(metrics["prompt_words"], 3)
+        self.assertEqual(metrics["token_usage"]["prompt_tokens"], 321)
+        self.assertEqual(metrics["token_usage"]["completion_tokens"], 654)
+        self.assertEqual(metrics["finish_reason"], "stop")
+
+
+    def test_flexible_translation_uses_real_line_breaks_for_rich_mdx_validation(self):
+        spec = SimpleNamespace(
+            flexible_sections=True,
+            category_prefix_en="[Paper Review]",
+        )
+        ko = {
+            "title": "[논문 리뷰] Example",
+            "summary": "논문의 주요 내용을 정리합니다.",
+            "sections": {
+                "현상": (
+                    '<Callout type="info" title="핵심">핵심 내용입니다.</Callout>\n'
+                    '<Steps><Step title="첫 단계">확인합니다.</Step></Steps>'
+                ),
+                "추가 설명": "부가 설명입니다.",
+            },
+        }
+        raw = (
+            "Title: [Paper Review] Example\n"
+            "Summary: This reviews the main ideas.\n\n"
+            "## [SECTION 1] Key points\n"
+            '<Callout type="info" title="Key point">The key point.</Callout>\n'
+            '<Steps><Step title="First step">Check it.</Step></Steps>\n\n'
+            "## [SECTION 2] Additional details\n"
+            "A secondary explanation."
+        )
+        with patch("topics.translate.validate_rich_mdx_components", return_value=[]) as validator:
+            translated, issues = _translate_flexible_result(spec, ko, raw)
+        self.assertEqual(issues, [])
+        self.assertIsNotNone(translated)
+        validated_body = validator.call_args.args[0]
+        self.assertIn("\n\n", validated_body)
+        self.assertNotIn("\\n\\n", validated_body)
+
+
+    def test_same_validation_state_stops_even_when_prose_hash_changes(self):
+        spec = SimpleNamespace(
+            flexible_sections=False,
+            category_prefix_en="[Coding Test]",
+            section_names=("문제",),
+            section_names_en=("Problem",),
+        )
+        ko = {
+            "title": "[코딩테스트] Example",
+            "summary": "요약입니다.",
+            "sections": {"문제": "문제 설명입니다."},
+        }
+        outputs = [
+            SimpleNamespace(output=SimpleNamespace(raw=(
+                "Title: wrong prefix\nSummary: summary\n## Problem\nDifferent prose A."
+            ))),
+            SimpleNamespace(output=SimpleNamespace(raw=(
+                "Title: wrong prefix\nSummary: summary\n## Problem\nDifferent prose B."
+            ))),
+        ]
+        descriptions = []
+
+        def capture_task(*, description, expected_output, agent):
+            descriptions.append(description)
+            return outputs[len(descriptions) - 1]
+
+        with patch("topics.translate.build_translator_agent", return_value=object()), \
+             patch("topics.translate.llm_translator_fallbacks", ()), \
+             patch("topics.translate.Task", side_effect=capture_task), \
+             patch("topics.translate.Crew") as crew:
+            crew.return_value.kickoff.return_value = None
+            diagnostics = []
+            translated = translate_note(spec, ko, diagnostics=diagnostics)
+
+        self.assertIsNone(translated)
+        self.assertEqual(len(descriptions), 2)
+        self.assertNotEqual(diagnostics[0]["output_sha256"], diagnostics[1]["output_sha256"])
+        self.assertTrue(diagnostics[1]["same_validation_state_repeat"])
+        self.assertFalse(diagnostics[1]["identical_failure_repeat"])
 
 
 if __name__ == "__main__":

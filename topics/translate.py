@@ -219,6 +219,54 @@ def _visual_structure_contract(ko: dict) -> str:
     ])
     return "\n".join(lines)
 
+
+def _visual_component_sequence(text: str) -> list[str]:
+    """Return real visual MDX tags in order, excluding code and inline literals."""
+    source = mask_fenced_code_blocks(text or "")
+    source = re.sub(r"<!--[\s\S]*?-->", " ", source)
+    source = _INLINE_LITERAL_RE.sub(" ", source)
+    sequence = []
+    for match in _COMPONENT_TAG_SEQUENCE_RE.finditer(source):
+        whole = match.group(0)
+        name = match.group(1)
+        if name not in _VISUAL_COMPONENT_NAMES:
+            continue
+        if whole.startswith("</"):
+            sequence.append(f"</{name}>")
+        elif whole.rstrip().endswith("/>"):
+            sequence.append(f"<{name}/>")
+        else:
+            sequence.append(f"<{name}>")
+    return sequence
+
+
+def _visual_component_counts(text: str) -> dict[str, int]:
+    """Count actual opening/self-closing visual component tags."""
+    counts: dict[str, int] = {}
+    for token in _visual_component_sequence(text):
+        if token.startswith("</"):
+            continue
+        name = token[1:].split("/", 1)[0].split(">", 1)[0]
+        counts[name] = counts.get(name, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def _visual_structure_issues(source: str, translated: str, section_name: str) -> list[str]:
+    """Require the translation to retain the source's exact visual component sequence."""
+    expected = _visual_component_sequence(source)
+    if not expected:
+        return []
+    actual = _visual_component_sequence(translated)
+    if expected == actual:
+        return []
+    expected_preview = " → ".join(expected[:12]) or "(없음)"
+    actual_preview = " → ".join(actual[:12]) or "(없음)"
+    return [
+        f"'{section_name}' 섹션의 실제 MDX 컴포넌트 순서·중첩이 원문과 다름 "
+        f"(원문: {expected_preview} / 번역: {actual_preview})."
+    ]
+
+
 def _source_bold_emphasis_guidance(ko: dict) -> str:
     """Tell the translator exactly which Korean emphasis spans must remain emphasized."""
     spans = []
@@ -275,6 +323,7 @@ def _fixed_translation_issues(spec, ko: dict, en: dict | None) -> list:
     for ko_name, en_name in zip(spec.section_names, spec.section_names_en):
         ko_text = ko["sections"].get(ko_name, "")
         en_text = en["sections"].get(en_name, "")
+        issues.extend(_visual_structure_issues(ko_text, en_text, en_name))
         if not en_text.strip():
             issues.append(f"'## {en_name}' 섹션이 비어 있음")
             continue
@@ -294,7 +343,7 @@ def _fixed_translation_issues(spec, ko: dict, en: dict | None) -> list:
             issues.append(f"'{en_name}' 섹션에서 인라인 코드/링크/MDX 컴포넌트가 변경되거나 누락됨: {preview}")
     korean_body = "\n\n".join((ko.get("sections") or {}).values())
     if any(anchor.startswith("component:") for anchor in extract_literal_anchors(korean_body)):
-        english_body = "\\n\\n".join((en.get("sections") or {}).values())
+        english_body = "\n\n".join((en.get("sections") or {}).values())
         issues.extend(validate_rich_mdx_components(english_body))
     return list(dict.fromkeys(issues))
 
@@ -409,6 +458,7 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
             issues.append(f"{index}번째 영어 섹션에 [SECTION {index}] 마커가 없거나 순서가 바뀜")
             continue
         en_heading = marker.group(2).strip()
+        issues.extend(_visual_structure_issues(ko_body, en_body, en_heading))
         if not en_heading:
             issues.append(f"{index}번째 영어 섹션 제목이 비어 있음")
             continue
@@ -433,7 +483,7 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
     if translated_sections and any(
         anchor.startswith("component:") for anchor in extract_literal_anchors(korean_body)
     ):
-        issues.extend(validate_rich_mdx_components("\\n\\n".join(translated_sections.values())))
+        issues.extend(validate_rich_mdx_components("\n\n".join(translated_sections.values())))
     if issues:
         return None, list(dict.fromkeys(issues))
     return {
@@ -483,8 +533,8 @@ def _translation_retry_prompt(
     return "\n\n".join(parts)
 
 
-def _translation_attempt_metrics(raw: str, spec, flexible: bool) -> dict:
-    """Record enough metadata to tell whether retries produce identical text."""
+def _translation_attempt_metrics(raw: str, spec, flexible: bool, ko: dict | None = None) -> dict:
+    """Record output identity, emphasis, and real MDX structure for each attempt."""
     parsed = parse_note_text(
         raw,
         [] if flexible else list(spec.section_names_en),
@@ -494,11 +544,112 @@ def _translation_attempt_metrics(raw: str, spec, flexible: bool) -> dict:
         "\n\n".join((parsed.get("sections") or {}).values())
         if parsed else raw
     )
+    source_sections = (ko or {}).get("sections") or {}
+    source_body = "\n\n".join(source_sections.values())
+    component_sequence = _visual_component_sequence(body)
+    source_component_sequence = _visual_component_sequence(source_body)
     return {
         "output_sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
         "output_chars": len(raw),
         "bold_span_count": count_markdown_bold_spans(body),
+        "component_counts": _visual_component_counts(body),
+        "source_component_counts": _visual_component_counts(source_body),
+        "component_sequence": component_sequence,
+        "component_sequence_matches_source": (
+            component_sequence == source_component_sequence
+            if source_component_sequence else None
+        ),
     }
+
+
+def _object_field(value, name: str):
+    if isinstance(value, dict):
+        return value.get(name)
+    return getattr(value, name, None)
+
+
+def _translation_call_metrics(prompt: str, crew_output=None, task_output=None) -> dict:
+    """Collect prompt size and provider token/finish metadata when CrewAI exposes it."""
+    token_usage = None
+    for holder in (crew_output, task_output):
+        usage = _object_field(holder, "token_usage")
+        if usage is None:
+            continue
+        if hasattr(usage, "model_dump"):
+            try:
+                usage = usage.model_dump()
+            except Exception:
+                usage = None
+        if isinstance(usage, dict):
+            selected = {
+                key: usage[key]
+                for key in (
+                    "prompt_tokens", "completion_tokens", "total_tokens",
+                    "input_tokens", "output_tokens", "successful_requests",
+                )
+                if isinstance(usage.get(key), (int, float))
+            }
+        else:
+            selected = {
+                key: getattr(usage, key)
+                for key in (
+                    "prompt_tokens", "completion_tokens", "total_tokens",
+                    "input_tokens", "output_tokens", "successful_requests",
+                )
+                if isinstance(getattr(usage, key, None), (int, float))
+            }
+        if selected:
+            token_usage = selected
+            break
+
+    finish_reason = None
+    for holder in (task_output, crew_output):
+        for key in ("finish_reason", "stop_reason", "completion_reason"):
+            value = _object_field(holder, key)
+            if isinstance(value, str) and value.strip():
+                finish_reason = value.strip()
+                break
+        if finish_reason:
+            break
+
+    return {
+        "prompt_chars": len(prompt),
+        "prompt_words": len(prompt.split()),
+        "token_usage": token_usage,
+        "finish_reason": finish_reason,
+    }
+
+
+def _log_translation_attempt(route_name: str, attempt: int, metrics: dict, *, passed: bool) -> None:
+    counts = metrics.get("component_counts") or {}
+    component_text = ", ".join(f"{name}={count}" for name, count in counts.items()) or "none"
+    expected_counts = metrics.get("source_component_counts") or {}
+    expected_text = ", ".join(
+        f"{name}={count}" for name, count in expected_counts.items()
+    ) or "none"
+    usage = metrics.get("token_usage")
+    if usage:
+        token_text = "/".join(
+            str(usage[key])
+            for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+            if key in usage
+        )
+        token_text = f"tokens(in/out/total)={token_text or usage}"
+    else:
+        token_text = "tokens=provider metadata unavailable"
+    structure = metrics.get("component_sequence_matches_source")
+    structure_text = "n/a" if structure is None else ("match" if structure else "mismatch")
+    finish = metrics.get("finish_reason") or "not exposed"
+    print(
+        f"[번역 {route_name} {attempt}/{MAX_ATTEMPTS}] "
+        f"{'통과' if passed else '검수 실패'} | "
+        f"prompt={metrics.get('prompt_chars', 0)}자/{metrics.get('prompt_words', 0)}단어 | "
+        f"output={metrics.get('output_chars', 0)}자 | "
+        f"components=[{component_text}] expected=[{expected_text}]({structure_text}) | "
+        f"bold={metrics.get('bold_span_count', 0)} | "
+        f"{token_text} | finish={finish} | "
+        f"sha256={str(metrics.get('output_sha256', ''))[:12]}"
+    )
 
 
 _RETRY_AFTER_RE = re.compile(r"retry_after['\"]?\s*[:=]\s*['\"]?(\d+)", re.IGNORECASE)
@@ -547,7 +698,7 @@ def provider_circuit_open_info(exc: Exception) -> dict | None:
 def translate_note(
     spec, ko: dict, *, diagnostics: list[dict] | None = None
 ) -> dict | None:
-    """Translate with fallbacks and one bounded Retry-After wait for the final route."""
+    """Translate, measure each attempt, and stop exact repeated failures before fallback."""
     if diagnostics is None:
         diagnostics = []
     flexible = bool(spec.flexible_sections)
@@ -561,6 +712,8 @@ def translate_note(
 
     last_failed_output = None
     last_failed_issues: list[str] = []
+    previous_failure_signature = None
+    previous_validation_signature = None
 
     for route_index, (route_name, agent) in enumerate(routes):
         prompt = (
@@ -578,8 +731,17 @@ def translate_note(
                     expected_output="English note in the requested Markdown format",
                     agent=agent,
                 )
-                Crew(agents=[agent], tasks=[task], process=Process.sequential, verbose=CREW_VERBOSE).kickoff()
-                raw = str(task.output.raw)
+                crew_output = Crew(
+                    agents=[agent],
+                    tasks=[task],
+                    process=Process.sequential,
+                    verbose=CREW_VERBOSE,
+                ).kickoff()
+                task_output = getattr(task, "output", None)
+                raw_value = getattr(task_output, "raw", None)
+                if raw_value is None:
+                    raise RuntimeError("번역 작업 결과에 task.output.raw가 없습니다.")
+                raw = str(raw_value)
             except Exception as exc:
                 circuit_info = provider_circuit_open_info(exc)
                 issues = [f"번역 모델 호출 오류: {type(exc).__name__}: {str(exc)[:400]}"]
@@ -589,20 +751,27 @@ def translate_note(
                     "passed": False,
                     "issues": issues,
                     "error_type": type(exc).__name__,
+                    "prompt_chars": len(prompt),
+                    "prompt_words": len(prompt.split()),
                 }
                 if circuit_info:
                     item.update(circuit_info)
                     item["fallback_triggered"] = True
-                if diagnostics is not None:
-                    diagnostics.append(item)
-                print(f"[번역 {route_name} {attempt}/{MAX_ATTEMPTS}] 오류: {issues}")
+                diagnostics.append(item)
+                print(
+                    f"[번역 {route_name} {attempt}/{MAX_ATTEMPTS}] 호출 오류: "
+                    f"{issues[0]} | prompt={len(prompt)}자/{len(prompt.split())}단어"
+                )
 
                 if circuit_info:
                     wait = circuit_info.get("retry_after_seconds")
                     wait_text = f"{wait}초 후 재시도 가능" if wait is not None else "재시도 가능 시점 미확인"
                     has_next_route = route_index < len(routes) - 1
                     if has_next_route:
-                        print(f"[번역 공급자] 회로 차단 감지 — 같은 공급자 재호출을 중단하고 대체 모델로 전환합니다. ({wait_text})")
+                        print(
+                            "[번역 공급자] 회로 차단 감지 — 같은 공급자 재호출을 중단하고 "
+                            f"대체 모델로 전환합니다. ({wait_text})"
+                        )
                         break
                     can_wait = (
                         isinstance(wait, int)
@@ -610,70 +779,110 @@ def translate_note(
                         and not waited_for_circuit
                     )
                     if can_wait:
-                        print(f"[번역 공급자] 마지막 경로가 회로 차단 상태입니다. Retry-After에 따라 {wait}초 대기한 뒤 한 번 재시도합니다.")
+                        print(
+                            "[번역 공급자] 마지막 경로가 회로 차단 상태입니다. "
+                            f"Retry-After에 따라 {wait}초 대기한 뒤 한 번 재시도합니다."
+                        )
                         time.sleep(wait)
                         waited_for_circuit = True
                         prompt = (
                             _translation_retry_prompt(
-                base, last_failed_issues, last_failed_output,
-                structure_guidance=structure_guidance,
-            )
+                                base, last_failed_issues, last_failed_output,
+                                structure_guidance=structure_guidance,
+                            )
                             if last_failed_issues else base
                         )
                         continue
-                    print(f"[번역 공급자] 회로 차단 상태입니다. 이 경로를 더 호출하지 않고 다음 실행으로 넘깁니다. ({wait_text})")
+                    print(
+                        "[번역 공급자] 회로 차단 상태입니다. 이 경로를 더 호출하지 않고 "
+                        f"다음 실행으로 넘깁니다. ({wait_text})"
+                    )
                     break
 
-                last_failed_issues = [*last_failed_issues, *issues]
-                prompt = _translation_retry_prompt(
-                base, last_failed_issues, last_failed_output,
-                structure_guidance=structure_guidance,
-            )
+                # A transient call error does not invalidate the last usable draft.
+                # Retry with the same repair instructions rather than accumulating duplicate errors.
+                prompt = (
+                    _translation_retry_prompt(
+                        base, last_failed_issues, last_failed_output,
+                        structure_guidance=structure_guidance,
+                    )
+                    if last_failed_issues else base
+                )
                 continue
 
+            call_metrics = _translation_call_metrics(prompt, crew_output, task_output)
             if flexible:
                 translated, issues = _translate_flexible_result(spec, ko, raw)
-                if translated:
-                    if diagnostics is not None:
-                        diagnostics.append({
-                            "route": route_name,
-                            "attempt": attempt,
-                            "passed": True,
-                            "issues": [],
-                            **_translation_attempt_metrics(raw, spec, flexible),
-                        })
-                    return translated
             else:
                 en = parse_note_text(raw, list(spec.section_names_en))
                 issues = _fixed_translation_issues(spec, ko, en)
+                translated = None
                 if not issues:
                     for ko_name, en_name in zip(spec.section_names, spec.section_names_en):
                         en["sections"][en_name] = restore_code_blocks(
                             en["sections"][en_name], ko["sections"].get(ko_name, "")
                         )
-                    if diagnostics is not None:
-                        diagnostics.append({
-                            "route": route_name,
-                            "attempt": attempt,
-                            "passed": True,
-                            "issues": [],
-                            **_translation_attempt_metrics(raw, spec, flexible),
-                        })
-                    return en
+                    translated = en
 
-            if diagnostics is not None:
-                diagnostics.append({
+            metrics = {
+                **_translation_attempt_metrics(raw, spec, flexible, ko=ko),
+                **call_metrics,
+            }
+            if translated:
+                item = {
                     "route": route_name,
                     "attempt": attempt,
-                    "passed": False,
-                    "issues": list(issues),
-                    **_translation_attempt_metrics(raw, spec, flexible),
-                })
+                    "passed": True,
+                    "issues": [],
+                    **metrics,
+                }
+                diagnostics.append(item)
+                _log_translation_attempt(route_name, attempt, metrics, passed=True)
+                return translated
+
+            failure_signature = (
+                metrics["output_sha256"],
+                tuple(sorted(issues)),
+            )
+            identical_failure = failure_signature == previous_failure_signature
+            validation_signature = (
+                tuple(sorted(issues)),
+                tuple(sorted(metrics.get("component_counts", {}).items())),
+                metrics.get("bold_span_count", 0),
+                metrics.get("component_sequence_matches_source"),
+            )
+            same_validation_state = validation_signature == previous_validation_signature
+            metrics["identical_failure_repeat"] = identical_failure
+            metrics["same_validation_state_repeat"] = same_validation_state
+            diagnostics.append({
+                "route": route_name,
+                "attempt": attempt,
+                "passed": False,
+                "issues": list(issues),
+                **metrics,
+            })
+            _log_translation_attempt(route_name, attempt, metrics, passed=False)
             print(f"[번역 {route_name} {attempt}/{MAX_ATTEMPTS}] 지적: {issues}")
+
             last_failed_output = raw
             last_failed_issues = list(issues)
+            previous_failure_signature = failure_signature
+            previous_validation_signature = validation_signature
+            if identical_failure or same_validation_state:
+                if identical_failure:
+                    stop_reason = "출력 SHA-256과 지적 사항이 동일"
+                else:
+                    stop_reason = "지적 사항과 컴포넌트/굵게 구조 지표가 연속으로 동일"
+                print(
+                    f"[번역 {route_name}] {stop_reason}하여 "
+                    "같은 모델의 추가 재시도를 중단합니다."
+                )
+                break
+
             prompt = _translation_retry_prompt(
-                base, last_failed_issues, last_failed_output,
+                base,
+                last_failed_issues,
+                last_failed_output,
                 structure_guidance=structure_guidance,
             )
 
@@ -688,11 +897,10 @@ def translate_note(
             if isinstance(item.get("retry_after_seconds"), int)
         ]
         diagnostics.append({
-                "passed": False,
-                "deferred": True,
-                "reason": "모든 사용 가능한 번역 모델 경로가 회로 차단 상태이거나 일시적으로 사용할 수 없습니다.",
-                "retry_after_seconds": min(retry_values) if retry_values else None,
-            })
+            "passed": False,
+            "deferred": True,
+            "reason": "모든 사용 가능한 번역 모델 경로가 회로 차단 상태이거나 일시적으로 사용할 수 없습니다.",
+            "retry_after_seconds": min(retry_values) if retry_values else None,
+        })
         print("[번역] 사용 가능한 모델이 일시적으로 차단되어 이번 실행을 보류합니다. 다음 자동 실행에서 다시 시도합니다.")
     return None
-
