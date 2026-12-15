@@ -276,7 +276,7 @@ def _source_bold_emphasis_guidance(ko: dict) -> str:
         "",
         "--- PRESERVE SOURCE EMPHASIS; DO NOT REDESIGN ---",
         "Keep exactly the same number of Markdown bold spans in each section as the Korean source.",
-        "Translate text inside existing **...** spans and keep those markers. Keep each translated phrase bold. Do not add bold spans "
+        "Translate text inside existing **...** spans and keep those markers; keep each translated phrase bold. Do not add bold spans "
         "where the source has none, and do not remove emphasis that already exists.",
         "where the source has none, and do not remove emphasis that already exists.",
     ]
