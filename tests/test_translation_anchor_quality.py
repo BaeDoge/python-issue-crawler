@@ -15,6 +15,7 @@ from topics.translate import (
     _visual_component_sequence,
     _visual_structure_issues,
     _translation_call_metrics,
+    _translate_flexible_result,
 )
 
 
@@ -492,6 +493,40 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertEqual(metrics["token_usage"]["prompt_tokens"], 321)
         self.assertEqual(metrics["token_usage"]["completion_tokens"], 654)
         self.assertEqual(metrics["finish_reason"], "stop")
+
+
+    def test_flexible_translation_uses_real_line_breaks_for_rich_mdx_validation(self):
+        spec = SimpleNamespace(
+            flexible_sections=True,
+            category_prefix_en="[Paper Review]",
+        )
+        ko = {
+            "title": "[논문 리뷰] Example",
+            "summary": "논문의 주요 내용을 정리합니다.",
+            "sections": {
+                "현상": (
+                    '<Callout type="info" title="핵심">핵심 내용입니다.</Callout>\n'
+                    '<Steps><Step title="첫 단계">확인합니다.</Step></Steps>'
+                ),
+                "추가 설명": "부가 설명입니다.",
+            },
+        }
+        raw = (
+            "Title: [Paper Review] Example\n"
+            "Summary: This reviews the main ideas.\n\n"
+            "## [SECTION 1] Key points\n"
+            '<Callout type="info" title="Key point">The key point.</Callout>\n'
+            '<Steps><Step title="First step">Check it.</Step></Steps>\n\n'
+            "## [SECTION 2] Additional details\n"
+            "A secondary explanation."
+        )
+        with patch("topics.translate.validate_rich_mdx_components", return_value=[]) as validator:
+            translated, issues = _translate_flexible_result(spec, ko, raw)
+        self.assertEqual(issues, [])
+        self.assertIsNotNone(translated)
+        validated_body = validator.call_args.args[0]
+        self.assertIn("\n\n", validated_body)
+        self.assertNotIn("\\n\\n", validated_body)
 
 
 if __name__ == "__main__":
