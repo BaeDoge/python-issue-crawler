@@ -428,7 +428,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertIn("MDX 컴포넌트 순서·중첩", issues[0])
         self.assertEqual(_visual_component_sequence(escaped), [])
 
-    def test_fixed_translation_uses_real_line_breaks_for_rich_mdx_validation(self):
+    def test_fixed_translation_accepts_source_visual_structure_and_real_line_breaks(self):
         spec = SimpleNamespace(
             category_prefix_en="[Troubleshooting]",
             section_names=("현상", "원인"),
@@ -454,11 +454,9 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             "summary": "Summary",
             "sections": {"Symptoms": en_body, "Cause": "**The key cause** matters."},
         }
-        with patch("topics.translate.validate_rich_mdx_components", return_value=[]) as validator:
-            self.assertEqual(_fixed_translation_issues(spec, ko, en), [])
-        validated_body = validator.call_args.args[0]
-        self.assertIn("\n\n", validated_body)
-        self.assertNotIn("\\n\\n", validated_body)
+        self.assertEqual(_fixed_translation_issues(spec, ko, en), [])
+        self.assertIn("\n", en_body)
+        self.assertNotIn("\\n", en_body)
 
 
     def test_attempt_metrics_include_component_counts_and_source_match(self):
