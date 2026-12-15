@@ -93,9 +93,10 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertIn("Translate human-readable string attribute values", prompt)
         self.assertIn("Preserve non-linguistic enum and technical values", prompt)
         self.assertIn("Never leave Korean UI text in these attributes", prompt)
-        self.assertIn("Preserve every Markdown bold-emphasis span", prompt)
-        self.assertIn("at least two separate bold spans", prompt)
-        self.assertIn("at least one additional visual component family", prompt)
+        self.assertIn("Preserve the source's Markdown bold emphasis exactly", prompt)
+        self.assertIn("Preserve only the visual components that exist in the source", prompt)
+        self.assertNotIn("at least two separate bold spans", prompt)
+        self.assertNotIn("at least one additional visual component family", prompt)
         self.assertIn("Never flatten them into plain paragraphs", prompt)
 
     def test_emphasis_guidance_lists_source_phrases_to_translate(self):
@@ -105,12 +106,13 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertIn("빈도별 그룹", guidance)
         self.assertIn("keep each translated phrase bold", guidance)
 
-    def test_emphasis_guidance_adds_a_second_phrase_when_source_has_only_one(self):
+    def test_emphasis_guidance_does_not_add_new_emphasis_when_source_has_one_span(self):
         ko = {"sections": {"풀이": "**최소 라운드**를 계산합니다."}}
         guidance = _source_bold_emphasis_guidance(ko)
         self.assertIn("최소 라운드", guidance)
-        self.assertIn("at least two separate short Markdown bold spans", guidance)
-        self.assertIn("add enough additional short bold phrases", guidance)
+        self.assertIn("exactly 1 phrase", guidance)
+        self.assertIn("do not add bold spans", guidance)
+        self.assertNotIn("at least two separate short Markdown bold spans", guidance)
 
     def test_retry_prompt_carries_previous_translation_and_specific_repair(self):
         previous = "Title: [Coding Test] Example\nSummary: Summary\n## Solution\nOnly one **bold phrase**."
@@ -473,13 +475,14 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             translated = translate_note(spec, ko, diagnostics=diagnostics)
 
         self.assertIsNone(translated)
-        self.assertEqual(len(descriptions), 3)
+        self.assertEqual(len(descriptions), 4)
         self.assertEqual([item["route"] for item in diagnostics], [
-            "primary", "primary", "fallback_1"
+            "primary", "primary", "fallback_1", "fallback_1"
         ])
         self.assertFalse(diagnostics[0].get("identical_failure_repeat", False))
         self.assertTrue(diagnostics[1]["identical_failure_repeat"])
-        self.assertTrue(diagnostics[2]["identical_failure_repeat"])
+        self.assertFalse(diagnostics[2]["identical_failure_repeat"])
+        self.assertTrue(diagnostics[3]["identical_failure_repeat"])
 
 
     def test_call_metrics_include_provider_usage_when_exposed(self):
@@ -499,7 +502,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertEqual(metrics["finish_reason"], "stop")
 
 
-    def test_flexible_translation_uses_real_line_breaks_for_rich_mdx_validation(self):
+    def test_flexible_translation_keeps_real_line_breaks_without_rich_style_recheck(self):
         spec = SimpleNamespace(
             flexible_sections=True,
             category_prefix_en="[Paper Review]",
@@ -524,16 +527,15 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             "## [SECTION 2] Additional details\n"
             "A secondary explanation."
         )
-        with patch("topics.translate.validate_rich_mdx_components", return_value=[]) as validator:
-            translated, issues = _translate_flexible_result(spec, ko, raw)
+        translated, issues = _translate_flexible_result(spec, ko, raw)
         self.assertEqual(issues, [])
         self.assertIsNotNone(translated)
-        validated_body = validator.call_args.args[0]
+        validated_body = "\n\n".join(translated["sections"].values())
         self.assertIn("\n\n", validated_body)
         self.assertNotIn("\\n\\n", validated_body)
 
 
-    def test_same_validation_state_stops_even_when_prose_hash_changes(self):
+    def test_same_validation_state_keeps_retrying_when_translation_text_changes(self):
         spec = SimpleNamespace(
             flexible_sections=False,
             category_prefix_en="[Coding Test]",
@@ -552,6 +554,12 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             SimpleNamespace(output=SimpleNamespace(raw=(
                 "Title: wrong prefix\nSummary: summary\n## Problem\nDifferent prose B."
             ))),
+            SimpleNamespace(output=SimpleNamespace(raw=(
+                "Title: wrong prefix\nSummary: summary\n## Problem\nDifferent prose C."
+            ))),
+            SimpleNamespace(output=SimpleNamespace(raw=(
+                "Title: wrong prefix\nSummary: summary\n## Problem\nDifferent prose D."
+            ))),
         ]
         descriptions = []
 
@@ -559,19 +567,16 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             descriptions.append(description)
             return outputs[len(descriptions) - 1]
 
-        with patch("topics.translate.build_translator_agent", return_value=object()), \
-             patch("topics.translate.llm_translator_fallbacks", ()), \
-             patch("topics.translate.Task", side_effect=capture_task), \
-             patch("topics.translate.Crew") as crew:
+        with patch("topics.translate.build_translator_agent", return_value=object()), patch("topics.translate.llm_translator_fallbacks", ()), patch("topics.translate.Task", side_effect=capture_task), patch("topics.translate.Crew") as crew:
             crew.return_value.kickoff.return_value = None
             diagnostics = []
             translated = translate_note(spec, ko, diagnostics=diagnostics)
 
         self.assertIsNone(translated)
-        self.assertEqual(len(descriptions), 2)
-        self.assertNotEqual(diagnostics[0]["output_sha256"], diagnostics[1]["output_sha256"])
-        self.assertTrue(diagnostics[1]["same_validation_state_repeat"])
-        self.assertFalse(diagnostics[1]["identical_failure_repeat"])
+        self.assertEqual(len(descriptions), 4)
+        self.assertEqual(len(diagnostics), 4)
+        self.assertTrue(all(item["same_validation_state_repeat"] for item in diagnostics[1:]))
+        self.assertFalse(any(item["identical_failure_repeat"] for item in diagnostics))
 
 
 if __name__ == "__main__":
