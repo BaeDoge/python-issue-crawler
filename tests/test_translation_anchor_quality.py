@@ -13,6 +13,8 @@ from topics.translate import (
     _translation_attempt_metrics,
     _visual_structure_contract,
     _visual_component_sequence,
+    _visual_structure_issues,
+    _translation_call_metrics,
 )
 
 
@@ -149,7 +151,8 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             crew.return_value.kickoff.return_value = None
             translated = translate_note(spec, ko, diagnostics=diagnostics)
         self.assertIsNone(translated)
-        self.assertEqual(len(diagnostics), 3)
+        self.assertEqual(len(diagnostics), 2)
+        self.assertTrue(diagnostics[-1]["identical_failure_repeat"])
         self.assertTrue(all(item["passed"] is False for item in diagnostics))
         self.assertTrue(all(item["issues"] for item in diagnostics))
 
@@ -463,6 +466,23 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertFalse(diagnostics[0].get("identical_failure_repeat", False))
         self.assertTrue(diagnostics[1]["identical_failure_repeat"])
         self.assertTrue(diagnostics[2]["identical_failure_repeat"])
+
+
+    def test_call_metrics_include_provider_usage_when_exposed(self):
+        crew_output = SimpleNamespace(
+            token_usage=SimpleNamespace(
+                prompt_tokens=321,
+                completion_tokens=654,
+                total_tokens=975,
+            )
+        )
+        task_output = SimpleNamespace(finish_reason="stop")
+        metrics = _translation_call_metrics("one two three", crew_output, task_output)
+        self.assertEqual(metrics["prompt_chars"], len("one two three"))
+        self.assertEqual(metrics["prompt_words"], 3)
+        self.assertEqual(metrics["token_usage"]["prompt_tokens"], 321)
+        self.assertEqual(metrics["token_usage"]["completion_tokens"], 654)
+        self.assertEqual(metrics["finish_reason"], "stop")
 
 
 if __name__ == "__main__":
