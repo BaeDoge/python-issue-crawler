@@ -52,6 +52,43 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             [],
         )
 
+    def test_translation_does_not_add_styles_missing_from_the_korean_source(self):
+        spec = SimpleNamespace(
+            category_prefix_en="[Troubleshooting]",
+            section_names=("현상",),
+            section_names_en=("Symptom",),
+        )
+        ko = {
+            "title": "[트러블슈팅] Plain example",
+            "summary": "평문 요약입니다.",
+            "sections": {"현상": "강조나 컴포넌트 없이 원문 설명만 있습니다."},
+        }
+        en = {
+            "title": "[Troubleshooting] Plain example",
+            "summary": "A plain summary.",
+            "sections": {"Symptom": "The source contains only plain explanatory text."},
+        }
+        self.assertEqual(_fixed_translation_issues(spec, ko, en), [])
+
+    def test_translation_requires_the_same_bold_emphasis_count_as_the_source(self):
+        spec = SimpleNamespace(
+            category_prefix_en="[Troubleshooting]",
+            section_names=("현상",),
+            section_names_en=("Symptom",),
+        )
+        ko = {
+            "title": "[트러블슈팅] Emphasis example",
+            "summary": "요약입니다.",
+            "sections": {"현상": "**핵심 원인**을 설명합니다."},
+        }
+        en = {
+            "title": "[Troubleshooting] Emphasis example",
+            "summary": "A summary.",
+            "sections": {"Symptom": "The core cause is explained without emphasis."},
+        }
+        issues = _fixed_translation_issues(spec, ko, en)
+        self.assertTrue(any("굵은 강조 개수" in issue for issue in issues), issues)
+
     def test_all_fixed_topics_preserve_inline_code_and_links(self):
         tick = chr(96)
         spec = SimpleNamespace(
@@ -352,7 +389,8 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             guidance,
         )
         self.assertIn("counts: Callout=2, Step=4, Steps=2", guidance)
-        self.assertIn("at least two", guidance)
+        self.assertIn("exactly 2 bold span(s)", guidance)
+        self.assertNotIn("at least two", guidance)
 
     def test_fixed_translation_prompt_includes_source_structure_contract(self):
         spec = SimpleNamespace(
