@@ -183,5 +183,29 @@ class EngineStatusMenuTests(unittest.TestCase):
         self.assertFalse(args.cleanup)
 
 
+    def test_retry_failed_cli_flag_is_available(self):
+        with patch("sys.argv", ["engine.py", "--retry-failed", "--backlog-limit", "40"]):
+            args = engine._parse_args()
+        self.assertTrue(args.retry_failed)
+        self.assertEqual(args.backlog_limit, 40)
+
+    def test_backlog_menu_can_select_only_failed_or_held_drafts(self):
+        with patch.object(
+            inquirer,
+            "list_input",
+            side_effect=[
+                "기존 초안 번역/발행 관리",
+                "이전 실패/보류 초안만 재시도",
+            ],
+        ) as choose:
+            selected = engine._resolve_via_inquirer()
+
+        self.assertEqual(selected, "retry-failed")
+        self.assertIn(
+            "이전 실패/보류 초안만 재시도",
+            choose.call_args_list[1].kwargs["choices"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
