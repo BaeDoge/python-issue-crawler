@@ -713,6 +713,7 @@ def translate_note(
     last_failed_output = None
     last_failed_issues: list[str] = []
     previous_failure_signature = None
+    previous_validation_signature = None
 
     for route_index, (route_name, agent) in enumerate(routes):
         prompt = (
@@ -844,7 +845,15 @@ def translate_note(
                 tuple(sorted(issues)),
             )
             identical_failure = failure_signature == previous_failure_signature
+            validation_signature = (
+                tuple(sorted(issues)),
+                tuple(sorted(metrics.get("component_counts", {}).items())),
+                metrics.get("bold_span_count", 0),
+                metrics.get("component_sequence_matches_source"),
+            )
+            same_validation_state = validation_signature == previous_validation_signature
             metrics["identical_failure_repeat"] = identical_failure
+            metrics["same_validation_state_repeat"] = same_validation_state
             diagnostics.append({
                 "route": route_name,
                 "attempt": attempt,
@@ -858,10 +867,15 @@ def translate_note(
             last_failed_output = raw
             last_failed_issues = list(issues)
             previous_failure_signature = failure_signature
-            if identical_failure:
+            previous_validation_signature = validation_signature
+            if identical_failure or same_validation_state:
+                if identical_failure:
+                    stop_reason = "출력 SHA-256과 지적 사항이 동일"
+                else:
+                    stop_reason = "지적 사항과 컴포넌트/굵게 구조 지표가 연속으로 동일"
                 print(
-                    f"[번역 {route_name}] 이전 시도와 출력 SHA-256 및 지적 사항이 동일하여 "
-                    "같은 모델의 불필요한 재시도를 중단합니다."
+                    f"[번역 {route_name}] {stop_reason}하여 "
+                    "같은 모델의 추가 재시도를 중단합니다."
                 )
                 break
 
