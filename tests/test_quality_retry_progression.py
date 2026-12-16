@@ -8,6 +8,16 @@ from topics._common import _refine_with_retries
 
 
 class QuietCrewAndRetryProgressionTests(unittest.TestCase):
+    def test_deterministic_revision_prompt_requires_concrete_machine_check_repairs(self):
+        prompt = quality.build_revision_prompt(
+            initial_prompt="original instructions",
+            previous_draft="draft",
+            issues=["공식 예시 객체에 source_example=true가 없습니다."],
+            stage="deterministic",
+        )
+        self.assertIn("프로그램이 확인한 통과 조건", prompt)
+        self.assertIn("source_example: true", prompt)
+        self.assertIn("args/expected는 그대로 보존", prompt)
     def test_refine_loop_respects_crew_verbose_false_and_retries_changed_drafts(self):
         writer_outputs = iter([
             "draft version one",
