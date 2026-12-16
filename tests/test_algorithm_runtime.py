@@ -93,7 +93,10 @@ class AlgorithmRuntimeTests(unittest.TestCase):
 
         _, issues = parse_algorithm_test_manifest(raw, sections)
 
-        self.assertTrue(any("source_example=true" in issue for issue in issues))
+        source_example_issues = [issue for issue in issues if "source_example" in issue]
+        self.assertEqual(len(source_example_issues), 1)
+        self.assertIn("JSON Boolean", source_example_issues[0])
+        self.assertIn("args/expected", source_example_issues[0])
 
     def test_runs_class_method_against_exact_and_unordered_cases(self):
         source = (

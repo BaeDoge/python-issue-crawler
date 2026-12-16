@@ -79,6 +79,12 @@ SPEC = TopicSpec(
     category_prefix_en="[Coding Test]",
     section_names_en=("Problem", "Approach", "Solution", "Alternative Approaches", "Additional Notes"),
     code_required_sections=("풀이",),
+    revision_guidance=(
+        "ALGORITHM_TESTS 공식 예시 표식이 누락되었다는 기계적 지적이 있으면 본문 문장을 다시 쓰지 말고 숨김 JSON 명세만 정확히 수정할 것. "
+        "각 solutions 항목의 cases에서 원문 문제 지문의 입력과 기대 출력이 정확히 일치하는 기존 객체를 찾아 \"source_example\": true(Boolean, 따옴표 없는 true)를 추가할 것. "
+        "기존 args/expected를 변경하거나 공식 예시에 없는 사례를 공식 예시로 표시하지 말 것. "
+        "여러 풀이가 명세에 있으면 각 풀이별 공식 예시 표시를 확인하고 JSON 주석의 유효성을 다시 점검할 것."
+    ),
     extra_writer_rules=(
         "- 제목은 [코딩테스트]로 시작하되, '핵심 키워드' 같은 임시 표현을 쓰지 말고 실제 문제명 또는 핵심 알고리즘을 구체적으로 나타낼 것\n"
         "- 문제 지문에 포함된 모든 예시와 핵심 제약 조건을 원문과 대조하고, 예시 입력·출력을 임의로 바꾸지 말 것\n"
@@ -93,7 +99,7 @@ SPEC = TopicSpec(
         "- JSX 주석 내부 JSON 문자열에 `*/`가 그대로 들어가지 않도록 할 것(필요하면 JSON의 `\\/` 이스케이프를 사용할 것).\n"
         "- 숨겨진 테스트 명세 형식은 다음 JSON 구조를 정확히 지킬 것: {/* ALGORITHM_TESTS { \"solutions\": [ { \"section\": \"풀이\", \"block_index\": 0, \"entrypoint\": \"Solution.twoSum\", \"cases\": [ { \"args\": [[2,7,11,15],9], \"expected\": [0,1], \"comparison\": \"unordered_list\", \"source_example\": true }, { \"args\": [[3,2,4],6], \"expected\": [1,2], \"comparison\": \"unordered_list\" }, { \"args\": [[3,3],6], \"expected\": [0,1], \"comparison\": \"unordered_list\" } ] } ] } */}\n"
         "- solutions 배열의 각 항목은 section(풀이/다른 풀이 방법), block_index(해당 섹션의 Python 코드 블록 기준 0부터), entrypoint(함수명 또는 Solution.method명), cases를 포함할 것. 다른 풀이 방법에 Python 코드가 있으면 그 풀이도 별도 테스트할 것\n"
-        "- 각 풀이별 cases는 3~8개를 제공하고, 원문 지문의 공식 예시를 입력·기대 출력까지 그대로 옮긴 테스트 하나에 source_example: true를 붙일 것. 나머지는 빈 입력, 최소 크기, 중복, 음수, 경계값 등 해당 문제에 맞는 테스트로 구성할 것\n"
+        "- 각 풀이별 cases는 3~8개를 제공할 것. 원문 지문에 실제로 제시된 공식 예시의 args와 expected를 그대로 옮긴 기존 테스트 객체에 반드시 \"source_example\": true를 추가할 것. true는 문자열이 아닌 JSON Boolean이며 따옴표로 감싸지 않는다. 공식 예시를 새로 지어내거나 args/expected를 변형하지 말 것.\n"
         "- 테스트 args는 함수에 전달할 위치 인자 배열이며 kwargs는 선택적 객체다. 출력 순서가 무관한 배열만 comparison: \"unordered_list\"를 사용하고 그 외에는 exact 비교를 사용할 것. 입력을 제자리 수정하는 문제는 expected_args도 지정할 것\n"
         "- TreeNode 입력은 { \"__type__\": \"TreeNode\", \"level_order\": [1,2,3] }, ListNode 입력은 { \"__type__\": \"ListNode\", \"values\": [1,2,3] }로 표현할 것\n"
         "- entrypoint 예: 클래스 풀이 \"Solution.twoSum\", 독립 함수 풀이 \"two_sum\". 각 코드 블록은 필요한 import를 포함하고 독립 실행 가능해야 함\n"

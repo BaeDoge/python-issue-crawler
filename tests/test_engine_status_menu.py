@@ -6,6 +6,30 @@ import inquirer
 
 
 class EngineStatusMenuTests(unittest.TestCase):
+    def test_generation_summary_separates_review_failures_from_rights_holds(self):
+        items = [
+            {"ok": True, "generated": True, "review_passed": True,
+             "publish_attempted": True, "publish_ok": True},
+            {"ok": False, "generated": True, "review_passed": False,
+             "publish_attempted": False, "publish_ok": False},
+            {"ok": False, "generated": True, "review_passed": False,
+             "publish_attempted": False, "publish_ok": False},
+            {"ok": True, "generated": True, "review_passed": True,
+             "publish_attempted": True, "publish_ok": True},
+            {"ok": True, "generated": True, "review_passed": True,
+             "publish_attempted": True, "publish_ok": True},
+            {"ok": True, "generated": True, "review_passed": True,
+             "publish_attempted": True, "publish_ok": True},
+        ]
+        counts = engine._generation_summary_counts(items, publish=True)
+        self.assertEqual(counts["requested"], 6)
+        self.assertEqual(counts["generated"], 6)
+        self.assertEqual(counts["review_passed"], 4)
+        self.assertEqual(counts["review_failed"], 2)
+        self.assertEqual(counts["published"], 4)
+        self.assertEqual(counts["publication_incomplete"], 2)
+        self.assertEqual(counts["held"], 0)
+        self.assertEqual(counts["failed_or_incomplete"], 2)
     def test_task_oriented_top_level_menu_is_compact(self):
         with patch.object(inquirer, "list_input", side_effect=["종료"]) as choose:
             selected = engine._resolve_via_inquirer()

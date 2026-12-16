@@ -204,7 +204,10 @@ def parse_algorithm_test_manifest(
             )
             continue
         if not any(isinstance(case, dict) and case.get("source_example") is True for case in cases):
-            issues.append(f"{prefix}: 공식 문제 지문의 예시 테스트를 source_example=true로 최소 1개 포함할 것.")
+            issues.append(
+                f"{prefix}: cases에 공식 문제 지문의 입력·기대 출력과 정확히 일치하는 기존 예시 객체를 표시하세요. "
+                '해당 객체에 "source_example": true(JSON Boolean, 따옴표 없는 true)를 추가하고 args/expected는 변경하지 마세요.'
+            )
 
         valid_cases: list[dict[str, Any]] = []
         for case_index, case in enumerate(cases, 1):

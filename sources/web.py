@@ -127,7 +127,7 @@ def stackoverflow_common_errors(limit: int = 6) -> list:
     """채택 답변이 있는 'error' 질문 — 원인+해결이 둘 다 확보되는 소재."""
     url = (
         "https://api.stackexchange.com/2.3/search/advanced"
-        "?order=desc&sort=hot&q=error&accepted=True&answers=1&tagged=python&nottagged=" + urllib.parse.quote(TROUBLESHOOTING_EXCLUDED_TAGS) + "&min=10"
+        "?order=desc&sort=votes&q=error&accepted=True&answers=1&tagged=python&nottagged=" + urllib.parse.quote(TROUBLESHOOTING_EXCLUDED_TAGS) + "&min=10"
         f"&site=stackoverflow&pagesize={limit}&filter=withbody"
     )
     items = _stackexchange_get(url)

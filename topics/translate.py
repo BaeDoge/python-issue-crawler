@@ -34,6 +34,7 @@ _VERSION_ANCHOR_RE = re.compile(
 )
 _EXCEPTION_ANCHOR_RE = re.compile(r"\b[A-Z][A-Za-z0-9]*(?:Error|Exception|Warning)(?![A-Za-z0-9_])")
 _CLI_FLAG_ANCHOR_RE = re.compile(r"(?<!\w)--[A-Za-z][A-Za-z0-9-]*")
+_INLINE_IDENTIFIER_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_.]*(?![A-Za-z0-9_])")
 
 
 def extract_technical_anchors(text: str) -> set[str]:
@@ -41,11 +42,17 @@ def extract_technical_anchors(text: str) -> set[str]:
     value = text or ""
     fence_char = chr(96)
     inline_pattern = re.escape(fence_char) + r"([^" + fence_char + r"\n]{1,140})" + re.escape(fence_char)
-    anchors = {
-        match.group(1).strip()
-        for match in re.finditer(inline_pattern, value)
-        if match.group(1).strip()
-    }
+    anchors = set()
+    for match in re.finditer(inline_pattern, value):
+        literal = match.group(1).strip()
+        if not literal:
+            continue
+        if _HANGUL.search(literal):
+            # Inline pseudo-code may contain explanatory Korean labels. Translate
+            # those labels, but keep embedded ASCII identifiers unchanged.
+            anchors.update(token.group(0) for token in _INLINE_IDENTIFIER_RE.finditer(literal))
+        else:
+            anchors.add(literal)
     anchors.update(match.group(0) for match in _VERSION_ANCHOR_RE.finditer(value))
     anchors.update(match.group(0) for match in _EXCEPTION_ANCHOR_RE.finditer(value))
     anchors.update(match.group(0) for match in _CLI_FLAG_ANCHOR_RE.finditer(value))
@@ -71,7 +78,18 @@ _MDX_COMPONENT_RE = re.compile(r"</?([A-Z][A-Za-z0-9_.]*)\b")
 def extract_literal_anchors(text: str) -> set[str]:
     """Extract exact literals that translation must preserve, excluding fenced examples."""
     value = mask_fenced_code_blocks(text or "")
-    anchors = {f"inline:{match.group(1)}" for match in _INLINE_LITERAL_RE.finditer(value)}
+    anchors = set()
+    for match in _INLINE_LITERAL_RE.finditer(value):
+        literal = match.group(1)
+        if _HANGUL.search(literal):
+            # Korean explanatory tokens are language, not immutable code.
+            # Preserve any ASCII identifiers embedded in the same pseudo-code span.
+            anchors.update(
+                f"inline-id:{token.group(0)}"
+                for token in _INLINE_IDENTIFIER_RE.finditer(literal)
+            )
+        else:
+            anchors.add(f"inline:{literal}")
     for match in _LINK_DESTINATION_RE.finditer(value):
         target = match.group(1) or match.group(2)
         if target:
@@ -402,6 +420,7 @@ def _fixed_translation_prompt(spec, ko: dict) -> str:
         "Translate the following Korean developer note into natural English.\n\n"
         "Rules:\n"
         "- Keep executable code blocks exactly as is. In fenced 'flow' diagrams, translate visible labels but preserve line count and arrow connectors. Never change commands, error messages, filenames, or identifiers.\n"
+        "- In mixed inline pseudo-code, translate Korean explanatory labels naturally while preserving every embedded ASCII identifier and executable expression.\n"
         "- Preserve all custom MDX component tag names, opening/closing structure, nesting, and attribute names exactly as the Korean source. These components are required document structure, not optional decoration.\n"
         "- Preserve the source's component structure and counts. When the source contains Callout plus Steps, Compare, StatGrid, Terminal, FileTree, Timeline, or Checklist, keep the matching components in the English output. Never flatten them into plain paragraphs.\n"
         "- Preserve only the visual components that exist in the source. Keep their exact order, nesting, and counts; never add a new Callout, Steps, Compare, or other block just to change the style.\n"
