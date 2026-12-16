@@ -5,6 +5,8 @@ from unittest.mock import patch
 from topics.translate import (
     _fixed_translation_issues,
     _fixed_translation_prompt,
+    extract_technical_anchors,
+    missing_technical_anchors,
     extract_literal_anchors,
     translate_note,
     missing_literal_anchors,
@@ -41,6 +43,22 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             "Use " + tick + "referenceelement.get" + tick + ".",
         )
         self.assertIn("inline:referenceElement.get", missing)
+
+    def test_translates_korean_explanatory_labels_inside_inline_pseudocode(self):
+        korean = (
+            "상태는 `(현재 시간, 행 좌표, 열 좌표, 이동 횟수 홀짝성)`으로 정의하고 "
+            "`max(현재시간, moveTime[목적지])`를 계산합니다."
+        )
+        english = (
+            "The state is `(current time, row, column, and move-count parity)`; "
+            "calculate `max(currentTime, moveTime[destination])`."
+        )
+
+        self.assertEqual(missing_technical_anchors(korean, english), [])
+        self.assertEqual(missing_literal_anchors(korean, english), [])
+        self.assertIn("moveTime", extract_technical_anchors(korean))
+        self.assertIn("max", extract_technical_anchors(korean))
+        self.assertIn("inline-id:moveTime", extract_literal_anchors(korean))
 
     def test_accepts_preserved_literals(self):
         tick = chr(96)
