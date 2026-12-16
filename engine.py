@@ -619,6 +619,31 @@ def _prompt_generation_settings(default_count: int = 1, *, force_no_publish: boo
     return count, bool(target_names is None or target_names), target_names
 
 
+def _generation_summary_counts(summary: list[dict], *, publish: bool) -> dict[str, int]:
+    """Return distinct counts for review failures, rights holds, and incomplete publishes."""
+    return {
+        "requested": len(summary),
+        "succeeded": sum(1 for item in summary if item.get("ok")),
+        "generated": sum(1 for item in summary if item.get("generated")),
+        "review_passed": sum(1 for item in summary if item.get("review_passed")),
+        "review_failed": sum(
+            1 for item in summary
+            if item.get("generated") and not item.get("review_passed")
+        ),
+        "published": sum(
+            1 for item in summary
+            if item.get("publish_attempted") and item.get("publish_ok")
+        ),
+        "publication_incomplete": (
+            sum(1 for item in summary if not item.get("publish_ok")) if publish else 0
+        ),
+        "translation_failed": sum(1 for item in summary if item.get("english_translation_failed")),
+        # "held" is reserved for third-party permission/research holds.
+        "held": sum(1 for item in summary if item.get("held")),
+        "failed_or_incomplete": sum(1 for item in summary if not item.get("ok")),
+    }
+
+
 def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> None:
     """Execute one selected menu action; the caller controls the return to the menu."""
     if topic_key == "exit":
@@ -752,26 +777,31 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
         if args.stop_on_error and summary and not summary[-1]["ok"]:
             break
 
-    succeeded = sum(1 for item in summary if item["ok"])
-    generated_count = sum(1 for item in summary if item["generated"])
-    review_passed_count = sum(1 for item in summary if item["review_passed"])
-    publish_success_count = sum(1 for item in summary if item["publish_attempted"] and item["publish_ok"])
-    english_translation_failed_count = sum(1 for item in summary if item["english_translation_failed"])
-    held_count = sum(1 for item in summary if item["held"])
-    failed = len(summary) - succeeded
+    counts = _generation_summary_counts(summary, publish=publish)
+    succeeded = counts["succeeded"]
+    generated_count = counts["generated"]
+    review_passed_count = counts["review_passed"]
+    review_failed_count = counts["review_failed"]
+    publish_success_count = counts["published"]
+    publication_incomplete_count = counts["publication_incomplete"]
+    english_translation_failed_count = counts["translation_failed"]
+    held_count = counts["held"]
+    failed = counts["failed_or_incomplete"]
     print("\n" + "=" * 60)
     print(f"작업 성공(검수 통과 및 요청된 발행 단계 완료): {succeeded}/{len(summary)}")
     print(f"MDX 생성: {generated_count}/{len(summary)}")
     print(f"검수 통과: {review_passed_count}/{generated_count if generated_count else 0}")
+    print(f"검수 미통과: {review_failed_count}회")
     if publish:
         print(f"발행 단계 성공: {publish_success_count}회")
+        print(f"발행 미완료/차단: {publication_incomplete_count}회")
     if english_translation_failed_count:
         print(f"영문 번역 실패: {english_translation_failed_count}회")
-    print(f"검수/발행 보류: {held_count}회")
+    print(f"제3자 자료 확인 보류: {held_count}회")
     print(f"실패 또는 미통과: {failed}회")
     for item in summary:
         if item["held"]:
-            status = "초안 보류(제3자 자료 확인 필요)"
+            status = "제3자 자료 확인 보류"
         elif not item["generated"]:
             status = "생성 실패"
         elif not item["review_passed"]:
@@ -824,10 +854,12 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
         "publish_targets": target_names,
         "stop_on_error": bool(args.stop_on_error),
         "summary": {
-            "requested": len(summary),
+            "requested": counts["requested"],
             "generated": generated_count,
             "review_passed": review_passed_count,
+            "review_failed": review_failed_count,
             "published": publish_success_count,
+            "publication_incomplete": publication_incomplete_count,
             "translation_failed": english_translation_failed_count,
             "held": held_count,
             "failed_or_incomplete": failed,
