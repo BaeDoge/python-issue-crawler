@@ -21,29 +21,7 @@ Python Issue Crawler is a content pipeline for researching, drafting, validating
 
 ## Workflow
 
-~~~text
-Discover a topic
-      |
-      v
-Collect source material and evidence
-      |
-      v
-Draft the Korean article
-      |
-      v
-Review and deterministic validation
-      |
-      +---- revise and review again when needed
-      |
-      v
-Generate the English edition
-      |
-      v
-Render MDX and approved assets
-      |
-      v
-Publish to configured repositories
-~~~
+![Article generation and publishing workflow](docs/diagrams/article-publishing-pipeline.svg)
 
 ## Requirements
 
