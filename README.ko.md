@@ -23,29 +23,7 @@ Python Issue Crawler는 기술 콘텐츠를 조사하고, 초안을 작성하고
 
 ## 처리 흐름
 
-~~~text
-소재 탐색
-   |
-   v
-자료 수집 및 근거 정리
-   |
-   v
-한국어 원고 생성
-   |
-   v
-LLM 검수 및 결정론적 검사
-   |
-   +---- 필요 시 수정 후 재검수
-   |
-   v
-영문판 생성
-   |
-   v
-MDX 및 승인된 이미지 렌더링
-   |
-   v
-설정된 Git 저장소에 발행
-~~~
+![기술 콘텐츠 생성 및 발행 파이프라인](docs/diagrams/article-publishing-pipeline.svg)
 
 ## 요구 사항
 
