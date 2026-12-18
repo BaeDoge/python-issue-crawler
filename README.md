@@ -12,6 +12,9 @@ Python Issue Crawler is a content pipeline for researching, drafting, validating
 - Role-based LLM workflow for topic selection, writing, reviewing, translation, and optional repair through an OpenAI-compatible endpoint such as OmniRoute.
 - Shared evidence bundles so the writer and reviewer can evaluate the same collected source material.
 - Structural MDX validation, code-block checks, source tracking, and duplicate-topic detection.
+- Language-aware troubleshooting code checks, including technology-specific code, command, and configuration blocks.
+- Per-draft review and translation diagnostics, plus timestamped JSON reports for each generation batch.
+- Retry progression based on changed draft content and validation issues; repeated identical failures are stopped instead of retried indefinitely.
 - Runtime execution checks for algorithm solutions and consistency checks for troubleshooting reproductions and fixes.
 - Optional visual review for sourced images. Images are omitted when a configured vision model cannot approve them.
 - Korean and English MDX output with matching slugs.
@@ -207,10 +210,13 @@ The default schedule is 09:00 local machine time. Change it with SCHEDULE_TIME i
 - Troubleshooting checks compare the reported problem, reproduction, cause, and correction.
 - The writer and reviewer receive a shared evidence bundle with source metadata and content hashes.
 - English translation checks preserve technical identifiers, code, versions, exception names, and command-line options.
+- Translation integrity checks also preserve technical anchors and the original MDX component structure and emphasis, while allowing explanatory Korean labels in inline pseudocode where appropriate.
 - Optional image review requires a vision-capable model. If it is unavailable or the review is inconclusive, the article is produced without the image.
 - Paper reviews use OpenAlex metadata and abstracts, with additional content from accessible arXiv or publisher pages. Full PDF parsing is not part of the current pipeline.
 
 Automated checks reduce common formatting and consistency errors, but generated articles should still be reviewed before publication.
+
+Generation summaries keep separate counts for review failures, incomplete or blocked publication, translation failures, and third-party rights holds. Detailed diagnostics retain the review findings and translation route/model information so an unsuccessful run can be investigated without relying only on terminal output.
 
 ## Output and repository state
 
