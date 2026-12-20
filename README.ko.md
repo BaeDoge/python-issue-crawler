@@ -67,7 +67,7 @@ OMNIROUTE_API_KEY=발급받은_API_키
 
 Scout, Writer, Verifier, Translator, Repairer의 모델 ID를 각각 지정할 수 있습니다. 전체 설정은 .env.example을 참고하세요.
 
-기존 초안 관리 작업 단위는 `BACKLOG_MAX_PER_RUN`으로 조정합니다(기본 8편). `CREW_VERBOSE=false`는 긴 프롬프트와 중간 에이전트 출력을 숨기고 파이프라인 단계 메시지를 중심으로 표시합니다. 상세 로그가 필요할 때만 `true`로 변경하세요.
+기존 초안 관리 작업 단위는 `BACKLOG_MAX_PER_RUN`으로 조정합니다(기본 1편). `CREW_VERBOSE=false`는 긴 프롬프트와 중간 에이전트 출력을 숨기고 파이프라인 단계 메시지를 중심으로 표시합니다. 상세 로그가 필요할 때만 `true`로 변경하세요.
 
 ## 발행 대상 설정
 
