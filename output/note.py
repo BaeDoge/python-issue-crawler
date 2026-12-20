@@ -13,6 +13,7 @@ frontmatter(title/publishedAt/summary/tag) 형식을 그대로 따릅니다.
   저장 전에 항상 올바른 형태(앞뒤 빈 줄 + 줄바꿈)로 정규화합니다.
 """
 
+import hashlib
 import json
 import re
 import shutil
@@ -43,12 +44,81 @@ def _yaml_str(s: str) -> str:
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def _slugify(title: str, content_type: str) -> str:
-    plain = re.sub(r"^\[[^\]]+\]\s*", "", title)
-    ascii_part = re.sub(r"[^a-zA-Z0-9]+", "-", plain).strip("-").lower()
-    if len(ascii_part) >= 4:
-        return ascii_part[:60]
-    return f"{content_type}-{datetime.now():%Y%m%d-%H%M%S}"
+def _slugify(
+    title: str,
+    content_type: str,
+    sources: list[dict] | None = None,
+) -> str:
+    """Create a readable, stable slug from the title or its original source.
+
+    Korean titles often contain no ASCII characters. In that case, use the
+    original question/problem/repository title or a meaningful source URL path
+    instead of making the post URL look like a timestamped generated file.
+    """
+    def ascii_slug(value: str) -> str:
+        plain = re.sub(r"^\[[^\]]+\]\s*", "", str(value or ""))
+        slug = re.sub(r"[^a-zA-Z0-9]+", "-", plain).strip("-").lower()
+        return slug[:60] if len(slug) >= 4 else ""
+
+    candidates = [title]
+    candidates.extend(
+        str(source.get("title") or "")
+        for source in (sources or [])
+        if isinstance(source, dict)
+    )
+    for candidate in candidates:
+        slug = ascii_slug(candidate)
+        if slug:
+            return slug
+
+    ignored_segments = {
+        "description", "questions", "question", "posts", "issues",
+        "pull", "pulls", "releases", "blob", "tree", "view",
+        "article", "articles", "abs", "pdf", "html",
+    }
+    for source in (sources or []):
+        if not isinstance(source, dict):
+            continue
+        raw_url = str(source.get("url") or "").strip()
+        if not raw_url:
+            continue
+        try:
+            parsed = urlsplit(raw_url)
+        except ValueError:
+            continue
+        segments = [part for part in parsed.path.split("/") if part]
+        host = (parsed.hostname or "").casefold()
+
+        if "leetcode.com" in host and "problems" in segments:
+            index = segments.index("problems")
+            segments = segments[index + 1:index + 2]
+        elif "stackoverflow.com" in host and "questions" in segments:
+            index = segments.index("questions")
+            segments = segments[index + 2:index + 3]
+        elif "github.com" in host and len(segments) >= 2:
+            if "issues" in segments:
+                index = segments.index("issues")
+                segments = segments[index + 1:]
+            elif "pull" in segments:
+                index = segments.index("pull")
+                segments = segments[index + 1:]
+            else:
+                segments = segments[1:2]
+
+        for segment in reversed(segments):
+            if segment.isdigit() or segment.casefold() in ignored_segments:
+                continue
+            slug = ascii_slug(segment.replace("_", "-"))
+            if slug:
+                return slug
+
+    identity = "\n".join(
+        str(source.get("url") or source.get("title") or "")
+        for source in (sources or [])
+        if isinstance(source, dict)
+    ) or str(title or "")
+    digest = hashlib.sha1(identity.encode("utf-8")).hexdigest()[:8]
+    return f"{content_type}-{digest}"
 
 
 def _source_url_key(url: str | None) -> str:
@@ -115,11 +185,21 @@ def render_note(
     sources = list(sources or [])
     images = images or []
 
-    slug = _slugify(title, content_type)
+    slug = _slugify(title, content_type, sources)
     out_path = out_dir / f"{slug}.mdx"
     if out_path.exists():
-        slug = f"{slug}-{datetime.now():%H%M%S}"
+        identity = "\n".join(
+            str(source.get("url") or source.get("title") or "")
+            for source in sources
+        ) or str(title)
+        suffix = hashlib.sha1(identity.encode("utf-8")).hexdigest()[:6]
+        slug = f"{slug}-{suffix}"
         out_path = out_dir / f"{slug}.mdx"
+        if out_path.exists():
+            raise FileExistsError(
+                f"같은 소재로 만든 글 파일이 이미 있습니다: {out_path.name}. "
+                "기존 초안을 확인하거나 제목·출처를 검토한 뒤 다시 생성하세요."
+            )
 
     # Renderer에서도 승인 이력을 다시 확인합니다. 호출자가 검수 전 이미지를 넘겨도 발행되지 않습니다.
     image_files = []
