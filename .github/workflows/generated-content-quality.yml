@@ -52,6 +52,7 @@ jobs:
           uv run python tests/test_mdx_quality.py
           uv run python tests/test_article_quality.py
           uv run python tests/test_note_slug.py
+          uv run python tests/test_batch_defaults.py
           uv run python tests/test_rich_mdx.py
           uv run python tests/test_translation_anchor_quality.py
           uv run python tests/test_quality_retry_progression.py
