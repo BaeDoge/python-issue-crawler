@@ -17,11 +17,12 @@ os.environ["PYTHONIOENCODING"] = "utf-8"
 ROOT_DIR = Path(__file__).resolve().parent
 ENGINE_PATH = ROOT_DIR / "engine.py"
 
-DEFAULT_TROUBLESHOOTING_COUNT = 5
-DEFAULT_ALGORITHM_COUNT = 5
+# Keep a normal batch run small. Larger batches require explicit CLI arguments.
+DEFAULT_TROUBLESHOOTING_COUNT = 1
+DEFAULT_ALGORITHM_COUNT = 1
 DEFAULT_OPENSOURCE_COUNT = 0
 DEFAULT_PAPER_REVIEW_COUNT = 0
-DEFAULT_MAX_ATTEMPTS = 20
+DEFAULT_MAX_ATTEMPTS = 5
 
 EXCLUDED_DIRS = {
     ".git",
@@ -191,14 +192,14 @@ def main() -> int:
         "--troubleshooting",
         type=int,
         default=DEFAULT_TROUBLESHOOTING_COUNT,
-        help="생성할 트러블슈팅 글 개수 (기본값: 5)",
+        help="생성할 트러블슈팅 글 개수 (기본값: 1)",
     )
 
     parser.add_argument(
         "--algorithm",
         type=int,
         default=DEFAULT_ALGORITHM_COUNT,
-        help="생성할 알고리즘 글 개수 (기본값: 5)",
+        help="생성할 알고리즘 글 개수 (기본값: 1)",
     )
 
     parser.add_argument(
@@ -219,7 +220,7 @@ def main() -> int:
         "--max-attempts",
         type=int,
         default=DEFAULT_MAX_ATTEMPTS,
-        help="카테고리별 최대 엔진 실행 횟수 (기본값: 20)",
+        help="카테고리별 최대 엔진 실행 횟수 (기본값: 5)",
     )
 
     args = parser.parse_args()
