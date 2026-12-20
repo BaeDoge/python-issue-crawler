@@ -87,9 +87,9 @@ VERIFIER_MAX_TOKENS = max(1024, int(os.getenv("OMNIROUTE_VERIFIER_MAX_TOKENS", "
 QUALITY_ATTEMPTS = max(1, int(os.getenv("QUALITY_ATTEMPTS", "3")))
 # Maximum number of existing drafts handled by one translation/publication maintenance run.
 try:
-    BACKLOG_MAX_PER_RUN = max(1, int(os.getenv("BACKLOG_MAX_PER_RUN", "8")))
+    BACKLOG_MAX_PER_RUN = max(1, int(os.getenv("BACKLOG_MAX_PER_RUN", "1")))
 except ValueError:
-    BACKLOG_MAX_PER_RUN = 8
+    BACKLOG_MAX_PER_RUN = 1
 # Shared MDX components supported by both nextjs-tech-blog and nextjs-portpolio.
 # Figure/Media/ImageGrid remain excluded: images are inserted only after visual review.
 _SHARED_MDX_COMPONENTS = (
