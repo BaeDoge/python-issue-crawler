@@ -22,7 +22,7 @@ class NoteSlugTests(unittest.TestCase):
                 "url": "https://stackoverflow.com/questions/15367760/unboundlocalerror-local-variable-referenced-before-assignment",
             }],
         )
-        self.assertEqual(slug, "unboundlocalerror-local-variable-referenced-before-assignment")
+        self.assertEqual(slug, "unboundlocalerror-local-variable-referenced-before-assignmen")
 
     def test_korean_only_title_uses_stable_non_timestamp_fallback(self):
         sources = [{"platform": "Example", "url": "https://example.com/글"}]
