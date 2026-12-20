@@ -13,7 +13,7 @@ _TAG_RE = re.compile(r"</?([A-Za-z][A-Za-z0-9._:-]*)(?:\s+[^<>]*?)?\s*/?>")
 _SOURCE_LABEL_RE = re.compile(
     r"(?im)^\s*(?:\*\*|__)\s*(?:출처(?:\s*및\s*참고(?:\s*자료|\s*문헌))?|참고(?:\s*자료|문헌)|sources|references)\s*(?:\*\*|__)\s*:?\s*$"
 )
-_TASK_CHECKBOX_RE = re.compile(r"(?m)^\s{0,3}(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+")
+_TASK_CHECKBOX_RE = re.compile(r"(?m)^\s{0,3}(?:[-*+]|(?:\d+[.)]))\s+\[\s\]\s+")
 _STRAY_FRAGMENT_RE = re.compile(r"(?m)^\s*i\s*$")
 
 
