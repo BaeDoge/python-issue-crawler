@@ -201,7 +201,7 @@ Run the daily scheduler:
 uv run scheduler.py
 ~~~
 
-The default schedule is 09:00 local machine time. Change it with SCHEDULE_TIME in .env. The scheduler performs backlog maintenance before generating content for the registered topics.
+The default schedule is 09:00 local machine time. It creates one new article per day, rotating through troubleshooting, algorithm, open-source, and paper-review topics. Set SCHEDULE_TOPICS in .env to choose a smaller rotation list. The separate batch.py command defaults to one troubleshooting and one algorithm article per run; pass explicit counts when a larger local batch is needed. The scheduler performs backlog maintenance before generating that day's article.
 
 ## Quality and source handling
 
