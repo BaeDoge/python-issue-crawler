@@ -206,7 +206,7 @@ def _load_publish_targets() -> list[dict]:
 PUBLISH_TARGETS = _load_publish_targets()
 
 # true면 각 대상 레포에 commit 후 push. Vercel이 GitHub push를 감지해 배포합니다.
-AUTO_PUSH = os.getenv("AUTO_PUSH", "true").strip().lower() in ("1", "true", "yes")
+AUTO_PUSH = os.getenv("AUTO_PUSH", "false").strip().lower() in ("1", "true", "yes")
 
 # 다른 사람의 자료/이미지에 의존한 노트는 허가 전 자동 발행하지 않음
 HOLD_THIRD_PARTY = os.getenv("HOLD_THIRD_PARTY", "true").strip().lower() in ("1", "true", "yes")
