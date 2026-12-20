@@ -13,6 +13,8 @@ _TAG_RE = re.compile(r"</?([A-Za-z][A-Za-z0-9._:-]*)(?:\s+[^<>]*?)?\s*/?>")
 _SOURCE_LABEL_RE = re.compile(
     r"(?im)^\s*(?:\*\*|__)\s*(?:출처(?:\s*및\s*참고(?:\s*자료|\s*문헌))?|참고(?:\s*자료|문헌)|sources|references)\s*(?:\*\*|__)\s*:?\s*$"
 )
+_TASK_CHECKBOX_RE = re.compile(r"(?m)^\s{0,3}(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+")
+_STRAY_FRAGMENT_RE = re.compile(r"(?m)^\s*i\s*$")
 
 
 def _paragraph_key(value: str) -> str:
@@ -62,6 +64,25 @@ def validate_article_prose(sections: dict[str, str]) -> list[str]:
 
     for section, content in (sections or {}).items():
         prose = mask_fenced_code_blocks(content or "")
+        visible_prose = re.sub(r"\{/\*[\s\S]*?\*/\}", " ", prose)
+        visible_prose = re.sub(r"<!--.*?-->", " ", visible_prose, flags=re.DOTALL)
+        visible_prose = _INLINE_CODE_RE.sub(" ", visible_prose)
+
+        if _TASK_CHECKBOX_RE.search(visible_prose):
+            issues.append(
+                f"'{section}' 섹션에 미완성 Markdown 체크박스가 남아 있습니다. "
+                "체크리스트 컴포넌트로 의도해 작성하거나 일반 문장/목록으로 바꿀 것."
+            )
+        if _STRAY_FRAGMENT_RE.search(visible_prose):
+            issues.append(
+                f"'{section}' 섹션에 단독 문자 'i'가 있습니다. "
+                "번역·복사 과정에서 남은 불완전한 문장을 확인할 것."
+            )
+        if "\ufffd" in visible_prose:
+            issues.append(
+                f"'{section}' 섹션에 깨진 문자(�)가 있습니다. 원문 인코딩과 번역 결과를 확인할 것."
+            )
+
         if _SOURCE_LABEL_RE.search(prose):
             issues.append(
                 f"'{section}' 섹션 안에 별도 출처 목록 제목이 있습니다. "
