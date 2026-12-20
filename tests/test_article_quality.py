@@ -69,16 +69,18 @@ class ArticleProseQualityTests(unittest.TestCase):
 
     def test_ignores_checkbox_syntax_inside_code_and_mdx_comments(self):
         fence = chr(96) * 3
+        newline = chr(10)
         issues = validate_article_prose({
             "예시": (
-                fence + "markdown\\n- [ ] literal checklist\\n" + fence
-                + "\\n{/* - [ ] hidden metadata */}"
+                fence + "markdown" + newline + "- [ ] literal checklist" + newline + fence
+                + newline + "{/* - [ ] hidden metadata */}"
             )
         })
         self.assertEqual(issues, [])
 
     def test_rejects_stray_single_i_line(self):
-        issues = validate_article_prose({"설명": "문장입니다.\\n\\ni\\n\\n다음 설명입니다."})
+        newline = chr(10)
+        issues = validate_article_prose({"설명": "문장입니다." + newline + newline + "i" + newline + newline + "다음 설명입니다."})
         self.assertTrue(any("단독 문자" in issue for issue in issues))
 
     def test_rejects_replacement_character(self):
