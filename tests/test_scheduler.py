@@ -11,7 +11,7 @@ class SchedulerBacklogTests(unittest.TestCase):
             "troubleshooting": object(),
             "algorithm": object(),
             "opensource": object(),
-            "paper_review": object(),
+            "paper-review": object(),
         }
         with patch.object(scheduler, "TOPICS", topics), patch.dict(
             "os.environ", {"SCHEDULE_TOPICS": ""}
