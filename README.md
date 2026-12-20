@@ -65,7 +65,7 @@ OMNIROUTE_API_KEY=your_api_key
 
 Optional model IDs can be set separately for Scout, Writer, Verifier, Translator, and Repairer. See .env.example for the complete configuration.
 
-Set `BACKLOG_MAX_PER_RUN` to control how many existing drafts are translated or maintained in one run (default: 8). Set `CREW_VERBOSE=false` to hide long prompts and intermediate agent output while retaining pipeline-stage messages; use `true` for detailed debugging logs.
+Set `BACKLOG_MAX_PER_RUN` to control how many existing drafts are translated or maintained in one run (default: 1). Set `CREW_VERBOSE=false` to hide long prompts and intermediate agent output while retaining pipeline-stage messages; use `true` for detailed debugging logs.
 
 ## Configure publication targets
 
