@@ -1,7 +1,7 @@
 """
 스케줄러 — 매일 한 가지 주제를 골라 글 한 편만 생성·발행합니다.
 ========================================================================
-기본 주제는 troubleshooting → algorithm → opensource → paper_review 순으로
+기본 주제는 troubleshooting → algorithm → opensource → paper-review 순으로
 하루에 하나씩 돌아갑니다. 여러 주제를 매일 생성하지 않아 게시물이 한꺼번에
 쌓이는 일을 줄입니다.
 
