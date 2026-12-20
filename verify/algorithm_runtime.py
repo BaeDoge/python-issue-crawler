@@ -397,6 +397,12 @@ class GraphNode:
         self.neighbors = neighbors if neighbors is not None else []
 
 
+class NaryNode:
+    def __init__(self, val=None, children=None):
+        self.val = val
+        self.children = children if children is not None else []
+
+
 class TreeNodeReference:
     def __init__(self, path):
         self.path = path
@@ -412,6 +418,20 @@ def _build_graph(adjacency_list):
                 raise ValueError("GraphNode adjacency value is outside the node range")
             nodes[index].neighbors.append(nodes[neighbor_value])
     return nodes[1]
+
+
+def _build_nary_tree(value):
+    if value is None:
+        return None
+    if not isinstance(value, dict) or "val" not in value:
+        raise ValueError("NaryTreeNode requires a nested object with val and children")
+    children = value.get("children", [])
+    if not isinstance(children, list):
+        raise ValueError("NaryTreeNode children must be an array")
+    return NaryNode(
+        value["val"],
+        [_build_nary_tree(child) for child in children],
+    )
 
 
 def _build_tree(values):
@@ -452,6 +472,8 @@ def _decode(value):
             return dummy.next
         if kind == "GraphNode":
             return _build_graph(value.get("adjacency_list", []))
+        if kind == "NaryTreeNode":
+            return _build_nary_tree(value)
         if kind == "TreeNodeRef":
             return TreeNodeReference(value.get("path", ""))
         return {key: _decode(item) for key, item in value.items()}
@@ -568,6 +590,26 @@ def _find_tree_node_path(root, target):
     return None
 
 
+def _nary_values(root):
+    visited = set()
+
+    def visit(node):
+        if node is None:
+            return None
+        identity = id(node)
+        if identity in visited:
+            raise ValueError("cyclic NaryTreeNode output")
+        visited.add(identity)
+        if len(visited) > 5000:
+            raise ValueError("NaryTreeNode output is too large")
+        return {
+            "val": _normalize(node.val),
+            "children": [visit(child) for child in node.children],
+        }
+
+    return visit(root)
+
+
 def _normalize(value):
     if isinstance(value, TreeNode):
         return _tree_values(value)
@@ -575,6 +617,8 @@ def _normalize(value):
         return _list_values(value)
     if isinstance(value, GraphNode):
         return _graph_values(value)
+    if isinstance(value, NaryNode):
+        return _nary_values(value)
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     if isinstance(value, (list, tuple)):
@@ -601,18 +645,29 @@ def _equal(actual, expected, comparison):
     return _canonical(actual) == _canonical(expected)
 
 
+def _contains_nary_tree_node(value):
+    if isinstance(value, list):
+        return any(_contains_nary_tree_node(item) for item in value)
+    if isinstance(value, dict):
+        if value.get("__type__") == "NaryTreeNode":
+            return True
+        return any(_contains_nary_tree_node(item) for item in value.values())
+    return False
+
+
 def main():
     payload = json.loads(sys.stdin.read())
     source = payload["source"]
     entrypoint = payload["entrypoint"]
     cases = payload["cases"]
+    node_type = NaryNode if _contains_nary_tree_node(cases) else GraphNode
 
     namespace = {
         "__builtins__": _SAFE_BUILTINS,
         "__name__": "__algorithm_solution__",
         "TreeNode": TreeNode,
         "ListNode": ListNode,
-        "Node": GraphNode,
+        "Node": node_type,
     }
     with contextlib.redirect_stdout(io.StringIO()):
         exec(compile(source, "<algorithm-solution>", "exec"), namespace, namespace)

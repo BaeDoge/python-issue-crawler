@@ -170,6 +170,75 @@ class AlgorithmRuntimeTests(unittest.TestCase):
 
         self.assertEqual(validate_and_run_algorithm_tests(raw, sections), [])
 
+    def test_runs_nary_tree_node_inputs(self):
+        primary = (
+            "class Solution:\n"
+            "    def maxDepth(self, root: 'Node'):\n"
+            "        if root is None:\n"
+            "            return 0\n"
+            "        return 1 + max((self.maxDepth(child) for child in root.children), default=0)\n"
+        )
+        alternative = (
+            "from collections import deque\n"
+            "def maxDepth_bfs(root):\n"
+            "    if root is None:\n"
+            "        return 0\n"
+            "    queue = deque([root])\n"
+            "    depth = 0\n"
+            "    while queue:\n"
+            "        for _ in range(len(queue)):\n"
+            "            node = queue.popleft()\n"
+            "            queue.extend(node.children)\n"
+            "        depth += 1\n"
+            "    return depth\n"
+        )
+        official_tree = {
+            "__type__": "NaryTreeNode",
+            "val": 1,
+            "children": [
+                {"val": 3, "children": [{"val": 5, "children": []}, {"val": 6, "children": []}]},
+                {"val": 2, "children": []},
+                {"val": 4, "children": []},
+            ],
+        }
+        primary_cases = [
+            {"args": [official_tree], "expected": 3, "source_example": True},
+            {
+                "args": [{"__type__": "NaryTreeNode", "val": 1, "children": [{"val": 2, "children": []}]}],
+                "expected": 2,
+            },
+            {"args": [None], "expected": 0},
+        ]
+        alternative_cases = [
+            {"args": [official_tree], "expected": 3, "source_example": True},
+            {
+                "args": [{"__type__": "NaryTreeNode", "val": 1, "children": [{"val": 2, "children": []}]}],
+                "expected": 2,
+            },
+            {"args": [None], "expected": 0},
+        ]
+        manifest = {
+            "solutions": [
+                {"section": "풀이", "block_index": 0, "entrypoint": "Solution.maxDepth", "cases": primary_cases},
+                {"section": "다른 풀이 방법", "block_index": 0, "entrypoint": "maxDepth_bfs", "cases": alternative_cases},
+            ]
+        }
+        raw = (
+            "{/* ALGORITHM_TESTS\n"
+            + json.dumps(manifest, ensure_ascii=False)
+            + "\n*/}\n"
+            + "제목: [코딩테스트] N-ary tree depth\n"
+            + "요약: N-ary tree depth runtime tests\n"
+            + "## 풀이\n~~~python\n" + primary + "~~~\n"
+            + "## 다른 풀이 방법\n~~~python\n" + alternative + "~~~\n"
+        )
+        sections = {
+            "풀이": "~~~python\n" + primary + "~~~",
+            "다른 풀이 방법": "~~~python\n" + alternative + "~~~",
+        }
+
+        self.assertEqual(validate_and_run_algorithm_tests(raw, sections), [])
+
     def test_runs_clone_graph_with_graph_node_adapter(self):
         primary = (
             "from collections import deque\n"
