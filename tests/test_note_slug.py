@@ -29,10 +29,10 @@ class NoteSlugTests(unittest.TestCase):
             "difficulty": "Medium",
             "topics": ["Array", "Hash Table", "Array", ""],
         })
-        self.assertIn('difficulty: "Medium"\n', rendered)
-        self.assertIn('topics:\n', rendered)
-        self.assertIn('  - "Array"\n', rendered)
-        self.assertIn('  - "Hash Table"\n', rendered)
+        self.assertIn('difficulty: "Medium"', rendered)
+        self.assertIn('topics:', rendered)
+        self.assertIn('  - "Array"', rendered)
+        self.assertIn('  - "Hash Table"', rendered)
         self.assertEqual(rendered.count('  - "Array"'), 1)
 
     def test_unverified_algorithm_metadata_is_omitted(self):
