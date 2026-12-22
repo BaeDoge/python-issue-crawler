@@ -570,7 +570,7 @@ def refine_loop(
         critic_raw = str(_object_field(critic_task_output, "raw") or "")
         critic_call = _llm_call_metadata(
             critic_agent, critic_crew_output, critic_task_output,
-            critic_task.description, critic_elapsed
+            str(_object_field(critic_task, "description") or ""), critic_elapsed
         )
         verdict = extract_json(critic_raw)
 
