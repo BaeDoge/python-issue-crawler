@@ -24,6 +24,23 @@ class ReviewIssueProgressTests(unittest.TestCase):
 
 
 class ReviewFailureDiagnosisTests(unittest.TestCase):
+    def test_distinguishes_malformed_reviewer_verdict_from_system_error(self):
+        result = _diagnose_failure([{
+            "stage": "critic_format_error",
+            "issues": ["검수 응답을 JSON으로 파싱하지 못했습니다."],
+            "writer_call": {"model": "writer-model"},
+            "critic_call": {
+                "model": "reviewer-model",
+                "finish_reason": "stop",
+                "limitation_flags": [],
+            },
+        }])
+
+        self.assertEqual(result["classification"], "reviewer_response_format_error")
+        self.assertIsNone(result["system_error"])
+        self.assertEqual(result["reviewer_model"], "reviewer-model")
+
+
     def test_identifies_reviewer_output_token_limit(self):
         result = _diagnose_failure([{
             "stage": "critic",
