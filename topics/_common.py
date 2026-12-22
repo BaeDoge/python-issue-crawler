@@ -15,6 +15,7 @@
 import hashlib
 import json
 import re
+import time
 from difflib import SequenceMatcher
 from datetime import datetime
 from pathlib import Path
@@ -29,7 +30,7 @@ from config import (
     CLOUD_REPAIR_ENABLED, MDX_ALLOWED_COMPONENTS, CREW_VERBOSE,
 )
 from crew_builder import build_scout_agent, build_writer_agent, build_reviewer_agent, build_cloud_repair_agent
-from verify.quality import refine_loop, detect_foreign_language_mixing, build_revision_prompt, has_noop_loop_code
+from verify.quality import refine_loop, detect_foreign_language_mixing, build_revision_prompt, has_noop_loop_code, _issue_progress
 from verify.code_blocks import iter_fenced_code_blocks
 from verify.code_quality import validate_python_code_blocks, validate_code_languages
 from verify.troubleshooting_quality import (
@@ -197,6 +198,7 @@ def _writer_prompt(spec: TopicSpec, chosen_title: str, context_text: str) -> str
         "- 'AI가 실수할 수 있습니다', '참고하시기 바랍니다', '도움이 되셨길 바랍니다', '반드시 전문가와 상담하세요'처럼 주제와 무관한 면책·당부·상투적 마무리를 넣지 않는다.\n"
         "- 보안 위험, 지원 종료, 호환성 제약 등 독자의 기술적 판단에 필요한 경고는 삭제하지 말고, 적용 대상과 근거를 구체적으로 밝혀 짧게 설명한다.\n"
         "- 본문에서 글 작성 과정, 프롬프트, AI 사용 여부, 검수 시스템 자체를 설명하지 않는다. 그런 운영 정보는 사이트 소개에만 둔다.\n"
+        "- 모든 한국어 본문 서술은 정중한 '-습니다/-입니다' 문체로 통일한다. '-한다/-이다/-했다' 문장체나 반말을 쓰지 말고, 코드·로그·원문 인용은 원래 형식을 유지한다.\n"
     )
     if spec.flexible_sections:
         shared_rules += (
@@ -400,10 +402,13 @@ def _pick_candidate_with_context(
     chosen: dict,
     *,
     allow_fallback: bool = True,
+    return_attempts: bool = False,
 ):
     """Fetch context for a candidate; approved candidates never silently switch topics."""
     order = [chosen] + [c for c in candidates if c is not chosen] if allow_fallback else [chosen]
+    attempted = []
     for cand in order[:MAX_CONTEXT_ATTEMPTS]:
+        attempted.append(cand)
         ctx = spec.build_context(cand)
         has_context = bool(ctx.get("context_text"))
         has_source_evidence = (
@@ -411,13 +416,13 @@ def _pick_candidate_with_context(
             or int(ctx.get("analysis_source_count", 0)) >= 1
         )
         if has_context and has_source_evidence:
-            return cand, ctx
+            return (cand, ctx, attempted) if return_attempts else (cand, ctx)
         if has_context and spec.long_form_guidance and not has_source_evidence:
             reason = "실제 파일 원문을 가져오지 못함"
         else:
             reason = "상세 자료를 가져오지 못함"
         print(f"[{spec.key}] '{cand['title'][:50]}' {reason}. 다음 후보로 넘어갑니다.")
-    return None, None
+    return (None, None, attempted) if return_attempts else (None, None)
 
 
 def _normalize_issue(issue: str) -> str:
@@ -483,7 +488,7 @@ def _refine_with_retries(*, writer_agent, critic_agent, initial_prompt: str,
     같은 지적만 반복된다는 이유로 중단하지 않는다. 초안 내용과 지적이 모두 동일할 때만 중단한다.
     """
     configured_attempts = max(1, QUALITY_ATTEMPTS)
-    attempts = min(configured_attempts, 3) if stop_on_repeated_issues else configured_attempts
+    attempts = min(configured_attempts, 3)
     best_result = None
     best_score = 10_000
     best_attempt = 1
@@ -512,12 +517,13 @@ def _refine_with_retries(*, writer_agent, critic_agent, initial_prompt: str,
         total_rounds += int(current.get("rounds", 0))
         all_history.extend({"attempt": attempt, **entry} for entry in current.get("history", []))
 
-        if current.get("review_error"):
+        if current.get("review_error") or current.get("system_error"):
             review_error_seen = True
             if best_result is None:
                 best_result = current
                 best_attempt = attempt
-            print(f"{log_prefix}검수기 응답 형식 오류로 새 글 생성을 중단합니다. 기존 최선 초안을 보존합니다.")
+            error_kind = "검수 실행기/시스템 오류" if current.get("system_error") else "검수기 응답 형식 오류"
+            print(f"{log_prefix}{error_kind}로 LLM 재작성을 중단합니다. 원인 진단과 초안을 보존합니다.")
             break
 
         score = _quality_score(current)
@@ -533,26 +539,90 @@ def _refine_with_retries(*, writer_agent, critic_agent, initial_prompt: str,
         issues = _quality_issues(current)
         current_raw = str(current.get("raw", ""))
         current_sha256 = hashlib.sha256(current_raw.encode("utf-8")).hexdigest()
+        progress = (
+            _issue_progress(previous_attempt_failure.get("issues", []), issues)
+            if previous_attempt_failure else None
+        )
+        if progress:
+            print(
+                f"{log_prefix}시도 간 수정 효과: 해결 {len(progress['resolved'])}건 / "
+                f"유지 {len(progress['persistent'])}건 / 신규 {len(progress['introduced'])}건"
+            )
+        no_progress = bool(
+            previous_attempt_failure
+            and progress
+            and not progress["resolved"]
+            and progress["persistent"]
+        )
         repeated_same_failure = bool(
             previous_attempt_failure
             and previous_attempt_failure.get("raw_sha256") == current_sha256
             and _similar_issue_sets(previous_attempt_failure.get("issues", []), issues)
         )
-        if stop_on_repeated_issues and repeated_same_failure:
+        if stop_on_repeated_issues and (repeated_same_failure or no_progress):
             print(
-                f"{log_prefix}직전 시도와 초안 내용 및 검수 지적이 동일하여 "
-                "추가 재시도를 중단합니다. 최선의 결과물을 보존합니다."
+                f"{log_prefix}이전 시도의 검수 지적이 개선되지 않아 재시도를 중단합니다. "
+                "초안 변경 여부와 모델 응답 한도를 진단합니다."
             )
+            last_history = (current.get("history") or [{}])[-1]
+            writer_call = last_history.get("writer_call") or {}
+            reviewer_call = last_history.get("critic_call") or {}
+            limitation_flags = writer_call.get("limitation_flags") or []
+            reviewer_flags = reviewer_call.get("limitation_flags") or []
+            if "output_limit_reached" in limitation_flags:
+                failure_class = "model_output_truncated"
+                failure_explanation = "Writer 응답이 출력 토큰 한도에 도달한 흔적이 있어 검수 지적 반영이 끝나지 않았을 수 있습니다."
+            elif "output_limit_reached" in reviewer_flags:
+                failure_class = "reviewer_output_truncated"
+                failure_explanation = "Reviewer 응답이 출력 토큰 한도에 도달한 흔적이 있어 검수 판정 또는 지적이 잘렸을 수 있습니다."
+            elif "output_limit_near" in limitation_flags or "output_limit_near" in reviewer_flags:
+                failure_class = "possible_model_output_truncation"
+                failure_explanation = "Writer 또는 Reviewer의 출력 토큰 사용량이 설정 한도에 근접했습니다. 각 모델의 종료 사유를 확인해야 합니다."
+            elif "large_prompt_possible_context_pressure" in limitation_flags or "large_prompt_possible_context_pressure" in reviewer_flags:
+                failure_class = "possible_prompt_context_pressure"
+                failure_explanation = "Writer 또는 Reviewer 프롬프트가 커져 컨텍스트 압박 가능성이 있습니다. 실제 잘림 여부는 provider 메타데이터가 필요합니다."
+            elif repeated_same_failure:
+                failure_class = "model_repeated_output"
+                failure_explanation = "새 수정 지시 이후에도 모델 출력과 검수 지적이 동일해 추가 재시도를 중단했습니다."
+            else:
+                failure_class = "repair_feedback_not_applied"
+                failure_explanation = "초안은 변경됐지만 이전 검수 지적이 해결되지 않았습니다. 모델 수정 지시 이행 여부와 검증 기준을 확인해야 합니다."
+            current["failure_analysis"] = {
+                "classification": failure_class,
+                "explanation": failure_explanation,
+                "no_progress_detected": True,
+                "previous_issues": list(previous_attempt_failure.get("issues", [])),
+                "current_issues": list(issues),
+                "writer_model": writer_call.get("model"),
+                "prompt_chars": writer_call.get("prompt_chars"),
+                "prompt_words": writer_call.get("prompt_words"),
+                "prompt_sha256": writer_call.get("prompt_sha256"),
+                "writer_elapsed_seconds": writer_call.get("elapsed_seconds"),
+                "writer_token_usage": writer_call.get("token_usage"),
+                "writer_finish_reason": writer_call.get("finish_reason"),
+                "configured_max_tokens": writer_call.get("configured_max_tokens"),
+                "limitation_flags": limitation_flags,
+                "reviewer_model": reviewer_call.get("model"),
+                "reviewer_prompt_chars": reviewer_call.get("prompt_chars"),
+                "reviewer_prompt_words": reviewer_call.get("prompt_words"),
+                "reviewer_prompt_sha256": reviewer_call.get("prompt_sha256"),
+                "reviewer_elapsed_seconds": reviewer_call.get("elapsed_seconds"),
+                "reviewer_token_usage": reviewer_call.get("token_usage"),
+                "reviewer_finish_reason": reviewer_call.get("finish_reason"),
+                "reviewer_configured_max_tokens": reviewer_call.get("configured_max_tokens"),
+                "reviewer_limitation_flags": reviewer_flags,
+                "provider_metadata_available": bool(
+                    writer_call.get("token_usage")
+                    or writer_call.get("finish_reason") not in (None, "not_exposed_by_provider")
+                    or reviewer_call.get("token_usage")
+                    or reviewer_call.get("finish_reason") not in (None, "not_exposed_by_provider")
+                ),
+            }
+            # The previous attempt is not the best result once this later draft
+            # provides equally good feedback progress but carries the final diagnosis.
+            best_result = current
+            best_attempt = attempt
             break
-        if (
-            stop_on_repeated_issues
-            and previous_attempt_failure
-            and _similar_issue_sets(previous_attempt_failure.get("issues", []), issues)
-        ):
-            print(
-                f"{log_prefix}검수 지적은 비슷하지만 초안 내용이 변경되어 "
-                "추가 개선을 위해 재시도를 계속합니다."
-            )
         previous_attempt_failure = {
             "raw_sha256": current_sha256,
             "issues": list(issues),
@@ -570,17 +640,38 @@ def _refine_with_retries(*, writer_agent, critic_agent, initial_prompt: str,
         f"{log_prefix}품질 검수 {completed_attempts}회 시도, 총 {total_rounds}라운드 후에도 미통과. "
         f"{best_attempt}번째 시도의 결과물을 보존합니다."
     )
+    failure_analysis = best_result.get("failure_analysis") or {
+        "classification": "review_issues_unresolved",
+        "explanation": "최선의 초안이 검수 기준을 통과하지 못했습니다. 라운드별 모델/프롬프트/토큰 진단을 확인하세요.",
+        "no_progress_detected": bool(previous_attempt_failure),
+    }
     return {**best_result, "passed": False, "rounds": total_rounds,
             "attempts": completed_attempts, "best_attempt": best_attempt, "history": all_history,
-            "review_error": review_error_seen or bool(best_result.get("review_error"))}
+            "review_error": review_error_seen or bool(best_result.get("review_error")),
+            "failure_analysis": failure_analysis}
 
-def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dict:
-    # A manually approved candidate is authoritative: do not call discovery or Scout again.
-    discovered_candidates = [selected_candidate] if selected_candidate is not None else spec.gather_candidates()
+def run_topic(
+    spec: TopicSpec,
+    *,
+    selected_candidate: dict | None = None,
+    candidate_pool: list | None = None,
+) -> dict:
+    """Generate one article, optionally consuming a reusable per-run candidate pool."""
+    pipeline_started = time.perf_counter()
+    discovery_started = time.perf_counter()
+    if selected_candidate is not None:
+        discovered_candidates = [selected_candidate]
+    elif candidate_pool is not None:
+        discovered_candidates = candidate_pool
+    else:
+        discovered_candidates = spec.gather_candidates()
+    discovery_seconds = time.perf_counter() - discovery_started
     existing_topics = history.known_topics(spec.key)
     candidates, duplicate_skips = history.filter_candidates(
         spec.key, discovered_candidates, existing_records=existing_topics
     )
+    if candidate_pool is not None:
+        candidate_pool[:] = candidates
     if duplicate_skips:
         print(
             f"[{spec.key}] 중복 후보 {len(duplicate_skips)}개를 제외했습니다. "
@@ -596,12 +687,15 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
         return {"ok": False, "reason": "selected_candidate_no_longer_eligible", "duplicate_skips": len(duplicate_skips)}
     if not candidates:
         # Candidate discovery is paginated; an empty current window is not global exhaustion.
+        if candidate_pool is not None:
+            candidate_pool.clear()
         print(
-            f"⚠️ [{spec.label}] 이번 검색 구간에서 신규 후보를 찾지 못했습니다. "
-            "다음 실행에서는 다른 검색 페이지와 정렬 기준을 탐색합니다."
+            f"⚠️ [{spec.label}] 이번 후보 묶음에서 신규 주제를 찾지 못했습니다. "
+            "다음 편을 시작할 때 다른 검색 페이지와 정렬 기준으로 후보를 다시 수집합니다."
         )
         return {"ok": False, "reason": "no_candidates", "duplicate_skips": len(duplicate_skips)}
 
+    selection_started = time.perf_counter()
     if selected_candidate is not None:
         chosen = candidates[0]
         print(f"[{spec.label}] 사용자가 승인한 후보를 그대로 사용합니다: {chosen.get('title', '')}")
@@ -662,16 +756,30 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
             # that filtered candidate pool if the Scout response format is malformed.
             chosen = candidates[0]
 
-    chosen, ctx = _pick_candidate_with_context(
+    selection_seconds = time.perf_counter() - selection_started
+    context_started = time.perf_counter()
+    chosen, ctx, context_attempts = _pick_candidate_with_context(
         spec,
         candidates,
         chosen,
         allow_fallback=selected_candidate is None,
+        return_attempts=True,
     )
+    context_seconds = time.perf_counter() - context_started
+    if candidate_pool is not None and context_attempts:
+        attempted_links = {item.get("link") for item in context_attempts}
+        attempted_ids = {id(item) for item in context_attempts}
+        candidate_pool[:] = [
+            item for item in candidate_pool
+            if id(item) not in attempted_ids and item.get("link") not in attempted_links
+        ]
     if not chosen:
-        print(f"⚠️ [{spec.label}] 어떤 후보도 상세 자료를 가져오지 못했습니다. 소스 접속/스크래핑 설정을 확인해주세요.")
+        print(f"⚠️ [{spec.label}] {len(context_attempts)}개 후보에서 상세 자료를 확보하지 못했습니다. 후보를 소진 처리하고 다음 검색 구간을 사용합니다.")
         return {"ok": False, "reason": "no_context"}
-
+    print(
+        f"[{spec.key}] 단계 시간: 후보 필터 {discovery_seconds:.1f}초 / "
+        f"주제 선정 {selection_seconds:.1f}초 / 원문 수집 {context_seconds:.1f}초"
+    )
     history.mark_attempted(spec.key, chosen.get("link"), chosen["title"], status="drafting")
     bundle_context = dict(ctx)
     if not bundle_context.get("sources") and bundle_context.get("source_url"):
@@ -713,6 +821,7 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
     prompt = _writer_prompt(spec, chosen["title"], shared_evidence_text)
     expected = "'제목:'/'요약:' 줄 + '## 섹션명' 헤더로 구성된 마크다운 노트"
 
+    quality_started = time.perf_counter()
     result = _refine_with_retries(
         writer_agent=writer,
         critic_agent=reviewer,
@@ -727,13 +836,20 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
         ),
         max_rounds=spec.max_rounds,
         log_prefix=f"[{spec.key}] ",
-        stop_on_repeated_issues=bool(spec.long_form_guidance) or spec.key == "troubleshooting",
+        stop_on_repeated_issues=True,
         review_context=shared_evidence_text,
         revision_guidance=spec.revision_guidance,
     )
+    quality_seconds = time.perf_counter() - quality_started
 
-    # Optional one-shot external repair. Only failed troubleshooting drafts reach this path.
-    if not result["passed"] and spec.key == "troubleshooting" and CLOUD_REPAIR_ENABLED:
+    # External repair is useful for model-quality failures, not for a broken local validator/review pipeline.
+    if (
+        not result["passed"]
+        and not result.get("review_error")
+        and not result.get("system_error")
+        and spec.key == "troubleshooting"
+        and CLOUD_REPAIR_ENABLED
+    ):
         issues = _quality_issues(result)
         if issues:
             print(f"[{spec.key}] 로컬 재작성 후 미통과 — 외부 모델 최종 교정을 1회 시도합니다.")
@@ -837,12 +953,26 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
             "cloud_repair_passed": result.get("cloud_repair_passed"),
             "cloud_repair_issues": result.get("cloud_repair_issues", []),
             "cloud_repair_error": result.get("cloud_repair_error"),
+            "failure_analysis": result.get("failure_analysis", {}),
             "history": result.get("history", []),
             "final_raw": str(result.get("raw", ""))[:12000],
         }, ensure_ascii=False, indent=2), encoding="utf-8")
         result["review_diagnostic_path"] = str(log_path)
         result["final_issues"] = review_issues
         print(f"[{spec.key}] 품질 검수에 실패했습니다.")
+        if result.get("failure_analysis"):
+            diagnosis = result["failure_analysis"]
+            print(
+                f"[검수 한계 진단] {diagnosis.get('classification')}: "
+                f"{diagnosis.get('explanation')}"
+            )
+            if diagnosis.get("writer_model"):
+                print(
+                    f"[검수 한계 진단] writer={diagnosis.get('writer_model')} / "
+                    f"prompt={diagnosis.get('prompt_chars')}자 / "
+                    f"finish={diagnosis.get('writer_finish_reason')} / "
+                    f"tokens={diagnosis.get('writer_token_usage') or '미제공'}"
+                )
         if review_issues:
             print("[최종 지적 — 최선의 초안 기준]")
             for issue_index, issue in enumerate(review_issues, 1):
@@ -857,6 +987,7 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
     refine_meta = {
         "review_passed": result["passed"],
         "review_issues": list(result.get("final_issues") or []),
+        "review_failure_analysis": result.get("failure_analysis", {}),
         "review_diagnostic_path": result.get("review_diagnostic_path"),
         "cloud_repair_attempted": bool(result.get("cloud_repair_attempted", False)),
         "cloud_repair_passed": result.get("cloud_repair_passed"),
@@ -910,6 +1041,7 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
     english_targets = [target for target in PUBLISH_TARGETS if target.get("en_posts_dir")]
     wants_english = bool(english_targets)
 
+    translation_started = time.perf_counter()
     if wants_english and result["passed"]:
         if not spec.category_prefix_en:
             print(f"[{spec.key}] 영문 발행 대상이 있지만 category_prefix_en 설정이 없어 번역할 수 없습니다.")
@@ -951,6 +1083,7 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
             "영문 발행 대상은 발행 단계에서 자동으로 보류됩니다."
         )
 
+    translation_seconds = time.perf_counter() - translation_started
     if wants_english:
         meta_path = Path(rendered["meta_path"])
         if en_path:
@@ -1016,6 +1149,11 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
 
     history.update_attempt_status(spec.key, chosen.get("link"), chosen["title"], status)
     print(f"시도 이력: {status}")
+    print(
+        f"[{spec.key}] 단계 시간 요약: 후보/선정 {discovery_seconds + selection_seconds:.1f}초, "
+        f"원문 수집 {context_seconds:.1f}초, 작성·검수 {quality_seconds:.1f}초, "
+        f"번역 {translation_seconds:.1f}초, 내부 처리 합계 {time.perf_counter() - pipeline_started:.1f}초"
+    )
 
     print(f"\n저장됨: {rendered['path']}")
     if result.get("attempts", 1) > 1:

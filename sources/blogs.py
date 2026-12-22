@@ -19,6 +19,8 @@
 
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 import unicodedata
 import urllib.parse
 
@@ -248,28 +250,53 @@ def blog_references(
     relevance_context: str = "",
     topic_title: str = "",
 ) -> list:
-    """Search, fetch and keep only pages relevant to the original issue and accepted answer."""
+    """Search a small result set and fetch pages concurrently without changing result order."""
+    started = time.perf_counter()
     articles = []
-    hits = search_blog_posts(query, limit=max_articles * 4)
+    hits = search_blog_posts(query, limit=max_articles * 3)
+    search_seconds = time.perf_counter() - started
     rejected = 0
-    for hit in hits:
-        art = fetch_blog_article(hit["url"])
-        if not art:
-            continue
-        if not art["title"]:
-            art["title"] = hit["title"]
-        if not is_relevant_blog_article(
-            query=query,
-            relevance_context=relevance_context,
-            topic_title=topic_title,
-            title=art["title"],
-            text=art["text"],
-        ):
-            rejected += 1
-            print(f"[한국어 블로그 제외] 주제/오류 불일치: {art['title'][:100]} ({art['url']})")
-            continue
-        articles.append(art)
-        if len(articles) >= max_articles:
-            break
-    print(f"[한국어 블로그] 관련 자료 {len(articles)}건 채택, 관련성 부족 {rejected}건 제외")
+    unavailable = 0
+
+    def _fetch(hit: dict) -> dict | None:
+        try:
+            return fetch_blog_article(hit["url"])
+        except Exception:
+            return None
+
+    fetch_started = time.perf_counter()
+    workers = min(4, len(hits)) if hits else 1
+    # Fetch in small ordered batches: stop as soon as enough relevant references
+    # are found, instead of downloading every search hit up front.
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="blog-reference") as executor:
+        for start in range(0, len(hits), workers):
+            batch = hits[start:start + workers]
+            fetched = list(executor.map(_fetch, batch))
+            for hit, art in zip(batch, fetched):
+                if not art:
+                    unavailable += 1
+                    continue
+                if not art["title"]:
+                    art["title"] = hit["title"]
+                if not is_relevant_blog_article(
+                    query=query,
+                    relevance_context=relevance_context,
+                    topic_title=topic_title,
+                    title=art["title"],
+                    text=art["text"],
+                ):
+                    rejected += 1
+                    print(f"[한국어 블로그 제외] 주제/오류 불일치: {art['title'][:100]} ({art['url']})")
+                    continue
+                articles.append(art)
+                if len(articles) >= max_articles:
+                    break
+            if len(articles) >= max_articles:
+                break
+    fetch_seconds = time.perf_counter() - fetch_started
+    print(
+        f"[한국어 블로그] 검색 {len(hits)}건 / 본문 확보 {len(hits) - unavailable}건 / "
+        f"채택 {len(articles)}건 / 관련성 제외 {rejected}건 / 수집 실패 {unavailable}건 "
+        f"(검색 {search_seconds:.1f}초, 병렬 본문 수집 {fetch_seconds:.1f}초)"
+    )
     return articles

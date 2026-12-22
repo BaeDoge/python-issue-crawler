@@ -1,6 +1,67 @@
 import unittest
 
-from verify.quality import detect_foreign_language_mixing, extract_json, has_noop_loop_code
+from verify.quality import detect_foreign_language_mixing, extract_json, has_noop_loop_code, _issue_progress, _diagnose_failure
+
+
+class ReviewIssueProgressTests(unittest.TestCase):
+    def test_tracks_resolved_persistent_and_new_feedback_independently_of_wording(self):
+        progress = _issue_progress(
+            [
+                "현상 섹션에 재현 코드가 없습니다.",
+                "원인 설명에 공식 문서 근거가 없습니다.",
+                "공간 복잡도 설명이 잘못되었습니다.",
+            ],
+            [
+                "원인 설명에 공식 문서 근거가 부족합니다.",
+                "공간 복잡도 설명이 잘못되었습니다.",
+                "핵심 근거 링크가 빠졌습니다.",
+            ],
+        )
+
+        self.assertEqual(len(progress["resolved"]), 1)
+        self.assertEqual(len(progress["persistent"]), 1)
+        self.assertEqual(len(progress["introduced"]), 1)
+
+
+class ReviewFailureDiagnosisTests(unittest.TestCase):
+    def test_distinguishes_malformed_reviewer_verdict_from_system_error(self):
+        result = _diagnose_failure([{
+            "stage": "critic_format_error",
+            "issues": ["검수 응답을 JSON으로 파싱하지 못했습니다."],
+            "writer_call": {"model": "writer-model"},
+            "critic_call": {
+                "model": "reviewer-model",
+                "finish_reason": "stop",
+                "limitation_flags": [],
+            },
+        }])
+
+        self.assertEqual(result["classification"], "reviewer_response_format_error")
+        self.assertIsNone(result["system_error"])
+        self.assertEqual(result["reviewer_model"], "reviewer-model")
+
+
+    def test_identifies_reviewer_output_token_limit(self):
+        result = _diagnose_failure([{
+            "stage": "critic",
+            "issues": ["검수 응답이 잘렸습니다."],
+            "writer_call": {
+                "model": "writer-model",
+                "prompt_chars": 1200,
+                "finish_reason": "stop",
+            },
+            "critic_call": {
+                "model": "reviewer-model",
+                "prompt_chars": 4200,
+                "finish_reason": "length",
+                "limitation_flags": ["output_limit_reached"],
+            },
+        }])
+
+        self.assertEqual(result["classification"], "reviewer_output_truncated")
+        self.assertEqual(result["reviewer_model"], "reviewer-model")
+        self.assertEqual(result["reviewer_finish_reason"], "length")
+        self.assertEqual(result["reviewer_limitation_flags"], ["output_limit_reached"])
 
 
 class NoopLoopCodeTests(unittest.TestCase):

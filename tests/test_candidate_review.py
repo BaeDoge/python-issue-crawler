@@ -85,7 +85,7 @@ class CandidateReviewTests(unittest.TestCase):
         with patch.object(_common.history, "known_topics", return_value=[]), patch.object(
             _common.history, "filter_candidates", return_value=([candidate], [])
         ), patch.object(_common, "build_scout_agent") as scout, patch.object(
-            _common, "_pick_candidate_with_context", return_value=(None, {})
+            _common, "_pick_candidate_with_context", return_value=(None, {}, [candidate])
         ) as pick_context, patch.object(_common.history, "mark_attempted") as mark_attempted:
             result = _common.run_topic(spec, selected_candidate=candidate)
 

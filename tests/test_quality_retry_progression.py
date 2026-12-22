@@ -67,7 +67,7 @@ class QuietCrewAndRetryProgressionTests(unittest.TestCase):
         self.assertEqual(crew_verbose_values, [False] * 6)
         self.assertEqual(result["final_issues"], ["같은 핵심 검수 지적"])
 
-    def test_quality_attempts_uses_three_attempts_when_drafts_change(self):
+    def test_quality_attempts_stop_when_feedback_does_not_improve(self):
         calls = []
 
         def fake_refine_loop(**kwargs):
@@ -100,10 +100,60 @@ class QuietCrewAndRetryProgressionTests(unittest.TestCase):
                 stop_on_repeated_issues=True,
             )
 
-        self.assertEqual(calls, [1, 2, 3])
-        self.assertEqual(result["attempts"], 3)
-        self.assertEqual(result["best_attempt"], 3)
+        # A changed draft is not sufficient evidence of progress: the review
+        # issue itself must be resolved before another full quality cycle begins.
+        self.assertEqual(calls, [1, 2])
+        self.assertEqual(result["attempts"], 2)
+        self.assertEqual(result["best_attempt"], 2)
         self.assertEqual(result["final_issues"], ["same issue"])
+        self.assertEqual(
+            result["failure_analysis"]["classification"],
+            "repair_feedback_not_applied",
+        )
+
+    def test_system_validation_exception_stops_without_rewriting(self):
+        writer_calls = []
+
+        class FakeTask:
+            def __init__(self, *, description, expected_output, agent):
+                self.agent = agent
+                self.output = None
+
+        class FakeCrew:
+            def __init__(self, *, agents, tasks, process, verbose):
+                self.agent = agents[0]
+                self.task = tasks[0]
+
+            def kickoff(self):
+                if self.agent == "writer":
+                    writer_calls.append(1)
+                    self.task.output = SimpleNamespace(raw="valid draft")
+                else:
+                    self.task.output = SimpleNamespace(
+                        raw=json.dumps({"passed": True, "issues": []})
+                    )
+
+        def broken_check(_raw):
+            raise UnicodeEncodeError("utf-8", "\ud800", 0, 1, "surrogates not allowed")
+
+        with patch.object(quality, "Task", FakeTask), patch.object(quality, "Crew", FakeCrew):
+            result = quality.refine_loop(
+                writer_agent="writer",
+                critic_agent="critic",
+                initial_prompt="write",
+                critique_instructions="review",
+                expected_output="markdown",
+                deterministic_check_fn=broken_check,
+                max_rounds=5,
+                stop_on_repeated_issues=True,
+            )
+
+        self.assertEqual(writer_calls, [1])
+        self.assertTrue(result["system_error"])
+        self.assertEqual(
+            result["failure_analysis"]["classification"],
+            "pipeline_or_validation_system_error",
+        )
 
     def test_quality_attempts_stop_when_output_and_issues_are_identical(self):
         calls = []

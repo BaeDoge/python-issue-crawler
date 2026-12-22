@@ -417,6 +417,20 @@ class AlgorithmRuntimeTests(unittest.TestCase):
 
         self.assertEqual(validate_and_run_algorithm_tests(raw, sections), [])
 
+    def test_round_trips_unpaired_unicode_surrogates_through_runner(self):
+        # Some model outputs can contain isolated surrogate code points. They must
+        # not crash UTF-8 stdin/stdout while passing test data to the child runner.
+        surrogate = "\ud800"
+        source = "def echo(value):\n    return value"
+        cases = [
+            {"args": [surrogate], "expected": surrogate, "source_example": True},
+            {"args": ["plain"], "expected": "plain"},
+            {"args": [""], "expected": ""},
+        ]
+        raw, sections = _draft("풀이", source, "echo", cases)
+
+        self.assertEqual(validate_and_run_algorithm_tests(raw, sections), [])
+
     def test_fails_when_output_does_not_match_expected_value(self):
         source = "def solve(value):\n    return value + 1"
         cases = [

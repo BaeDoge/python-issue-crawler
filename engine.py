@@ -29,6 +29,7 @@
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 from datetime import datetime
 
@@ -243,13 +244,17 @@ def run_one(
     target_names: list[str] | None = None,
     *,
     selected_candidate: dict | None = None,
+    candidate_pool: list | None = None,
 ) -> dict:
     print(f"\n{'=' * 60}\n[{topic_key}] 생성 시작\n{'=' * 60}")
-    if selected_candidate is None:
-        result = TOPICS[topic_key].run()
-    else:
+    if selected_candidate is not None:
         from topics._common import run_topic
         result = run_topic(TOPICS[topic_key].SPEC, selected_candidate=selected_candidate)
+    elif candidate_pool is not None and getattr(TOPICS[topic_key], "SPEC", None) is not None:
+        from topics._common import run_topic
+        result = run_topic(TOPICS[topic_key].SPEC, candidate_pool=candidate_pool)
+    else:
+        result = TOPICS[topic_key].run()
     if not result.get("ok"):
         print(f"[{topic_key}] 생성 실패/스킵: {result.get('reason')}")
         return result
@@ -710,6 +715,9 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
         raise SystemExit(f"알 수 없는 주제입니다: {', '.join(invalid_topics)}")
 
     summary = []
+    # Candidate discovery can be expensive. Reuse each topic's pool across all
+    # requested articles in this run and refill only after the current pool is consumed.
+    candidate_pools: dict[str, list] = {}
     total_runs = len(keys) * count
     target_label = (
         "전체 저장소" if target_names is None and publish
@@ -724,7 +732,29 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
         for index in range(1, count + 1):
             print(f"\n[{key}] {index}/{count}편 시작")
             try:
-                result = run_one(key, publish=publish, target_names=target_names)
+                topic_spec = getattr(TOPICS[key], "SPEC", None)
+                candidate_pool = None
+                if topic_spec is not None:
+                    if not candidate_pools.get(key):
+                        discovery_started = time.perf_counter()
+                        candidate_pools[key] = topic_spec.gather_candidates()
+                        discovery_elapsed = time.perf_counter() - discovery_started
+                        print(
+                            f"[{key}] 후보 풀 수집 완료: {len(candidate_pools[key])}개 "
+                            f"({discovery_elapsed:.1f}초)"
+                        )
+                    else:
+                        print(
+                            f"[{key}] 기존 후보 풀 재사용: {len(candidate_pools[key])}개 "
+                            "(추가 검색 생략)"
+                        )
+                    candidate_pool = candidate_pools[key]
+                result = run_one(
+                    key,
+                    publish=publish,
+                    target_names=target_names,
+                    candidate_pool=candidate_pool,
+                )
             except KeyboardInterrupt:
                 print("\n사용자 요청으로 중단했습니다.")
                 raise

@@ -93,7 +93,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         issues = _fixed_translation_issues(spec, ko, en)
         self.assertTrue(any("컴포넌트 순서·중첩" in issue for issue in issues), issues)
 
-    def test_translation_requires_the_same_bold_emphasis_count_as_the_source(self):
+    def test_bold_emphasis_count_drift_is_non_blocking(self):
         spec = SimpleNamespace(
             category_prefix_en="[Troubleshooting]",
             section_names=("현상",),
@@ -110,7 +110,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             "sections": {"Symptom": "The core cause is explained without emphasis."},
         }
         issues = _fixed_translation_issues(spec, ko, en)
-        self.assertTrue(any("굵은 강조 개수" in issue for issue in issues), issues)
+        self.assertFalse(any("굵은 강조 개수" in issue for issue in issues), issues)
 
     def test_all_fixed_topics_preserve_inline_code_and_links(self):
         tick = chr(96)
@@ -598,7 +598,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertNotIn("\\n\\n", validated_body)
 
 
-    def test_same_validation_state_keeps_retrying_when_translation_text_changes(self):
+    def test_same_validation_state_stops_after_no_validation_progress(self):
         spec = SimpleNamespace(
             flexible_sections=False,
             category_prefix_en="[Coding Test]",
@@ -636,9 +636,14 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             translated = translate_note(spec, ko, diagnostics=diagnostics)
 
         self.assertIsNone(translated)
-        self.assertEqual(len(descriptions), 4)
-        self.assertEqual(len(diagnostics), 4)
-        self.assertTrue(all(item["same_validation_state_repeat"] for item in diagnostics[1:]))
+        self.assertEqual(len(descriptions), 2)
+        self.assertEqual(len(diagnostics), 2)
+        self.assertTrue(diagnostics[1]["same_validation_state_repeat"])
+        self.assertTrue(diagnostics[1]["no_validation_progress"])
+        self.assertEqual(
+            diagnostics[1]["failure_classification"],
+            "translation_validation_not_improved",
+        )
         self.assertFalse(any(item["identical_failure_repeat"] for item in diagnostics))
 
 
