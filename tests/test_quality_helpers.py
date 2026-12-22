@@ -6,8 +6,16 @@ from verify.quality import detect_foreign_language_mixing, extract_json, has_noo
 class ReviewIssueProgressTests(unittest.TestCase):
     def test_tracks_resolved_persistent_and_new_feedback_independently_of_wording(self):
         progress = _issue_progress(
-            ["현상 섹션에 재현 코드가 없습니다.", "공간 복잡도 설명이 잘못되었습니다."],
-            ["공간 복잡도 설명이 잘못되었습니다.", "핵심 근거 링크가 빠졌습니다."],
+            [
+                "현상 섹션에 재현 코드가 없습니다.",
+                "원인 설명에 공식 문서 근거가 없습니다.",
+                "공간 복잡도 설명이 잘못되었습니다.",
+            ],
+            [
+                "원인 설명에 공식 문서 근거가 부족합니다.",
+                "공간 복잡도 설명이 잘못되었습니다.",
+                "핵심 근거 링크가 빠졌습니다.",
+            ],
         )
 
         self.assertEqual(len(progress["resolved"]), 1)
