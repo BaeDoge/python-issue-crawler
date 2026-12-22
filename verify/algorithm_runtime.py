@@ -127,7 +127,7 @@ def _manifest_payload(raw: str) -> str | None:
 
 def _is_json_value(value: Any) -> bool:
     try:
-        json.dumps(value, ensure_ascii=False, allow_nan=False)
+        json.dumps(value, ensure_ascii=True, allow_nan=False)
         return True
     except (TypeError, ValueError):
         return False
@@ -632,7 +632,7 @@ def _normalize(value):
 
 
 def _canonical(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
 
 
 def _equal(actual, expected, comparison):
@@ -715,7 +715,7 @@ def main():
                 "passed": False,
                 "error": type(exc).__name__ + ": " + str(exc)[:180],
             })
-    print(json.dumps({"ok": True, "results": results}, ensure_ascii=False, allow_nan=False))
+    print(json.dumps({"ok": True, "results": results}, ensure_ascii=True, allow_nan=False))
 
 
 try:
@@ -724,7 +724,7 @@ except Exception as exc:
     print(json.dumps({
         "ok": False,
         "error": type(exc).__name__ + ": " + str(exc)[:220],
-    }, ensure_ascii=False))
+    }, ensure_ascii=True))
     raise SystemExit(0)
 '''
 
@@ -738,7 +738,7 @@ def _run_one_solution(source: str, spec: AlgorithmSolutionSpec) -> list[str]:
         "entrypoint": spec.entrypoint,
         "cases": list(spec.cases),
     }
-    serialized = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+    serialized = json.dumps(payload, ensure_ascii=True, allow_nan=False)
     if len(serialized) > MAX_MANIFEST_CHARS * 2:
         return ["실행 테스트 입력이 너무 큽니다. 테스트 데이터를 축소할 것."]
 
@@ -764,6 +764,11 @@ def _run_one_solution(source: str, spec: AlgorithmSolutionSpec) -> list[str]:
             )
         except subprocess.TimeoutExpired:
             return [f"실행 제한 시간({RUN_TIMEOUT_SECONDS}초)을 초과했습니다. 무한 루프 또는 비효율적인 풀이를 확인할 것."]
+        except UnicodeEncodeError as exc:
+            return [
+                "테스트 실행기 입력 인코딩 오류(UnicodeEncodeError)가 발생했습니다. "
+                "JSON ASCII 이스케이프 경로를 확인하고, 코드 재작성 대신 실행기 환경을 진단할 것."
+            ]
         except OSError as exc:
             return [f"격리 실행 프로세스를 시작하지 못했습니다: {type(exc).__name__}."]
 
@@ -784,8 +789,8 @@ def _run_one_solution(source: str, spec: AlgorithmSolutionSpec) -> list[str]:
         if result.get("error"):
             issues.append(f"테스트 {case_number} 실행 중 {result['error']}.")
         else:
-            expected = json.dumps(result.get("expected"), ensure_ascii=False)[:160]
-            actual = json.dumps(result.get("actual"), ensure_ascii=False)[:160]
+            expected = json.dumps(result.get("expected"), ensure_ascii=True)[:160]
+            actual = json.dumps(result.get("actual"), ensure_ascii=True)[:160]
             issues.append(f"테스트 {case_number} 결과 불일치: 기대값 {expected}, 실제값 {actual}.")
     return issues
 
