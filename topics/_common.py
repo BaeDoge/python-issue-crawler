@@ -793,8 +793,14 @@ def run_topic(
     )
     quality_seconds = time.perf_counter() - quality_started
 
-    # Optional one-shot external repair. Only failed troubleshooting drafts reach this path.
-    if not result["passed"] and spec.key == "troubleshooting" and CLOUD_REPAIR_ENABLED:
+    # External repair is useful for model-quality failures, not for a broken local validator/review pipeline.
+    if (
+        not result["passed"]
+        and not result.get("review_error")
+        and not result.get("system_error")
+        and spec.key == "troubleshooting"
+        and CLOUD_REPAIR_ENABLED
+    ):
         issues = _quality_issues(result)
         if issues:
             print(f"[{spec.key}] 로컬 재작성 후 미통과 — 외부 모델 최종 교정을 1회 시도합니다.")
