@@ -295,7 +295,12 @@ def _llm_call_metadata(agent, crew_output, task_output, prompt: str, elapsed: fl
     }
 
 
-def _diagnose_failure(history: list[dict], *, no_progress: bool = False) -> dict:
+def _diagnose_failure(
+    history: list[dict],
+    *,
+    no_progress: bool = False,
+    repeated_output: bool = False,
+) -> dict:
     """Classify observable pipeline limits without guessing when provider metadata is absent."""
     system_errors = [
         item for item in (history or [])
@@ -323,6 +328,9 @@ def _diagnose_failure(history: list[dict], *, no_progress: bool = False) -> dict
     elif "large_prompt_possible_context_pressure" in flags:
         classification = "possible_prompt_context_pressure"
         explanation = "수정 프롬프트가 커졌습니다. 실제 컨텍스트 잘림 여부는 provider finish_reason/token usage로 확정할 수 없습니다."
+    elif repeated_output:
+        classification = "model_repeated_output"
+        explanation = "재작성 요청 이후에도 모델 출력이 바이트 단위로 동일해 추가 호출을 중단했습니다."
     elif same_issue_without_fix:
         writer = latest_call.get("model") or "model unavailable"
         classification = "repair_feedback_not_applied"
@@ -411,6 +419,7 @@ def refine_loop(
     last_raw = ""
     previous_failures: dict[str, dict] = {}
     stopped_early = False
+    stop_reason = None
     best_raw = ""
     best_issues: list[str] = []
     best_score = float("inf")
@@ -499,6 +508,7 @@ def refine_loop(
                     f"{log_prefix}[{round_no}라운드] {reason} — 추가 재작성을 중단하고 원인을 진단합니다."
                 )
                 stopped_early = True
+                stop_reason = "repeated_output" if repeated_same_failure else "no_progress"
                 break
             if progress and progress["resolved"]:
                 print(f"{log_prefix}[{round_no}라운드] 이전 지적 중 {len(progress['resolved'])}건을 해결했습니다.")
@@ -667,6 +677,7 @@ def refine_loop(
                 f"{log_prefix}[{round_no}라운드] {reason} — 추가 재작성을 중단하고 원인을 진단합니다."
             )
             stopped_early = True
+            stop_reason = "repeated_output" if repeated_same_failure else "no_progress"
             break
         if progress and progress["resolved"]:
             print(f"{log_prefix}[{round_no}라운드] 이전 지적 중 {len(progress['resolved'])}건을 해결했습니다.")
@@ -703,8 +714,7 @@ def refine_loop(
         result["final_issues"] = best_issues
     result["failure_analysis"] = _diagnose_failure(
         history,
-        no_progress=stopped_early and any(
-            int(item.get("no_progress_streak", 0)) >= 2 for item in history
-        ),
+        no_progress=stop_reason == "no_progress",
+        repeated_output=stop_reason == "repeated_output",
     )
     return result
