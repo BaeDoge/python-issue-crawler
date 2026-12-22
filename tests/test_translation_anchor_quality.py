@@ -93,7 +93,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         issues = _fixed_translation_issues(spec, ko, en)
         self.assertTrue(any("컴포넌트 순서·중첩" in issue for issue in issues), issues)
 
-    def test_translation_requires_the_same_bold_emphasis_count_as_the_source(self):
+    def test_bold_emphasis_count_drift_is_non_blocking(self):
         spec = SimpleNamespace(
             category_prefix_en="[Troubleshooting]",
             section_names=("현상",),
@@ -110,7 +110,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             "sections": {"Symptom": "The core cause is explained without emphasis."},
         }
         issues = _fixed_translation_issues(spec, ko, en)
-        self.assertTrue(any("굵은 강조 개수" in issue for issue in issues), issues)
+        self.assertFalse(any("굵은 강조 개수" in issue for issue in issues), issues)
 
     def test_all_fixed_topics_preserve_inline_code_and_links(self):
         tick = chr(96)
