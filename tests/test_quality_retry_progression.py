@@ -111,6 +111,50 @@ class QuietCrewAndRetryProgressionTests(unittest.TestCase):
             "repair_feedback_not_applied",
         )
 
+    def test_system_validation_exception_stops_without_rewriting(self):
+        writer_calls = []
+
+        class FakeTask:
+            def __init__(self, *, description, expected_output, agent):
+                self.agent = agent
+                self.output = None
+
+        class FakeCrew:
+            def __init__(self, *, agents, tasks, process, verbose):
+                self.agent = agents[0]
+                self.task = tasks[0]
+
+            def kickoff(self):
+                if self.agent == "writer":
+                    writer_calls.append(1)
+                    self.task.output = SimpleNamespace(raw="valid draft")
+                else:
+                    self.task.output = SimpleNamespace(
+                        raw=json.dumps({"passed": True, "issues": []})
+                    )
+
+        def broken_check(_raw):
+            raise UnicodeEncodeError("utf-8", "\ud800", 0, 1, "surrogates not allowed")
+
+        with patch.object(quality, "Task", FakeTask), patch.object(quality, "Crew", FakeCrew):
+            result = quality.refine_loop(
+                writer_agent="writer",
+                critic_agent="critic",
+                initial_prompt="write",
+                critique_instructions="review",
+                expected_output="markdown",
+                deterministic_check_fn=broken_check,
+                max_rounds=5,
+                stop_on_repeated_issues=True,
+            )
+
+        self.assertEqual(writer_calls, [1])
+        self.assertTrue(result["system_error"])
+        self.assertEqual(
+            result["failure_analysis"]["classification"],
+            "pipeline_or_validation_system_error",
+        )
+
     def test_quality_attempts_stop_when_output_and_issues_are_identical(self):
         calls = []
 
