@@ -198,25 +198,56 @@ def _similar_issue_sets(left: list[str], right: list[str]) -> bool:
 
 
 def _issue_progress(previous: list[str], current: list[str]) -> dict:
-    """Compare feedback by normalized issue identity, independent of wording/count changes."""
-    previous_map = {
-        _normalize_issue(item): str(item)
+    """Match review findings by exact identity first, then by close paraphrase."""
+    previous_items = [
+        (str(item), _normalize_issue(item))
         for item in (previous or [])
         if _normalize_issue(item)
-    }
-    current_map = {
-        _normalize_issue(item): str(item)
+    ]
+    current_items = [
+        (str(item), _normalize_issue(item))
         for item in (current or [])
         if _normalize_issue(item)
-    }
-    previous_keys = set(previous_map)
-    current_keys = set(current_map)
+    ]
+    pairs: list[tuple[int, int]] = []
+    unmatched_previous = set(range(len(previous_items)))
+    unmatched_current = set(range(len(current_items)))
+
+    # Exact normalized matches are unambiguous and should always win.
+    current_by_key: dict[str, list[int]] = {}
+    for index, (_original, key) in enumerate(current_items):
+        current_by_key.setdefault(key, []).append(index)
+    for previous_index, (_original, key) in enumerate(previous_items):
+        candidates = current_by_key.get(key) or []
+        match = next((index for index in candidates if index in unmatched_current), None)
+        if match is not None:
+            pairs.append((previous_index, match))
+            unmatched_previous.discard(previous_index)
+            unmatched_current.discard(match)
+
+    # Critics often paraphrase the same finding. Greedily match the closest
+    # remaining pair so wording changes do not masquerade as newly fixed issues.
+    fuzzy_pairs = []
+    for previous_index in unmatched_previous:
+        _previous_text, previous_key = previous_items[previous_index]
+        for current_index in unmatched_current:
+            _current_text, current_key = current_items[current_index]
+            ratio = SequenceMatcher(None, previous_key, current_key).ratio()
+            if ratio >= 0.84:
+                fuzzy_pairs.append((ratio, previous_index, current_index))
+    for _ratio, previous_index, current_index in sorted(fuzzy_pairs, reverse=True):
+        if previous_index not in unmatched_previous or current_index not in unmatched_current:
+            continue
+        pairs.append((previous_index, current_index))
+        unmatched_previous.discard(previous_index)
+        unmatched_current.discard(current_index)
+
     return {
-        "resolved": [previous_map[key] for key in sorted(previous_keys - current_keys)],
-        "persistent": [current_map[key] for key in sorted(previous_keys & current_keys)],
-        "introduced": [current_map[key] for key in sorted(current_keys - previous_keys)],
-        "previous_count": len(previous_keys),
-        "current_count": len(current_keys),
+        "resolved": [previous_items[index][0] for index in sorted(unmatched_previous)],
+        "persistent": [current_items[current_index][0] for _previous_index, current_index in pairs],
+        "introduced": [current_items[index][0] for index in sorted(unmatched_current)],
+        "previous_count": len(previous_items),
+        "current_count": len(current_items),
     }
 
 
