@@ -886,6 +886,7 @@ def run_topic(spec: TopicSpec, *, selected_candidate: dict | None = None) -> dic
         refine_meta=refine_meta,
         sources=sources,
         images=images,
+        extra_frontmatter=ctx.get("frontmatter"),
     )
 
     rendered_path = Path(rendered["path"])
