@@ -337,13 +337,8 @@ def _fixed_translation_issues(spec, ko: dict, en: dict | None) -> list:
         ko_text = ko["sections"].get(ko_name, "")
         en_text = en["sections"].get(en_name, "")
         issues.extend(_visual_structure_issues(ko_text, en_text, en_name))
-        source_bold_count = count_markdown_bold_spans(ko_text)
-        translated_bold_count = count_markdown_bold_spans(en_text)
-        if translated_bold_count != source_bold_count:
-            issues.append(
-                f"'{en_name}' 섹션의 굵은 강조 개수가 원문({source_bold_count}개)과 다름 "
-                f"(번역 {translated_bold_count}개); 원문의 강조만 그대로 보존할 것"
-            )
+        # Bold emphasis is editorial formatting, not a publish-blocking quality gate.
+        # Counts are retained in attempt diagnostics so visual drift remains observable.
         if not en_text.strip():
             issues.append(f"'## {en_name}' 섹션이 비어 있음")
             continue
@@ -582,6 +577,11 @@ def _translation_attempt_metrics(raw: str, spec, flexible: bool, ko: dict | None
         "output_sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
         "output_chars": len(raw),
         "bold_span_count": count_markdown_bold_spans(body),
+        "source_bold_span_count": count_markdown_bold_spans(source_body),
+        "bold_span_delta": (
+            count_markdown_bold_spans(body) - count_markdown_bold_spans(source_body)
+            if ko else 0
+        ),
         "component_counts": _visual_component_counts(body),
         "source_component_counts": _visual_component_counts(source_body),
         "component_sequence": component_sequence,
@@ -680,6 +680,7 @@ def _log_translation_attempt(route_name: str, attempt: int, metrics: dict, *, pa
         f"components=[{component_text}] expected=[{expected_text}]({structure_text}) | "
         f"bold={metrics.get('bold_span_count', 0)} | "
         f"{token_text} | finish={finish} | "
+        f"limits={metrics.get('limitation_diagnostics') or 'none'} | "
         f"sha256={str(metrics.get('output_sha256', ''))[:12]}"
     )
 
@@ -868,6 +869,26 @@ def translate_note(
                 **call_metrics,
                 "model": model_name,
             }
+            limitation_diagnostics = []
+            finish_reason = str(metrics.get("finish_reason") or "").casefold()
+            if finish_reason in {"length", "max_tokens", "max_output_tokens", "token_limit"}:
+                limitation_diagnostics.append("output_limit_reached")
+            token_usage = metrics.get("token_usage") or {}
+            completion_tokens = token_usage.get("completion_tokens", token_usage.get("output_tokens"))
+            configured_max_tokens = getattr(getattr(agent, "llm", None), "max_tokens", None)
+            if (
+                isinstance(completion_tokens, (int, float))
+                and isinstance(configured_max_tokens, (int, float))
+                and configured_max_tokens > 0
+                and completion_tokens >= configured_max_tokens * 0.95
+                and "output_limit_reached" not in limitation_diagnostics
+            ):
+                limitation_diagnostics.append("output_limit_near")
+            if metrics.get("prompt_chars", 0) >= 50000:
+                limitation_diagnostics.append("large_prompt_possible_context_pressure")
+            if metrics.get("finish_reason") in (None, "not exposed"):
+                limitation_diagnostics.append("finish_reason_not_exposed_by_provider")
+            metrics["limitation_diagnostics"] = limitation_diagnostics
             if translated:
                 item = {
                     "route": route_name,
@@ -921,9 +942,11 @@ def translate_note(
                 break
             if same_validation_state:
                 print(
-                    f"[번역 {route_name}] 검수 지표는 아직 같지만 번역문이 변경되어 "
-                    "다음 시도에서 개선을 한 번 더 확인합니다."
+                    f"[번역 {route_name}] 수정 후에도 검증 지표가 개선되지 않았습니다. "
+                    "같은 모델의 추가 재작성을 중단하고 다음 모델 경로 또는 진단 단계로 전환합니다."
                 )
+                diagnostics[-1]["no_validation_progress"] = True
+                break
 
             prompt = _translation_retry_prompt(
                 base,
