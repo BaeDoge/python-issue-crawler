@@ -402,10 +402,13 @@ def _pick_candidate_with_context(
     chosen: dict,
     *,
     allow_fallback: bool = True,
+    return_attempts: bool = False,
 ):
     """Fetch context for a candidate; approved candidates never silently switch topics."""
     order = [chosen] + [c for c in candidates if c is not chosen] if allow_fallback else [chosen]
+    attempted = []
     for cand in order[:MAX_CONTEXT_ATTEMPTS]:
+        attempted.append(cand)
         ctx = spec.build_context(cand)
         has_context = bool(ctx.get("context_text"))
         has_source_evidence = (
@@ -413,13 +416,13 @@ def _pick_candidate_with_context(
             or int(ctx.get("analysis_source_count", 0)) >= 1
         )
         if has_context and has_source_evidence:
-            return cand, ctx
+            return (cand, ctx, attempted) if return_attempts else (cand, ctx)
         if has_context and spec.long_form_guidance and not has_source_evidence:
             reason = "실제 파일 원문을 가져오지 못함"
         else:
             reason = "상세 자료를 가져오지 못함"
         print(f"[{spec.key}] '{cand['title'][:50]}' {reason}. 다음 후보로 넘어갑니다.")
-    return None, None
+    return (None, None, attempted) if return_attempts else (None, None)
 
 
 def _normalize_issue(issue: str) -> str:
@@ -739,25 +742,25 @@ def run_topic(
 
     selection_seconds = time.perf_counter() - selection_started
     context_started = time.perf_counter()
-    chosen, ctx = _pick_candidate_with_context(
+    originally_chosen = chosen
+    chosen, ctx, context_attempts = _pick_candidate_with_context(
         spec,
         candidates,
         chosen,
         allow_fallback=selected_candidate is None,
+        return_attempts=True,
     )
     context_seconds = time.perf_counter() - context_started
-    if not chosen:
-        if candidate_pool is not None:
-            candidate_pool[:] = candidates[MAX_CONTEXT_ATTEMPTS:]
-        print(f"⚠️ [{spec.label}] {min(len(candidates), MAX_CONTEXT_ATTEMPTS)}개 후보에서 상세 자료를 확보하지 못했습니다. 후보를 소진 처리하고 다음 검색 구간을 사용합니다.")
-        return {"ok": False, "reason": "no_context"}
-
-    if candidate_pool is not None:
-        chosen_link = chosen.get("link")
+    if candidate_pool is not None and context_attempts:
+        attempted_links = {item.get("link") for item in context_attempts}
+        attempted_ids = {id(item) for item in context_attempts}
         candidate_pool[:] = [
             item for item in candidate_pool
-            if item is not chosen and item.get("link") != chosen_link
+            if id(item) not in attempted_ids and item.get("link") not in attempted_links
         ]
+    if not chosen:
+        print(f"⚠️ [{spec.label}] {len(context_attempts)}개 후보에서 상세 자료를 확보하지 못했습니다. 후보를 소진 처리하고 다음 검색 구간을 사용합니다.")
+        return {"ok": False, "reason": "no_context"}
     print(
         f"[{spec.key}] 단계 시간: 후보 필터 {discovery_seconds:.1f}초 / "
         f"주제 선정 {selection_seconds:.1f}초 / 원문 수집 {context_seconds:.1f}초"
