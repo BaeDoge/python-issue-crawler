@@ -67,7 +67,7 @@ class QuietCrewAndRetryProgressionTests(unittest.TestCase):
         self.assertEqual(crew_verbose_values, [False] * 6)
         self.assertEqual(result["final_issues"], ["같은 핵심 검수 지적"])
 
-    def test_quality_attempts_uses_three_attempts_when_drafts_change(self):
+    def test_quality_attempts_stop_when_feedback_does_not_improve(self):
         calls = []
 
         def fake_refine_loop(**kwargs):
@@ -100,10 +100,16 @@ class QuietCrewAndRetryProgressionTests(unittest.TestCase):
                 stop_on_repeated_issues=True,
             )
 
-        self.assertEqual(calls, [1, 2, 3])
-        self.assertEqual(result["attempts"], 3)
-        self.assertEqual(result["best_attempt"], 3)
+        # A changed draft is not sufficient evidence of progress: the review
+        # issue itself must be resolved before another full quality cycle begins.
+        self.assertEqual(calls, [1, 2])
+        self.assertEqual(result["attempts"], 2)
+        self.assertEqual(result["best_attempt"], 2)
         self.assertEqual(result["final_issues"], ["same issue"])
+        self.assertEqual(
+            result["failure_analysis"]["classification"],
+            "repair_feedback_not_applied",
+        )
 
     def test_quality_attempts_stop_when_output_and_issues_are_identical(self):
         calls = []
