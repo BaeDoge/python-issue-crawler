@@ -935,6 +935,9 @@ def translate_note(
             previous_failure_signature = failure_signature
             previous_validation_signature = validation_signature
             if identical_failure:
+                diagnostics[-1]["no_validation_progress"] = True
+                diagnostics[-1]["failure_classification"] = "model_repeated_output"
+                diagnostics[-1]["retry_stopped_reason"] = "동일한 출력과 검수 지적이 반복됨"
                 print(
                     f"[번역 {route_name}] 출력 SHA-256과 지적 사항이 동일하여 "
                     "동일 모델의 추가 재시도를 중단하고 다음 경로로 전환합니다."
@@ -946,6 +949,8 @@ def translate_note(
                     "같은 모델의 추가 재작성을 중단하고 다음 모델 경로 또는 진단 단계로 전환합니다."
                 )
                 diagnostics[-1]["no_validation_progress"] = True
+                diagnostics[-1]["failure_classification"] = "translation_validation_not_improved"
+                diagnostics[-1]["retry_stopped_reason"] = "번역 문장은 변경됐으나 검증 지표가 동일함"
                 break
 
             prompt = _translation_retry_prompt(
