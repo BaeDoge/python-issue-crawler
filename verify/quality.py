@@ -337,13 +337,20 @@ def _diagnose_failure(
         item for item in (history or [])
         if item.get("stage") in {"system_error", "deterministic_error", "critic_format_error"}
     ]
-    calls = [
+    writer_calls = [
         item.get("writer_call") or {}
         for item in (history or [])
         if item.get("writer_call")
     ]
-    latest_call = calls[-1] if calls else {}
+    reviewer_calls = [
+        item.get("critic_call") or {}
+        for item in (history or [])
+        if item.get("critic_call")
+    ]
+    latest_call = writer_calls[-1] if writer_calls else {}
+    latest_reviewer_call = reviewer_calls[-1] if reviewer_calls else {}
     flags = list(latest_call.get("limitation_flags") or [])
+    reviewer_flags = list(latest_reviewer_call.get("limitation_flags") or [])
     last_item = history[-1] if history else {}
     same_issue_without_fix = bool(no_progress)
 
@@ -390,7 +397,21 @@ def _diagnose_failure(
         "configured_max_tokens": latest_call.get("configured_max_tokens"),
         "limitation_flags": flags,
         "system_error": system_errors[-1].get("error") if system_errors else None,
-        "provider_metadata_available": bool(latest_call.get("token_usage") or latest_call.get("finish_reason") not in (None, "not_exposed_by_provider")),
+        "reviewer_model": latest_reviewer_call.get("model"),
+        "reviewer_prompt_chars": latest_reviewer_call.get("prompt_chars"),
+        "reviewer_prompt_words": latest_reviewer_call.get("prompt_words"),
+        "reviewer_prompt_sha256": latest_reviewer_call.get("prompt_sha256"),
+        "reviewer_elapsed_seconds": latest_reviewer_call.get("elapsed_seconds"),
+        "reviewer_token_usage": latest_reviewer_call.get("token_usage"),
+        "reviewer_finish_reason": latest_reviewer_call.get("finish_reason", "not_exposed_by_provider"),
+        "reviewer_configured_max_tokens": latest_reviewer_call.get("configured_max_tokens"),
+        "reviewer_limitation_flags": reviewer_flags,
+        "provider_metadata_available": bool(
+            latest_call.get("token_usage")
+            or latest_call.get("finish_reason") not in (None, "not_exposed_by_provider")
+            or latest_reviewer_call.get("token_usage")
+            or latest_reviewer_call.get("finish_reason") not in (None, "not_exposed_by_provider")
+        ),
     }
 
 
