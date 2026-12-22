@@ -598,7 +598,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertNotIn("\\n\\n", validated_body)
 
 
-    def test_same_validation_state_keeps_retrying_when_translation_text_changes(self):
+    def test_same_validation_state_stops_after_no_validation_progress(self):
         spec = SimpleNamespace(
             flexible_sections=False,
             category_prefix_en="[Coding Test]",
@@ -636,9 +636,10 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             translated = translate_note(spec, ko, diagnostics=diagnostics)
 
         self.assertIsNone(translated)
-        self.assertEqual(len(descriptions), 4)
-        self.assertEqual(len(diagnostics), 4)
-        self.assertTrue(all(item["same_validation_state_repeat"] for item in diagnostics[1:]))
+        self.assertEqual(len(descriptions), 2)
+        self.assertEqual(len(diagnostics), 2)
+        self.assertTrue(diagnostics[1]["same_validation_state_repeat"])
+        self.assertTrue(diagnostics[1]["no_validation_progress"])
         self.assertFalse(any(item["identical_failure_repeat"] for item in diagnostics))
 
 
