@@ -335,7 +335,11 @@ def _diagnose_failure(
     """Classify observable pipeline limits without guessing when provider metadata is absent."""
     system_errors = [
         item for item in (history or [])
-        if item.get("stage") in {"system_error", "deterministic_error", "critic_format_error"}
+        if item.get("stage") in {"system_error", "deterministic_error"}
+    ]
+    critic_format_errors = [
+        item for item in (history or [])
+        if item.get("stage") == "critic_format_error"
     ]
     writer_calls = [
         item.get("writer_call") or {}
@@ -369,6 +373,9 @@ def _diagnose_failure(
     elif "large_prompt_possible_context_pressure" in flags or "large_prompt_possible_context_pressure" in reviewer_flags:
         classification = "possible_prompt_context_pressure"
         explanation = "Writer 또는 Reviewer 프롬프트가 커졌습니다. 실제 컨텍스트 잘림 여부는 provider finish_reason/token usage로 확정할 수 없습니다."
+    elif critic_format_errors:
+        classification = "reviewer_response_format_error"
+        explanation = "Reviewer 응답을 JSON 판정으로 해석할 수 없습니다. 출력 잘림 여부와 응답 형식을 확인해야 합니다."
     elif repeated_output:
         classification = "model_repeated_output"
         explanation = "재작성 요청 이후에도 모델 출력이 바이트 단위로 동일해 추가 호출을 중단했습니다."
