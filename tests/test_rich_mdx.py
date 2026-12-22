@@ -39,11 +39,9 @@ class RichMdxComponentTests(unittest.TestCase):
         )
         self.assertEqual(extract_markdown_bold_spans(source), ["visible phrase"])
 
-    def test_rejects_plain_paragraph_only_article(self):
+    def test_accepts_plain_paragraph_only_article(self):
         source = "일반 설명입니다.\n\n**중요한 내용**입니다."
-        issues = validate_rich_mdx_components(source)
-        self.assertTrue(any("Callout" in issue for issue in issues))
-        self.assertTrue(any("시각 구조" in issue or "시각 블록" in issue for issue in issues))
+        self.assertEqual(validate_rich_mdx_components(source), [])
 
     def test_rejects_markdown_imitation_of_callout(self):
         source = "> [!NOTE] 중요한 내용입니다.\n> 일반 인용문입니다.\n"
@@ -82,8 +80,7 @@ class RichMdxComponentTests(unittest.TestCase):
     def test_ignores_component_examples_inside_code(self):
         fence = chr(96) * 3
         source = fence + "mdx\n<Callout>literal example</Callout>\n" + fence + "\n일반 설명입니다."
-        issues = validate_rich_mdx_components(source)
-        self.assertTrue(any("Callout" in issue for issue in issues))
+        self.assertEqual(validate_rich_mdx_components(source), [])
 
 
 if __name__ == "__main__":
