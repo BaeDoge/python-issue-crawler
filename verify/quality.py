@@ -359,13 +359,16 @@ def _diagnose_failure(
         explanation = str(system_errors[-1].get("error") or system_errors[-1].get("issues", ["시스템 검사 오류"])[0])
     elif "output_limit_reached" in flags:
         classification = "model_output_truncated"
-        explanation = "모델 응답 종료 사유가 출력 토큰 한도 도달을 나타냅니다."
-    elif "output_limit_near" in flags:
+        explanation = "Writer 응답 종료 사유가 출력 토큰 한도 도달을 나타냅니다."
+    elif "output_limit_reached" in reviewer_flags:
+        classification = "reviewer_output_truncated"
+        explanation = "Reviewer 응답 종료 사유가 출력 토큰 한도 도달을 나타냅니다."
+    elif "output_limit_near" in flags or "output_limit_near" in reviewer_flags:
         classification = "possible_model_output_truncation"
-        explanation = "출력 토큰 사용량이 설정 한도에 근접했습니다. finish_reason은 별도 확인이 필요합니다."
-    elif "large_prompt_possible_context_pressure" in flags:
+        explanation = "Writer 또는 Reviewer의 출력 토큰 사용량이 설정 한도에 근접했습니다. finish_reason은 별도 확인이 필요합니다."
+    elif "large_prompt_possible_context_pressure" in flags or "large_prompt_possible_context_pressure" in reviewer_flags:
         classification = "possible_prompt_context_pressure"
-        explanation = "수정 프롬프트가 커졌습니다. 실제 컨텍스트 잘림 여부는 provider finish_reason/token usage로 확정할 수 없습니다."
+        explanation = "Writer 또는 Reviewer 프롬프트가 커졌습니다. 실제 컨텍스트 잘림 여부는 provider finish_reason/token usage로 확정할 수 없습니다."
     elif repeated_output:
         classification = "model_repeated_output"
         explanation = "재작성 요청 이후에도 모델 출력이 바이트 단위로 동일해 추가 호출을 중단했습니다."
