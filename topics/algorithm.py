@@ -36,11 +36,24 @@ def _build_context(chosen: dict):
         + f"원문 URL: {chosen.get('link', '')}\n\n"
         + context
     )
+    difficulty = chosen.get("signal")
+    topic_tags = [
+        str(tag).strip()
+        for tag in (chosen.get("tags") or [])
+        if str(tag).strip()
+    ]
+    frontmatter = {}
+    if difficulty in {"Easy", "Medium", "Hard"}:
+        frontmatter["difficulty"] = difficulty
+    if topic_tags:
+        frontmatter["topics"] = topic_tags[:12]
+
     return {
         "context_text": context,
         "review_context": source_evidence,
         "source_url": chosen.get("link"),
         "sources": [{"platform": "LeetCode", "title": chosen["title"], "url": chosen.get("link"), "author": None}],
+        "frontmatter": frontmatter,
     }
 
 
@@ -86,7 +99,7 @@ SPEC = TopicSpec(
         "여러 풀이가 명세에 있으면 각 풀이별 공식 예시 표시를 확인하고 JSON 주석의 유효성을 다시 점검할 것."
     ),
     extra_writer_rules=(
-        "- Frontmatter에는 원문에서 확인한 difficulty(Easy/Medium/Hard)와 공식 주제 태그를 topics 배열로 기록할 것. 후보 signal이나 원문에 값이 없으면 추측하지 말고 해당 필드를 생략할 것\\n"
+        "- YAML frontmatter를 본문에 직접 출력하지 말 것. 발행기가 LeetCode 후보 원문에서 확인한 난이도와 공식 태그를 frontmatter에 자동 기록한다. 본문은 제목/요약/섹션 형식만 유지할 것\\n"
         "- 문제와 접근 방법 다음, 주요 풀이 코드 전에 접이식 학습 단계를 배치할 것: <Spoiler title=\"힌트 1\">...</Spoiler>, <Spoiler title=\"힌트 2\">...</Spoiler>, <Spoiler title=\"풀이 순서\">...</Spoiler>. 힌트 1은 방향만, 힌트 2는 핵심 관찰이나 자료구조를, 풀이 순서는 코드 없는 구현 단계만 담을 것\\n"
         "- 접이식 힌트에는 정답 코드를 복사하지 말고, 각 단계는 짧고 구체적인 설명으로 작성할 것\\n"
         "- 제목은 [코딩테스트]로 시작하되, '핵심 키워드' 같은 임시 표현을 쓰지 말고 실제 문제명 또는 핵심 알고리즘을 구체적으로 나타낼 것\n"
