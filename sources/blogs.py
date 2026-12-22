@@ -19,6 +19,8 @@
 
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 import unicodedata
 import urllib.parse
 
@@ -248,13 +250,33 @@ def blog_references(
     relevance_context: str = "",
     topic_title: str = "",
 ) -> list:
-    """Search, fetch and keep only pages relevant to the original issue and accepted answer."""
+    """Search a small result set and fetch pages concurrently without changing result order."""
+    started = time.perf_counter()
     articles = []
-    hits = search_blog_posts(query, limit=max_articles * 4)
+    hits = search_blog_posts(query, limit=max_articles * 3)
+    search_seconds = time.perf_counter() - started
     rejected = 0
-    for hit in hits:
-        art = fetch_blog_article(hit["url"])
+    unavailable = 0
+
+    def _fetch(hit: dict) -> dict | None:
+        try:
+            return fetch_blog_article(hit["url"])
+        except Exception:
+            return None
+
+    fetch_started = time.perf_counter()
+    if hits:
+        # Keep ranking order deterministic while allowing slow pages to overlap.
+        workers = min(4, len(hits))
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="blog-reference") as executor:
+            fetched = list(executor.map(_fetch, hits))
+    else:
+        fetched = []
+    fetch_seconds = time.perf_counter() - fetch_started
+
+    for hit, art in zip(hits, fetched):
         if not art:
+            unavailable += 1
             continue
         if not art["title"]:
             art["title"] = hit["title"]
@@ -271,5 +293,9 @@ def blog_references(
         articles.append(art)
         if len(articles) >= max_articles:
             break
-    print(f"[한국어 블로그] 관련 자료 {len(articles)}건 채택, 관련성 부족 {rejected}건 제외")
+    print(
+        f"[한국어 블로그] 검색 {len(hits)}건 / 본문 확보 {len(hits) - unavailable}건 / "
+        f"채택 {len(articles)}건 / 관련성 제외 {rejected}건 / 수집 실패 {unavailable}건 "
+        f"(검색 {search_seconds:.1f}초, 병렬 본문 수집 {fetch_seconds:.1f}초)"
+    )
     return articles
