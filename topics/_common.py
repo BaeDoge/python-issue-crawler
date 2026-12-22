@@ -30,7 +30,7 @@ from config import (
     CLOUD_REPAIR_ENABLED, MDX_ALLOWED_COMPONENTS, CREW_VERBOSE,
 )
 from crew_builder import build_scout_agent, build_writer_agent, build_reviewer_agent, build_cloud_repair_agent
-from verify.quality import refine_loop, detect_foreign_language_mixing, build_revision_prompt, has_noop_loop_code
+from verify.quality import refine_loop, detect_foreign_language_mixing, build_revision_prompt, has_noop_loop_code, _issue_progress
 from verify.code_blocks import iter_fenced_code_blocks
 from verify.code_quality import validate_python_code_blocks, validate_code_languages
 from verify.troubleshooting_quality import (
@@ -537,9 +537,7 @@ def _refine_with_retries(*, writer_agent, critic_agent, initial_prompt: str,
         current_raw = str(current.get("raw", ""))
         current_sha256 = hashlib.sha256(current_raw.encode("utf-8")).hexdigest()
         progress = (
-            __import__("verify.quality", fromlist=["_issue_progress"])._issue_progress(
-                previous_attempt_failure.get("issues", []), issues
-            )
+            _issue_progress(previous_attempt_failure.get("issues", []), issues)
             if previous_attempt_failure else None
         )
         if progress:
