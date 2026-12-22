@@ -561,17 +561,48 @@ def _refine_with_retries(*, writer_agent, critic_agent, initial_prompt: str,
                 f"{log_prefix}이전 시도의 검수 지적이 개선되지 않아 재시도를 중단합니다. "
                 "초안 변경 여부와 모델 응답 한도를 진단합니다."
             )
-            current["failure_analysis"] = current.get("failure_analysis") or {
-                "classification": "repair_feedback_not_applied",
-                "explanation": "초안이 바뀌어도 이전 검수 지적이 해결되지 않았습니다. 모델 수정 지시 이행 여부와 검증 기준을 확인해야 합니다.",
+            last_history = (current.get("history") or [{}])[-1]
+            writer_call = last_history.get("writer_call") or {}
+            limitation_flags = writer_call.get("limitation_flags") or []
+            if "output_limit_reached" in limitation_flags:
+                failure_class = "model_output_truncated"
+                failure_explanation = "모델 출력 토큰 한도에 도달한 흔적이 있어 검수 지적 반영이 끝나지 않았을 수 있습니다."
+            elif "output_limit_near" in limitation_flags:
+                failure_class = "possible_model_output_truncation"
+                failure_explanation = "모델 출력 토큰 사용량이 설정 한도에 근접했습니다. 응답 종료 사유를 함께 확인해야 합니다."
+            elif "large_prompt_possible_context_pressure" in limitation_flags:
+                failure_class = "possible_prompt_context_pressure"
+                failure_explanation = "수정 프롬프트가 커져 컨텍스트 압박 가능성이 있습니다. 실제 잘림 여부는 provider 메타데이터가 필요합니다."
+            elif repeated_same_failure:
+                failure_class = "model_repeated_output"
+                failure_explanation = "새 수정 지시 이후에도 모델 출력과 검수 지적이 동일해 추가 재시도를 중단했습니다."
+            else:
+                failure_class = "repair_feedback_not_applied"
+                failure_explanation = "초안은 변경됐지만 이전 검수 지적이 해결되지 않았습니다. 모델 수정 지시 이행 여부와 검증 기준을 확인해야 합니다."
+            current["failure_analysis"] = {
+                "classification": failure_class,
+                "explanation": failure_explanation,
                 "no_progress_detected": True,
                 "previous_issues": list(previous_attempt_failure.get("issues", [])),
                 "current_issues": list(issues),
-                "writer_model": (
-                    (current.get("history") or [{}])[-1].get("writer_call", {}).get("model")
-                    if current.get("history") else None
+                "writer_model": writer_call.get("model"),
+                "prompt_chars": writer_call.get("prompt_chars"),
+                "prompt_words": writer_call.get("prompt_words"),
+                "prompt_sha256": writer_call.get("prompt_sha256"),
+                "writer_elapsed_seconds": writer_call.get("elapsed_seconds"),
+                "writer_token_usage": writer_call.get("token_usage"),
+                "writer_finish_reason": writer_call.get("finish_reason"),
+                "configured_max_tokens": writer_call.get("configured_max_tokens"),
+                "limitation_flags": limitation_flags,
+                "provider_metadata_available": bool(
+                    writer_call.get("token_usage")
+                    or writer_call.get("finish_reason") not in (None, "not_exposed_by_provider")
                 ),
             }
+            # The previous attempt is not the best result once this later draft
+            # provides equally good feedback progress but carries the final diagnosis.
+            best_result = current
+            best_attempt = attempt
             break
         previous_attempt_failure = {
             "raw_sha256": current_sha256,
