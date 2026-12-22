@@ -566,16 +566,21 @@ def _refine_with_retries(*, writer_agent, critic_agent, initial_prompt: str,
             )
             last_history = (current.get("history") or [{}])[-1]
             writer_call = last_history.get("writer_call") or {}
+            reviewer_call = last_history.get("critic_call") or {}
             limitation_flags = writer_call.get("limitation_flags") or []
+            reviewer_flags = reviewer_call.get("limitation_flags") or []
             if "output_limit_reached" in limitation_flags:
                 failure_class = "model_output_truncated"
-                failure_explanation = "모델 출력 토큰 한도에 도달한 흔적이 있어 검수 지적 반영이 끝나지 않았을 수 있습니다."
-            elif "output_limit_near" in limitation_flags:
+                failure_explanation = "Writer 응답이 출력 토큰 한도에 도달한 흔적이 있어 검수 지적 반영이 끝나지 않았을 수 있습니다."
+            elif "output_limit_reached" in reviewer_flags:
+                failure_class = "reviewer_output_truncated"
+                failure_explanation = "Reviewer 응답이 출력 토큰 한도에 도달한 흔적이 있어 검수 판정 또는 지적이 잘렸을 수 있습니다."
+            elif "output_limit_near" in limitation_flags or "output_limit_near" in reviewer_flags:
                 failure_class = "possible_model_output_truncation"
-                failure_explanation = "모델 출력 토큰 사용량이 설정 한도에 근접했습니다. 응답 종료 사유를 함께 확인해야 합니다."
-            elif "large_prompt_possible_context_pressure" in limitation_flags:
+                failure_explanation = "Writer 또는 Reviewer의 출력 토큰 사용량이 설정 한도에 근접했습니다. 각 모델의 종료 사유를 확인해야 합니다."
+            elif "large_prompt_possible_context_pressure" in limitation_flags or "large_prompt_possible_context_pressure" in reviewer_flags:
                 failure_class = "possible_prompt_context_pressure"
-                failure_explanation = "수정 프롬프트가 커져 컨텍스트 압박 가능성이 있습니다. 실제 잘림 여부는 provider 메타데이터가 필요합니다."
+                failure_explanation = "Writer 또는 Reviewer 프롬프트가 커져 컨텍스트 압박 가능성이 있습니다. 실제 잘림 여부는 provider 메타데이터가 필요합니다."
             elif repeated_same_failure:
                 failure_class = "model_repeated_output"
                 failure_explanation = "새 수정 지시 이후에도 모델 출력과 검수 지적이 동일해 추가 재시도를 중단했습니다."
@@ -597,9 +602,20 @@ def _refine_with_retries(*, writer_agent, critic_agent, initial_prompt: str,
                 "writer_finish_reason": writer_call.get("finish_reason"),
                 "configured_max_tokens": writer_call.get("configured_max_tokens"),
                 "limitation_flags": limitation_flags,
+                "reviewer_model": reviewer_call.get("model"),
+                "reviewer_prompt_chars": reviewer_call.get("prompt_chars"),
+                "reviewer_prompt_words": reviewer_call.get("prompt_words"),
+                "reviewer_prompt_sha256": reviewer_call.get("prompt_sha256"),
+                "reviewer_elapsed_seconds": reviewer_call.get("elapsed_seconds"),
+                "reviewer_token_usage": reviewer_call.get("token_usage"),
+                "reviewer_finish_reason": reviewer_call.get("finish_reason"),
+                "reviewer_configured_max_tokens": reviewer_call.get("configured_max_tokens"),
+                "reviewer_limitation_flags": reviewer_flags,
                 "provider_metadata_available": bool(
                     writer_call.get("token_usage")
                     or writer_call.get("finish_reason") not in (None, "not_exposed_by_provider")
+                    or reviewer_call.get("token_usage")
+                    or reviewer_call.get("finish_reason") not in (None, "not_exposed_by_provider")
                 ),
             }
             # The previous attempt is not the best result once this later draft
