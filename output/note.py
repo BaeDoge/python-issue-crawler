@@ -198,6 +198,7 @@ def render_note(
     *, content_type: str, title: str, summary: str, tag: str,
     sections: dict, out_dir: Path, refine_meta: dict | None = None,
     sources: list | None = None, images: list | None = None,
+    extra_frontmatter: dict | None = None,
 ) -> dict:
     """sections: {"현상": "...", ...} — 순서 보존 dict.
     sources: [{"platform","title","url","author"}]  images: [{"section","local_path","source_url","platform","author","alt"}]
