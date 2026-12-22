@@ -640,6 +640,10 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertEqual(len(diagnostics), 2)
         self.assertTrue(diagnostics[1]["same_validation_state_repeat"])
         self.assertTrue(diagnostics[1]["no_validation_progress"])
+        self.assertEqual(
+            diagnostics[1]["failure_classification"],
+            "translation_validation_not_improved",
+        )
         self.assertFalse(any(item["identical_failure_repeat"] for item in diagnostics))
 
 
