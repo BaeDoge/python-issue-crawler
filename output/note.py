@@ -173,6 +173,27 @@ def _source_line(src: dict) -> str:
         line += " (CC BY-SA)"
     return line
 
+def _extra_frontmatter_lines(extra: dict | None) -> str:
+    """Serialize a small allowlist of source-backed metadata fields."""
+    if not isinstance(extra, dict):
+        return ""
+    lines = []
+    difficulty = extra.get("difficulty")
+    if difficulty in {"Easy", "Medium", "Hard"}:
+        lines.append(f"difficulty: {_yaml_str(difficulty)}")
+    topics = extra.get("topics")
+    if isinstance(topics, (list, tuple)):
+        values = []
+        for topic in topics:
+            value = str(topic or "").strip()
+            if value and value not in values:
+                values.append(value)
+        if values:
+            lines.append("topics:")
+            lines.extend(f"  - {_yaml_str(value)}" for value in values[:12])
+    return "".join(line + "\n" for line in lines)
+
+
 def render_note(
     *, content_type: str, title: str, summary: str, tag: str,
     sections: dict, out_dir: Path, refine_meta: dict | None = None,
@@ -237,7 +258,8 @@ def render_note(
         f"publishedAt: {_yaml_str(f'{datetime.now():%Y-%m-%d}')}\n"
         f"summary: {_yaml_str(summary)}\n"
         f"tag: {_yaml_str(tag)}\n"
-        "---\n\n"
+        + _extra_frontmatter_lines(extra_frontmatter)
+        + "---\n\n"
     )
 
     body_parts = []
@@ -276,6 +298,7 @@ def render_note(
     return {
         "path": out_path, "meta_path": meta_path, "slug": slug,
         "image_files": image_files, "image_refs": image_refs, "sources": sources,
+        "frontmatter_extra": extra_frontmatter or {},
     }
 
 
@@ -316,7 +339,8 @@ def render_note_en(
         f"publishedAt: {_yaml_str(f'{datetime.now():%Y-%m-%d}')}\n"
         f"summary: {_yaml_str(summary)}\n"
         f"tag: {_yaml_str(tag)}\n"
-        "---\n\n"
+        + _extra_frontmatter_lines(ko_result.get("frontmatter_extra"))
+        + "---\n\n"
     )
     body_parts = []
     for header, content in sections.items():
