@@ -265,34 +265,35 @@ def blog_references(
             return None
 
     fetch_started = time.perf_counter()
-    if hits:
-        # Keep ranking order deterministic while allowing slow pages to overlap.
-        workers = min(4, len(hits))
-        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="blog-reference") as executor:
-            fetched = list(executor.map(_fetch, hits))
-    else:
-        fetched = []
+    workers = min(4, len(hits)) if hits else 1
+    # Fetch in small ordered batches: stop as soon as enough relevant references
+    # are found, instead of downloading every search hit up front.
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="blog-reference") as executor:
+        for start in range(0, len(hits), workers):
+            batch = hits[start:start + workers]
+            fetched = list(executor.map(_fetch, batch))
+            for hit, art in zip(batch, fetched):
+                if not art:
+                    unavailable += 1
+                    continue
+                if not art["title"]:
+                    art["title"] = hit["title"]
+                if not is_relevant_blog_article(
+                    query=query,
+                    relevance_context=relevance_context,
+                    topic_title=topic_title,
+                    title=art["title"],
+                    text=art["text"],
+                ):
+                    rejected += 1
+                    print(f"[한국어 블로그 제외] 주제/오류 불일치: {art['title'][:100]} ({art['url']})")
+                    continue
+                articles.append(art)
+                if len(articles) >= max_articles:
+                    break
+            if len(articles) >= max_articles:
+                break
     fetch_seconds = time.perf_counter() - fetch_started
-
-    for hit, art in zip(hits, fetched):
-        if not art:
-            unavailable += 1
-            continue
-        if not art["title"]:
-            art["title"] = hit["title"]
-        if not is_relevant_blog_article(
-            query=query,
-            relevance_context=relevance_context,
-            topic_title=topic_title,
-            title=art["title"],
-            text=art["text"],
-        ):
-            rejected += 1
-            print(f"[한국어 블로그 제외] 주제/오류 불일치: {art['title'][:100]} ({art['url']})")
-            continue
-        articles.append(art)
-        if len(articles) >= max_articles:
-            break
     print(
         f"[한국어 블로그] 검색 {len(hits)}건 / 본문 확보 {len(hits) - unavailable}건 / "
         f"채택 {len(articles)}건 / 관련성 제외 {rejected}건 / 수집 실패 {unavailable}건 "
