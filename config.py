@@ -87,9 +87,9 @@ VERIFIER_MAX_TOKENS = max(1024, int(os.getenv("OMNIROUTE_VERIFIER_MAX_TOKENS", "
 QUALITY_ATTEMPTS = max(1, int(os.getenv("QUALITY_ATTEMPTS", "3")))
 # Maximum number of existing drafts handled by one translation/publication maintenance run.
 try:
-    BACKLOG_MAX_PER_RUN = max(1, int(os.getenv("BACKLOG_MAX_PER_RUN", "8")))
+    BACKLOG_MAX_PER_RUN = max(1, int(os.getenv("BACKLOG_MAX_PER_RUN", "1")))
 except ValueError:
-    BACKLOG_MAX_PER_RUN = 8
+    BACKLOG_MAX_PER_RUN = 1
 # Shared MDX components supported by both nextjs-tech-blog and nextjs-portpolio.
 # Figure/Media/ImageGrid remain excluded: images are inserted only after visual review.
 _SHARED_MDX_COMPONENTS = (
@@ -206,7 +206,7 @@ def _load_publish_targets() -> list[dict]:
 PUBLISH_TARGETS = _load_publish_targets()
 
 # true면 각 대상 레포에 commit 후 push. Vercel이 GitHub push를 감지해 배포합니다.
-AUTO_PUSH = os.getenv("AUTO_PUSH", "true").strip().lower() in ("1", "true", "yes")
+AUTO_PUSH = os.getenv("AUTO_PUSH", "false").strip().lower() in ("1", "true", "yes")
 
 # 다른 사람의 자료/이미지에 의존한 노트는 허가 전 자동 발행하지 않음
 HOLD_THIRD_PARTY = os.getenv("HOLD_THIRD_PARTY", "true").strip().lower() in ("1", "true", "yes")

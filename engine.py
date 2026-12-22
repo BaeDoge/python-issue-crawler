@@ -85,7 +85,7 @@ def _parse_args():
     parser.add_argument("--retry-failed", action="store_true",
                         help="이전 백로그 실행에서 실패/보류된 초안만 다시 처리")
     parser.add_argument("--backlog-limit", type=int, default=None,
-                        help="한 번에 처리할 누적 초안 수 (기본: BACKLOG_MAX_PER_RUN 환경변수 또는 8)")
+                        help="한 번에 처리할 누적 초안 수 (기본: BACKLOG_MAX_PER_RUN 환경변수 또는 1)")
     return parser.parse_args()
 
 

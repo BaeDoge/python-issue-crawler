@@ -61,6 +61,32 @@ class ArticleProseQualityTests(unittest.TestCase):
         })
         self.assertEqual(issues, [])
 
+    def test_rejects_unfinished_markdown_task_checkbox(self):
+        issues = validate_article_prose({
+            "다른 풀이 방법": "- [ ] 중복된 풀이를 다시 설명합니다."
+        })
+        self.assertTrue(any("체크박스" in issue for issue in issues))
+
+    def test_ignores_checkbox_syntax_inside_code_and_mdx_comments(self):
+        fence = chr(96) * 3
+        newline = chr(10)
+        issues = validate_article_prose({
+            "예시": (
+                fence + "markdown" + newline + "- [ ] literal checklist" + newline + fence
+                + newline + "{/* - [ ] hidden metadata */}"
+            )
+        })
+        self.assertEqual(issues, [])
+
+    def test_rejects_stray_single_i_line(self):
+        newline = chr(10)
+        issues = validate_article_prose({"설명": "문장입니다." + newline + newline + "i" + newline + newline + "다음 설명입니다."})
+        self.assertTrue(any("단독 문자" in issue for issue in issues))
+
+    def test_rejects_replacement_character(self):
+        issues = validate_article_prose({"설명": "문장에 깨진 문자 �가 포함됩니다."})
+        self.assertTrue(any("깨진 문자" in issue for issue in issues))
+
     def test_rejects_plain_korean_sentence_endings(self):
         issues = validate_korean_polite_style(
             "이 연산은 배열을 순회한다.\n누락된 값은 오류가 된다."

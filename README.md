@@ -65,7 +65,7 @@ OMNIROUTE_API_KEY=your_api_key
 
 Optional model IDs can be set separately for Scout, Writer, Verifier, Translator, and Repairer. See .env.example for the complete configuration.
 
-Set `BACKLOG_MAX_PER_RUN` to control how many existing drafts are translated or maintained in one run (default: 8). Set `CREW_VERBOSE=false` to hide long prompts and intermediate agent output while retaining pipeline-stage messages; use `true` for detailed debugging logs.
+Set `BACKLOG_MAX_PER_RUN` to control how many existing drafts are translated or maintained in one run (default: 1). Set `CREW_VERBOSE=false` to hide long prompts and intermediate agent output while retaining pipeline-stage messages; use `true` for detailed debugging logs.
 
 ## Configure publication targets
 
@@ -201,7 +201,7 @@ Run the daily scheduler:
 uv run scheduler.py
 ~~~
 
-The default schedule is 09:00 local machine time. Change it with SCHEDULE_TIME in .env. The scheduler performs backlog maintenance before generating content for the registered topics.
+The default schedule is 09:00 local machine time. It creates one new article per day, rotating through troubleshooting, algorithm, open-source, and paper-review topics. Set SCHEDULE_TOPICS in .env to choose a smaller rotation list. The separate batch.py command defaults to one troubleshooting and one algorithm article per run; pass explicit counts when a larger local batch is needed. The scheduler performs backlog maintenance before generating that day's article.
 
 ## Quality and source handling
 
