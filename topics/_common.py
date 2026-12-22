@@ -742,7 +742,6 @@ def run_topic(
 
     selection_seconds = time.perf_counter() - selection_started
     context_started = time.perf_counter()
-    originally_chosen = chosen
     chosen, ctx, context_attempts = _pick_candidate_with_context(
         spec,
         candidates,
