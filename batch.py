@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
-import time
 from pathlib import Path
 import os
 
@@ -56,18 +55,20 @@ def find_mdx_files() -> set[Path]:
 # 기존 엔진 실행
 # ============================================================
 
-def run_engine(topic: str) -> int:
-    """기존 engine.py를 발행 없이 실행하고 로그를 출력한다."""
+def run_engine(topic: str, count: int = 1) -> int:
+    """Run a batch in one engine process so the engine can reuse its candidate pool."""
     command = [
         sys.executable,
         str(ENGINE_PATH),
         "--topic",
         topic,
+        "--count",
+        str(max(1, count)),
         "--no-publish",
     ]
 
     print("\n" + "=" * 72, flush=True)
-    print(f"[실행] 주제: {topic}", flush=True)
+    print(f"[실행] 주제: {topic} / 요청 편수: {max(1, count)}편", flush=True)
     print(f"[명령] {' '.join(command)}", flush=True)
     print("=" * 72, flush=True)
 
@@ -136,7 +137,8 @@ def generate_topic(
             flush=True,
         )
 
-        exit_code = run_engine(topic)
+        remaining = max(1, target - created_count)
+        exit_code = run_engine(topic, count=remaining)
         if exit_code == -2:
             print(
                 f"[{topic}] 중복 방지 필터가 신규 후보 소진을 확인했습니다. "
@@ -145,8 +147,6 @@ def generate_topic(
             break
 
         # 엔진 실행 후 결과 확인
-        time.sleep(1)
-
         current_files = find_mdx_files()
         new_files = current_files - initial_files
 
