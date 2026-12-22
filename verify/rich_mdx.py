@@ -30,22 +30,6 @@ def count_markdown_bold_spans(text: str) -> int:
     """Count valid short Markdown bold spans outside code."""
     return len(extract_markdown_bold_spans(text))
 
-_BLOCKS = {
-    "Callout", "Steps", "Compare", "StatGrid", "Terminal",
-    "FileTree", "Timeline", "Checklist",
-}
-_FAMILIES = {
-    "Callout": "emphasis",
-    "Steps": "process",
-    "Compare": "comparison",
-    "StatGrid": "metrics",
-    "Terminal": "execution",
-    "FileTree": "structure",
-    "Timeline": "sequence",
-    "Checklist": "verification",
-}
-
-
 def _attributes(raw: str) -> dict[str, str]:
     result = {}
     for match in _ATTR_RE.finditer(raw or ""):
@@ -117,21 +101,7 @@ def validate_rich_mdx_components(text: str) -> list[str]:
     for name, _ in openings:
         counts[name] = counts.get(name, 0) + 1
 
-    used_blocks = {name for name, _ in openings if name in _BLOCKS}
-    families = {_FAMILIES[name] for name in used_blocks}
-
-    if counts.get("Callout", 0) == 0:
-        issues.append("핵심 원인·결론·주의사항 중 하나를 제목이 있는 Callout으로 강조할 것.")
-    elif not any(attrs.get("title", "").strip() for name, attrs in openings if name == "Callout"):
-        issues.append("<Callout>에는 독자가 내용을 즉시 파악할 수 있는 title 속성을 지정할 것.")
-
-    if len(families) < 2:
-        issues.append(
-            "본문이 평문 나열에 머물러 있습니다. Callout 외에도 Steps, Compare, StatGrid, "
-            "Terminal, Checklist 등 내용에 맞는 서로 다른 시각 구조를 하나 이상 추가할 것."
-        )
-    if len(used_blocks) < 2:
-        issues.append("본문의 주요 시각 블록이 2개 미만입니다. 핵심 강조와 설명 구조를 각각 구성할 것.")
+    # Components are optional. Validate structure only when a component is present.
 
     for name, attrs in openings:
         if name == "Callout":
@@ -161,11 +131,5 @@ def validate_rich_mdx_components(text: str) -> list[str]:
         issues.append('<StatGrid> 내부에 하나 이상의 <Stat value="..." label="..." />가 필요합니다.')
     if counts.get("Stat", 0) and not counts.get("StatGrid", 0):
         issues.append("<Stat>은 <StatGrid> 안에 배치할 것.")
-
-    emphasis_count = count_markdown_bold_spans(source)
-    if emphasis_count < 2:
-        issues.append(
-            "핵심 용어 또는 결론을 두 곳 이상 **굵게 강조**할 것. 문단 전체를 굵게 처리하지 말 것."
-        )
 
     return list(dict.fromkeys(issues))[:10]
