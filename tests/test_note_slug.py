@@ -1,6 +1,6 @@
 import unittest
 
-from output.note import _slugify
+from output.note import _extra_frontmatter_lines, _slugify
 
 
 class NoteSlugTests(unittest.TestCase):
@@ -23,6 +23,24 @@ class NoteSlugTests(unittest.TestCase):
             }],
         )
         self.assertEqual(slug, "unboundlocalerror-local-variable-referenced-before-assignmen")
+
+    def test_source_backed_algorithm_metadata_is_serialized(self):
+        rendered = _extra_frontmatter_lines({
+            "difficulty": "Medium",
+            "topics": ["Array", "Hash Table", "Array", ""],
+        })
+        self.assertIn('difficulty: "Medium"\\n', rendered)
+        self.assertIn('topics:\\n', rendered)
+        self.assertIn('  - "Array"\\n', rendered)
+        self.assertIn('  - "Hash Table"\\n', rendered)
+        self.assertEqual(rendered.count('  - "Array"'), 1)
+
+    def test_unverified_algorithm_metadata_is_omitted(self):
+        rendered = _extra_frontmatter_lines({
+            "difficulty": "Expert",
+            "topics": [],
+        })
+        self.assertEqual(rendered, "")
 
     def test_korean_only_title_uses_stable_non_timestamp_fallback(self):
         sources = [{"platform": "Example", "url": "https://example.com/글"}]
