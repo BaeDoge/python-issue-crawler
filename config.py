@@ -93,7 +93,7 @@ except ValueError:
 # Shared MDX components supported by both nextjs-tech-blog and nextjs-portpolio.
 # Figure/Media/ImageGrid remain excluded: images are inserted only after visual review.
 _SHARED_MDX_COMPONENTS = (
-    "Callout", "Steps", "Step", "Compare", "ComparePanel", "Checklist",
+    "Callout", "Spoiler", "Steps", "Step", "Compare", "ComparePanel", "Checklist",
     "StatGrid", "Stat", "Terminal", "FileTree", "Timeline", "TimelineItem",
 )
 _mdx_components_raw = os.getenv("MDX_ALLOWED_COMPONENTS", "").strip()
@@ -101,9 +101,12 @@ if _mdx_components_raw.casefold() == "none":
     MDX_ALLOWED_COMPONENTS = frozenset()
 else:
     _mdx_components = _mdx_components_raw or ",".join(_SHARED_MDX_COMPONENTS)
-    MDX_ALLOWED_COMPONENTS = frozenset(
+    # Spoiler is used for progressive algorithm hints; "none" remains an explicit opt-out.
+    _mdx_component_names = {
         item.strip() for item in _mdx_components.split(",") if item.strip()
-    )
+    }
+    _mdx_component_names.add("Spoiler")
+    MDX_ALLOWED_COMPONENTS = frozenset(_mdx_component_names)
 # Qwen3.6 thinking-mode settings for technical writing: balanced creativity with coding precision.
 # Values can be overridden per environment when a different writer model is routed.
 WRITER_TEMPERATURE = float(os.getenv("OMNIROUTE_WRITER_TEMPERATURE", "0.6"))
