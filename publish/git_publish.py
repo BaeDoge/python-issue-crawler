@@ -225,9 +225,13 @@ def _run_project_build(repo_path: Path) -> dict:
 
     for stage, command in commands:
         try:
+            command_to_run = (
+                subprocess.list2cmdline(command) if os.name == "nt" else command
+            )
             completed = subprocess.run(
-                command,
+                command_to_run,
                 cwd=str(repo_path),
+                shell=(os.name == "nt"),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
