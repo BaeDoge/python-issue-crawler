@@ -6,21 +6,24 @@ import inquirer
 
 
 class EngineStatusMenuTests(unittest.TestCase):
-    def test_generation_summary_separates_review_failures_from_rights_holds(self):
+    def test_generation_summary_separates_remote_pushes_from_local_commits(self):
         items = [
             {"ok": True, "generated": True, "review_passed": True,
-             "publish_attempted": True, "publish_ok": True, "publish_pushed": True},
+             "publish_attempted": True, "publish_ok": True,
+             "publish_committed": True, "publish_pushed": True},
             {"ok": False, "generated": True, "review_passed": False,
              "publish_attempted": False, "publish_ok": False},
             {"ok": False, "generated": True, "review_passed": False,
              "publish_attempted": False, "publish_ok": False},
             {"ok": True, "generated": True, "review_passed": True,
-             "publish_attempted": True, "publish_ok": True},
+             "publish_attempted": True, "publish_ok": True,
+             "publish_committed": True, "publish_pushed": True},
             {"ok": True, "generated": True, "review_passed": True,
-             "publish_attempted": True, "publish_ok": True},
+             "publish_attempted": True, "publish_ok": True,
+             "publish_committed": True, "publish_pushed": True},
             {"ok": True, "generated": True, "review_passed": True,
-             "publish_attempted": True, "publish_ok": True},
-        ]
+             "publish_attempted": True, "publish_ok": True,
+             "publish_committed": True, "publish_pushed": True},
             {"ok": True, "generated": True, "review_passed": True,
              "publish_attempted": True, "publish_ok": True,
              "publish_committed": True, "publish_pushed": False},
@@ -35,6 +38,7 @@ class EngineStatusMenuTests(unittest.TestCase):
         self.assertEqual(counts["publication_incomplete"], 2)
         self.assertEqual(counts["held"], 0)
         self.assertEqual(counts["failed_or_incomplete"], 2)
+
     def test_task_oriented_top_level_menu_is_compact(self):
         with patch.object(inquirer, "list_input", side_effect=["종료"]) as choose:
             selected = engine._resolve_via_inquirer()
