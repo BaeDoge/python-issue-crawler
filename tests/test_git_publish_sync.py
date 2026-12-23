@@ -6,11 +6,13 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 # Importing the publisher loads shared LLM config. No LLM calls are made by these tests.
 os.environ.setdefault("OMNIROUTE_API_KEY", "unit-test-only")
 
+import publish.git_publish as git_publish  # noqa: E402
 from publish.git_publish import PublishError, _sync_branch  # noqa: E402
 
 
@@ -119,6 +121,66 @@ class SyncBranchTests(unittest.TestCase):
         self.assertEqual(git(self.local, "status", "--porcelain").stdout.strip(), "")
         self.assertFalse((self.local / ".git" / "rebase-merge").exists())
         self.assertFalse((self.local / ".git" / "rebase-apply").exists())
+
+
+    def test_build_failure_blocks_remote_push(self):
+        self._commit(self.local, "article.mdx", "pending article\n", "local article")
+        remote_before = git(
+            self.root, "--git-dir", str(self.origin), "rev-parse", "refs/heads/main"
+        ).stdout.strip()
+        target = {"name": "blog", "repo_path": self.local, "branch": "main"}
+
+        with patch.object(git_publish, "PUBLISH_TARGETS", [target]), patch.object(
+            git_publish,
+            "_run_project_build",
+            return_value={"ok": False, "stage": "프로덕션 빌드", "message": "MDX compile failed"},
+        ):
+            result = git_publish.deploy_pending_commits()
+
+        remote_after = git(
+            self.root, "--git-dir", str(self.origin), "rev-parse", "refs/heads/main"
+        ).stdout.strip()
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["pushed"])
+        self.assertEqual(remote_after, remote_before)
+        self.assertIn("원격 push를 하나도 실행하지 않았습니다", result["message"])
+
+    def test_multiple_local_article_commits_are_pushed_once_after_build(self):
+        self._commit(self.local, "article-one.mdx", "one\n", "first article")
+        self._commit(self.local, "article-two.mdx", "two\n", "second article")
+        target = {"name": "blog", "repo_path": self.local, "branch": "main"}
+
+        with patch.object(git_publish, "PUBLISH_TARGETS", [target]), patch.object(
+            git_publish,
+            "_run_project_build",
+            return_value={"ok": True, "stage": "프로덕션 빌드 통과", "message": "build passed"},
+        ), patch.object(git_publish, "_run_git", wraps=git_publish._run_git) as run_git:
+            result = git_publish.deploy_pending_commits()
+            push_calls = [
+                call for call in run_git.call_args_list
+                if len(call.args) >= 3 and call.args[1:3] == ("push", "origin")
+            ]
+
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["pushed"])
+        self.assertEqual(result["targets"][0]["pending_commits"], 2)
+        self.assertEqual(len(push_calls), 1)
+        self.assertEqual(
+            git(self.root, "--git-dir", str(self.origin), "rev-parse", "refs/heads/main").stdout.strip(),
+            git(self.local, "rev-parse", "HEAD").stdout.strip(),
+        )
+
+    def test_no_pending_commits_do_not_start_build_or_push(self):
+        target = {"name": "blog", "repo_path": self.local, "branch": "main"}
+        with patch.object(git_publish, "PUBLISH_TARGETS", [target]), patch.object(
+            git_publish, "_run_project_build"
+        ) as build:
+            result = git_publish.deploy_pending_commits()
+
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["pushed"])
+        self.assertEqual(result["targets"][0]["pending_commits"], 0)
+        build.assert_not_called()
 
 
 if __name__ == "__main__":
