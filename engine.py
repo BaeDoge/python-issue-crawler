@@ -64,6 +64,8 @@ def _parse_args():
                         help="OmniRoute를 통해 역할별/추가 지정 모델의 실제 생성 호출을 테스트")
     parser.add_argument("--publish-draft", metavar="MDX_PATH",
                         help="이미 생성된(보류 중인) mdx 초안을 포트폴리오 레포에 발행")
+    parser.add_argument("--deploy", action="store_true",
+                        help="누적 로컬 커밋을 전체 빌드 검사 후 한 번씩 원격 push")
     parser.add_argument("--status", action="store_true",
                         help="로컬 초안, PUBLISH_TARGETS 게시글, 중복 소재 및 이력 Git 추적 상태를 점검")
     parser.add_argument("--status-refresh", action="store_true",
@@ -107,6 +109,7 @@ def _resolve_via_inquirer() -> str:
                 "로컬 초안 정리/복구",
                 "연결 및 모델 진단",
                 "검수 완료 초안 직접 발행",
+                "누적 작성분 빌드 검사 후 배포",
                 "종료",
             ],
         )
@@ -188,6 +191,9 @@ def _resolve_via_inquirer() -> str:
         if category == "검수 완료 초안 직접 발행":
             return "manual-publish"
 
+        if category == "누적 작성분 빌드 검사 후 배포":
+            return "deploy"
+
 
 
 def _publication_status(publish_result: dict) -> str:
@@ -196,7 +202,9 @@ def _publication_status(publish_result: dict) -> str:
         if targets and all(item.get("pushed") for item in targets):
             return "pushed"
         if targets and all(item.get("committed") or item.get("ok") for item in targets):
-            return "committed_or_already_present"
+            if any(item.get("committed") and not item.get("pushed") for item in targets):
+                return "committed_pending_push"
+            return "already_present"
         return "published"
     if any(item.get("committed") for item in targets):
         return "partial_publish_failure"
@@ -341,6 +349,19 @@ def publish_draft(mdx_path: str) -> dict:
     print(f"발행 결과:\n{pub['message']}")
     return pub
 
+
+
+def run_manual_deploy() -> dict:
+    """Build-check every repository with pending commits, then push them once."""
+    from publish.git_publish import deploy_pending_commits
+
+    result = deploy_pending_commits()
+    print("배포 결과:\n" + result.get("message", ""))
+    if not result.get("ok"):
+        raise SystemExit(1)
+    if result.get("pushed"):
+        print("모든 사전 빌드 검사를 통과한 저장소의 원격 push를 완료했습니다.")
+    return result
 
 
 def run_status_report(*, refresh_remote: bool = False, json_destination=None) -> dict:
@@ -671,6 +692,9 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
     if topic_key in {"publish-backlog", "maintenance"}:
         run_backlog_maintenance(mode="all", limit=args.backlog_limit)
         return
+    if topic_key == "deploy":
+        run_manual_deploy()
+        return
     if topic_key == "manual-publish":
         mdx_path = input("발행할 한국어 MDX 초안 경로를 입력하세요: ").strip().strip('"')
         if not mdx_path:
@@ -781,6 +805,8 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
                 "review_passed": review_passed,
                 "publish_attempted": publish_attempted,
                 "publish_ok": publish_ok,
+                "publish_committed": bool(publish_result.get("committed")),
+                "publish_pushed": bool(publish_result.get("pushed")),
                 "title": result.get("title", ""),
                 "path": str(result.get("path", "")),
                 "reason": result.get("reason", ""),
@@ -818,12 +844,14 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
     held_count = counts["held"]
     failed = counts["failed_or_incomplete"]
     print("\n" + "=" * 60)
-    print(f"작업 성공(검수 통과 및 요청된 발행 단계 완료): {succeeded}/{len(summary)}")
+    print(f"작업 성공(생성/검수 및 요청한 로컬 반영 완료): {succeeded}/{len(summary)}")
     print(f"MDX 생성: {generated_count}/{len(summary)}")
     print(f"검수 통과: {review_passed_count}/{generated_count if generated_count else 0}")
     print(f"검수 미통과: {review_failed_count}회")
     if publish:
-        print(f"발행 단계 성공: {publish_success_count}회")
+        print(f"원격 push 완료: {publish_success_count}회")
+        if not AUTO_PUSH:
+            print(f"로컬 커밋 완료(원격 배포 대기): {counts['committed_pending_push']}회")
         print(f"발행 미완료/차단: {publication_incomplete_count}회")
     if english_translation_failed_count:
         print(f"영문 번역 실패: {english_translation_failed_count}회")
@@ -840,6 +868,12 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
             status = "영문 번역 실패(이중언어 발행 보류)"
         elif item["publish_attempted"] and not item["publish_ok"]:
             status = "발행 실패"
+        elif item["publish_attempted"] and item.get("publish_pushed"):
+            status = "원격 push 완료"
+        elif item["publish_attempted"] and item.get("publish_committed"):
+            status = "로컬 커밋 완료(원격 배포 대기)"
+        elif item["publish_attempted"] and item["publish_ok"]:
+            status = "기존 게시글 확인(변경 없음)"
         elif not publish:
             status = "생성/검수 완료(발행 생략)"
         else:
@@ -881,6 +915,7 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
         "topics": keys,
         "count_per_topic": count,
         "publish_requested": publish,
+        "auto_push": AUTO_PUSH,
         "publish_targets": target_names,
         "stop_on_error": bool(args.stop_on_error),
         "summary": {
@@ -889,6 +924,7 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
             "review_passed": review_passed_count,
             "review_failed": review_failed_count,
             "published": publish_success_count,
+            "committed_pending_push": counts["committed_pending_push"],
             "publication_incomplete": publication_incomplete_count,
             "translation_failed": english_translation_failed_count,
             "held": held_count,
@@ -910,6 +946,9 @@ def main():
     args = _parse_args()
     if args.backlog_limit is not None and args.backlog_limit < 1:
         raise SystemExit("--backlog-limit은 1 이상의 정수여야 합니다.")
+    if args.deploy:
+        run_manual_deploy()
+        return
     if args.review_candidates is not None:
         if not sys.stdin.isatty():
             raise SystemExit("--review-candidates는 후보를 선택해야 하므로 대화형 터미널에서 실행해주세요.")
