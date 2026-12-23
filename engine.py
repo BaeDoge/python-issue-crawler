@@ -422,9 +422,14 @@ def _prompt_candidate_publication_target() -> tuple[bool, list[str] | None]:
         print("ℹ️ PUBLISH_TARGETS가 없어 생성한 글은 로컬에만 저장됩니다.")
         return False, None
 
+    all_targets_label = (
+        "전체 등록 저장소에 자동 발행(push)"
+        if AUTO_PUSH
+        else "전체 등록 저장소에 로컬 커밋(수동 배포 대기)"
+    )
     labels = {
         "발행하지 않고 로컬에만 저장": [],
-        "전체 등록 저장소에 발행": None,
+        all_targets_label: None,
     }
     for target in PUBLISH_TARGETS:
         labels[f"{target['name']} ({target['branch']})"] = [target["name"]]
@@ -630,8 +635,13 @@ def _prompt_generation_settings(default_count: int = 1, *, force_no_publish: boo
         print("ℹ️ PUBLISH_TARGETS가 없어 생성한 글은 로컬에만 저장됩니다.")
         return count, False, None
 
+    all_targets_label = (
+        "전체 등록 저장소에 자동 발행(push)"
+        if AUTO_PUSH
+        else "전체 등록 저장소에 로컬 커밋(수동 배포 대기)"
+    )
     labels = {
-        "전체 등록 저장소에 발행": None,
+        all_targets_label: None,
         "발행하지 않고 로컬에만 저장": [],
     }
     for target in PUBLISH_TARGETS:
@@ -755,6 +765,8 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
         else ", ".join(target_names) if target_names
         else "로컬 저장"
     )
+    if publish:
+        target_label += " (원격 push)" if AUTO_PUSH else " (로컬 커밋, 수동 배포 대기)"
     print(
         f"\n생성 계획: {', '.join(keys)} / 주제별 {count}편 / 총 {total_runs}회"
         f" / 발행 대상: {target_label}"
