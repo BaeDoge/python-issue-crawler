@@ -16,6 +16,37 @@ _SOURCE_LABEL_RE = re.compile(
 _TASK_CHECKBOX_RE = re.compile(r"(?m)^\s{0,3}(?:[-*+]|(?:\d+[.)]))\s+\[\s\]\s+")
 _STRAY_FRAGMENT_RE = re.compile(r"(?m)^\s*i\s*$")
 
+_HINT_LABEL_RE = re.compile(
+    r"(?im)^\s*(?:>\s*)?(?:[-*+]\s*)?(?:#{1,6}\s*)?(?:\*\*)?(?:힌트\s*\d+|hint\s*\d+)(?:\*\*)?\s*:?.*$"
+)
+_HINT_DETAILS_RE = re.compile(
+    r"(?is)<\s*details\b(?:(?!</?details\b).){0,800}?(?:<\s*summary\b[^>]*>\s*(?:힌트|hint)\s*\d+)"
+)
+_SPOILER_TAG_RE = re.compile(r"<\s*/?\s*Spoiler\b", re.IGNORECASE)
+
+
+def _paragraph_prose(value: str) -> str:
+    html_comment_open = chr(60) + "!--"
+    html_comment_close = "--" + chr(62)
+    prose = re.sub(r"\{/\*[\s\S]*?\*/\}", " ", value or "")
+    prose = re.sub(re.escape(html_comment_open) + r"[\s\S]*?" + re.escape(html_comment_close), " ", prose)
+    prose = _INLINE_CODE_RE.sub(" ", prose)
+    prose = _URL_RE.sub(" ", prose)
+    prose = _TAG_RE.sub(" ", prose)
+    prose = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", prose)
+    prose = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", prose)
+    return " ".join(prose.split())
+
+
+def _is_structural_block(value: str) -> bool:
+    html_comment_open = chr(60) + "!--"
+    return bool(re.match(
+        r"(?s)^\s*(?:#{1,6}\s|>\s|[-*+]\s|\d+[.)]\s|\||<|---|\x60{3,}|\{/\*)",
+        value or "",
+    )) or (value or "").lstrip().startswith(html_comment_open)
+
+
+
 
 def _paragraph_key(value: str) -> str:
     prose = re.sub(r"\{/\*[\s\S]*?\*/\}", " ", value or "")
@@ -88,7 +119,47 @@ def validate_article_prose(sections: dict[str, str]) -> list[str]:
                 f"'{section}' 섹션 안에 별도 출처 목록 제목이 있습니다. "
                 "출처는 발행기가 자동으로 추가하므로 본문 안의 수동 출처 제목과 목록을 제거할 것."
             )
+
+        # Hints are intentionally unsupported because both publishing renderers
+        # do not share a reliable collapsible hint component.
+        if _HINT_LABEL_RE.search(visible_prose) or _HINT_DETAILS_RE.search(prose):
+            issues.append(
+                f"'{section}' 섹션에 힌트 블록이 있습니다. 힌트 1/2 또는 details 힌트를 제거하고 "
+                "'접근 방법'의 짧은 설명으로 통합할 것."
+            )
+        if _SPOILER_TAG_RE.search(prose):
+            issues.append(
+                f"'{section}' 섹션에 공통 렌더러에서 지원하지 않는 Spoiler 컴포넌트가 있습니다. "
+                "힌트 접기 UI를 만들지 말고 핵심 관찰을 본문에 통합할 것."
+            )
+
         for index, paragraph in enumerate(re.split(r"\n\s*\n", prose), 1):
+            if _is_structural_block(paragraph):
+                continue
+            paragraph_text = _paragraph_prose(paragraph)
+            if not paragraph_text:
+                continue
+            korean = bool(re.search(r"[가-힣]", paragraph_text))
+            words = re.findall(r"\b[\w'-]+\b", paragraph_text)
+            sentence_count = len(re.findall(r"[.!?。](?=\s|$)", paragraph_text))
+            if korean:
+                too_long = len(paragraph_text) > 360 or (
+                    sentence_count >= 4 and len(paragraph_text) > 240
+                )
+                size_label = f"{len(paragraph_text)}자"
+            else:
+                too_long = len(words) > 85 or (
+                    sentence_count >= 4 and len(words) > 58
+                )
+                size_label = f"{len(words)}단어"
+            if too_long:
+                issues.append(
+                    f"'{section}' 섹션의 {index}번째 문단이 깁니다({size_label}, {sentence_count}문장). "
+                    "핵심 주장 하나를 중심으로 1~3문장 단락으로 나누고, 이유·절차·예외는 빈 줄로 구분할 것."
+                )
+                if len(issues) >= 8:
+                    return issues[:8]
+
             key = _paragraph_key(paragraph)
             if len(key) < 100 or len(key.split()) < 12:
                 continue
@@ -101,6 +172,7 @@ def validate_article_prose(sections: dict[str, str]) -> list[str]:
                 )
             else:
                 seen[key] = (section, index)
+
 
     return issues[:8]
 
