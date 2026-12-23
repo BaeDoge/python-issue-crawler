@@ -3,6 +3,8 @@ Publish generated MDX to any number of configured Git repositories.
 Targets are defined in the single PUBLISH_TARGETS JSON environment variable.
 """
 
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -176,6 +178,306 @@ def _sync_branch(repo_path: Path, branch: str) -> None:
             stdout=exc.stdout,
             stderr=exc.stderr,
         ) from exc
+
+
+
+
+def _run_project_build(repo_path: Path) -> dict:
+    """Install locked dependencies and run the target repository's production build."""
+    package_file = repo_path / "package.json"
+    if not package_file.is_file():
+        return {
+            "ok": True,
+            "skipped": True,
+            "stage": "빌드 검사 생략",
+            "message": f"{repo_path.name}: package.json이 없어 애플리케이션 빌드를 생략했습니다.",
+        }
+
+    try:
+        package = json.loads(package_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return {
+            "ok": False,
+            "stage": "package.json 확인",
+            "message": f"{repo_path.name}: package.json을 읽거나 파싱하지 못했습니다: {exc}",
+        }
+
+    scripts = package.get("scripts") if isinstance(package, dict) else {}
+    if not isinstance(scripts, dict) or not scripts.get("build"):
+        return {
+            "ok": True,
+            "skipped": True,
+            "stage": "빌드 검사 생략",
+            "message": f"{repo_path.name}: package.json에 build 스크립트가 없어 빌드를 생략했습니다.",
+        }
+
+    npm = "npm.cmd" if os.name == "nt" else "npm"
+    install_command = (
+        [npm, "ci", "--no-audit", "--no-fund"]
+        if (repo_path / "package-lock.json").is_file()
+        or (repo_path / "npm-shrinkwrap.json").is_file()
+        else [npm, "install", "--no-audit", "--no-fund"]
+    )
+    commands = [
+        ("의존성 설치", install_command),
+        ("프로덕션 빌드", [npm, "run", "build"]),
+    ]
+
+    for stage, command in commands:
+        try:
+            completed = subprocess.run(
+                command,
+                cwd=str(repo_path),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=1200,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            stdout = exc.stdout or ""
+            stderr = exc.stderr or ""
+            if isinstance(stdout, bytes):
+                stdout = stdout.decode("utf-8", errors="replace")
+            if isinstance(stderr, bytes):
+                stderr = stderr.decode("utf-8", errors="replace")
+            detail = "\n".join(part for part in (stdout, stderr) if part)[-12000:]
+            return {
+                "ok": False,
+                "stage": stage,
+                "command": " ".join(command),
+                "message": (
+                    f"{repo_path.name}: {stage} 단계가 20분 제한을 초과했습니다.\n"
+                    f"명령: {' '.join(command)}\n{detail}"
+                ),
+            }
+        except OSError as exc:
+            return {
+                "ok": False,
+                "stage": stage,
+                "command": " ".join(command),
+                "message": (
+                    f"{repo_path.name}: {stage} 명령을 실행하지 못했습니다 "
+                    f"({type(exc).__name__}: {exc})."
+                ),
+            }
+
+        output = "\n".join(
+            part.strip() for part in (completed.stdout, completed.stderr) if part and part.strip()
+        )[-12000:]
+        if completed.returncode != 0:
+            return {
+                "ok": False,
+                "stage": stage,
+                "command": " ".join(command),
+                "returncode": completed.returncode,
+                "output": output,
+                "message": (
+                    f"{repo_path.name}: {stage} 단계가 실패했습니다 "
+                    f"(종료 코드 {completed.returncode}).\n"
+                    f"명령: {' '.join(command)}\n{output}"
+                ),
+            }
+
+    return {
+        "ok": True,
+        "skipped": False,
+        "stage": "프로덕션 빌드 통과",
+        "message": f"{repo_path.name}: 의존성 설치와 프로덕션 빌드가 모두 통과했습니다.",
+    }
+
+
+def deploy_pending_commits(target_names: list[str] | None = None) -> dict:
+    """Build every target with unpublished commits, then push only if all builds pass.
+
+    The operation has two phases: synchronize and validate every target first;
+    push is a separate second phase. A dirty worktree, Git synchronization error,
+    dependency installation error, or application build error blocks all pushes.
+    """
+    if not PUBLISH_TARGETS:
+        return {
+            "ok": False,
+            "pushed": False,
+            "targets": [],
+            "message": "PUBLISH_TARGETS가 비어 있습니다. 배포할 저장소가 없습니다.",
+        }
+
+    if target_names is None:
+        selected_targets = list(PUBLISH_TARGETS)
+    else:
+        requested_names = list(dict.fromkeys(
+            str(name).strip() for name in target_names if str(name).strip()
+        ))
+        known_names = {target["name"] for target in PUBLISH_TARGETS}
+        unknown_names = [name for name in requested_names if name not in known_names]
+        if unknown_names:
+            return {
+                "ok": False,
+                "pushed": False,
+                "targets": [],
+                "message": "알 수 없는 발행 대상입니다: " + ", ".join(unknown_names),
+            }
+        selected_set = set(requested_names)
+        selected_targets = [
+            target for target in PUBLISH_TARGETS if target["name"] in selected_set
+        ]
+
+    if not selected_targets:
+        return {
+            "ok": False,
+            "pushed": False,
+            "targets": [],
+            "message": "선택된 배포 대상이 없습니다.",
+        }
+
+    results: list[dict] = []
+    for target in selected_targets:
+        name = target["name"]
+        repo_path = target["repo_path"]
+        branch = target["branch"]
+        row = {
+            "target": name,
+            "ok": False,
+            "pushed": False,
+            "pending_commits": 0,
+            "stage": "Git 사전 검사",
+            "message": "",
+        }
+        results.append(row)
+
+        try:
+            if not (repo_path / ".git").exists():
+                raise PublishError(
+                    f"{name}: {repo_path}가 Git 저장소가 아닙니다.",
+                    stage="Git 저장소 확인",
+                )
+
+            dirty = _run_git(repo_path, "status", "--porcelain", stage="작업 트리 상태 확인")
+            if dirty:
+                raise PublishError(
+                    f"{name}: 미커밋 변경사항이 있어 배포를 중단했습니다. "
+                    "작업 파일을 먼저 커밋하거나 정리해주세요.\n변경 파일:\n" + dirty,
+                    stage="작업 트리 상태 확인",
+                )
+
+            _run_git(repo_path, "checkout", branch, stage="배포 브랜치 checkout")
+            _run_git(repo_path, "fetch", "origin", branch, stage="원격 저장소 fetch")
+            _sync_branch(repo_path, branch)
+
+            counts_text = _run_git(
+                repo_path,
+                "rev-list", "--left-right", "--count", f"HEAD...origin/{branch}",
+                stage="원격 배포 대기 커밋 확인",
+            )
+            try:
+                local_only, remote_only = (int(value) for value in counts_text.split())
+            except (ValueError, TypeError) as exc:
+                raise PublishError(
+                    f"{name}: 원격 커밋 차이를 해석할 수 없습니다: {counts_text!r}",
+                    stage="원격 배포 대기 커밋 확인",
+                ) from exc
+
+            if remote_only:
+                raise PublishError(
+                    f"{name}: 원격 브랜치가 로컬보다 앞서 있어 안전한 배포를 중단했습니다.",
+                    stage="원격 브랜치 동기화 확인",
+                )
+
+            row["pending_commits"] = local_only
+            row["ok"] = True
+            row["stage"] = "배포 대기 커밋 확인"
+            row["message"] = (
+                f"{name}: 원격 배포 대기 커밋 {local_only}개"
+                if local_only
+                else f"{name}: 원격과 동일합니다. 배포 대기 커밋이 없습니다."
+            )
+        except (PublishError, OSError, subprocess.SubprocessError) as exc:
+            row["stage"] = getattr(exc, "stage", row["stage"])
+            row["message"] = f"{name}: 배포 사전 검사 실패\n{exc}"
+
+    preparation_failed = any(not row["ok"] for row in results)
+    pending_rows = [row for row in results if row["ok"] and row["pending_commits"] > 0]
+
+    if preparation_failed:
+        for row in results:
+            if row["ok"] and row["pending_commits"] > 0:
+                row["ok"] = False
+                row["stage"] = "전체 대상 사전 검사"
+                row["message"] += "\n다른 대상의 사전 검사 실패로 전체 배포를 취소했습니다."
+        return {
+            "ok": False,
+            "pushed": False,
+            "targets": results,
+            "message": "\n".join(row["message"] for row in results),
+        }
+
+    if not pending_rows:
+        return {
+            "ok": True,
+            "pushed": False,
+            "targets": results,
+            "message": "\n".join(row["message"] for row in results)
+            + "\n모든 저장소가 원격과 동일합니다. 새 배포를 시작하지 않았습니다.",
+        }
+
+    # Validate all pending targets before pushing any repository.
+    build_failed = False
+    for row in pending_rows:
+        target = next(item for item in selected_targets if item["name"] == row["target"])
+        build = _run_project_build(target["repo_path"])
+        row["build"] = {
+            key: value for key, value in build.items() if key not in {"output"}
+        }
+        row["stage"] = build.get("stage", "프로덕션 빌드")
+        row["message"] += "\n" + build.get("message", "")
+        if not build.get("ok"):
+            row["ok"] = False
+            build_failed = True
+
+    if build_failed:
+        for row in pending_rows:
+            if row["ok"]:
+                row["ok"] = False
+                row["stage"] = "전체 대상 빌드 검사"
+                row["message"] += "\n다른 저장소의 빌드 실패로 모든 원격 push를 취소했습니다."
+        return {
+            "ok": False,
+            "pushed": False,
+            "targets": results,
+            "message": "빌드 검사 실패로 원격 push를 하나도 실행하지 않았습니다.\n"
+            + "\n".join(row["message"] for row in results),
+        }
+
+    # All builds passed. Push once per repository, which coalesces all local article
+    # commits into one Git push and therefore one Vercel deployment trigger per target.
+    for row in pending_rows:
+        target = next(item for item in selected_targets if item["name"] == row["target"])
+        try:
+            _run_git(
+                target["repo_path"],
+                "push", "origin", target["branch"],
+                stage="수동 배포 Git push",
+            )
+            row["pushed"] = True
+            row["ok"] = True
+            row["stage"] = "원격 push 완료"
+            row["message"] += (
+                f"\n{row['target']}: {row['pending_commits']}개 로컬 커밋을 "
+                "한 번의 push로 원격에 반영했습니다."
+            )
+        except (PublishError, OSError, subprocess.SubprocessError) as exc:
+            row["ok"] = False
+            row["stage"] = getattr(exc, "stage", "수동 배포 Git push")
+            row["message"] += f"\n{row['target']}: 원격 push 실패\n{exc}"
+
+    return {
+        "ok": all(row["ok"] for row in results),
+        "pushed": any(row["pushed"] for row in results),
+        "targets": results,
+        "message": "\n".join(row["message"] for row in results),
+    }
+
 
 
 def _safe_relative(value: str | Path) -> Path:
