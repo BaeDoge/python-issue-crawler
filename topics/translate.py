@@ -20,6 +20,10 @@ from verify.rich_mdx import (
     count_markdown_bold_spans,
     validate_rich_mdx_attributes,
 )
+from verify.article_quality import (
+    validate_editorial_readability,
+    validate_algorithm_hints,
+)
 
 MAX_ATTEMPTS = 4
 _HANGUL = re.compile(r"[가-힣]")
@@ -366,6 +370,17 @@ def _fixed_translation_issues(spec, ko: dict, en: dict | None) -> list:
     return list(dict.fromkeys(issues))
 
 
+def _translated_editorial_issues(spec, translated: dict | None) -> list[str]:
+    """Run the same editorial gates before an English translation is accepted."""
+    if not translated:
+        return []
+    sections = translated.get("sections") or {}
+    issues = validate_editorial_readability(sections)
+    if getattr(spec, "key", "") == "algorithm":
+        issues.extend(validate_algorithm_hints(sections, language="en"))
+    return list(dict.fromkeys(issues))
+
+
 def _flexible_translation_prompt(spec, ko: dict) -> str:
     sections = list(ko["sections"].items())
     output_sections = "\n\n".join(
@@ -426,6 +441,7 @@ def _fixed_translation_prompt(spec, ko: dict) -> str:
         "- Do not remove components, rename attributes, alter enum values, or replace a real Callout with a Markdown blockquote.\n"
         "- Translate the actual subject/problem name in the title. Never use generic placeholders such as Core Keywords, Core Keyword, Overview, or Key Concepts.\n"
         "- Do not add or remove information. Keep the same number of code blocks in every section.\n"
+        "- Preserve every existing paragraph break from the Korean source; never merge separate source paragraphs. If English wording makes one translated paragraph too long, split it at a natural sentence boundary into multiple paragraphs without omitting, summarizing, or adding content. Keep each resulting prose paragraph comfortably below 620 visible characters, normally 2–4 sentences (use 2–3 when the sentences are long).\n"
         f"- The title must start with '{spec.category_prefix_en}'.\n"
         "- Section headers must use this exact mapping:\n" + header_map + "\n"
         "- Write concise English. No Korean characters outside code.\n\n"
@@ -556,6 +572,14 @@ def _translation_retry_prompt(
         )
         if structure_guidance:
             parts.append(structure_guidance)
+    if any("너무 깁니다" in issue for issue in issues):
+        parts.append(
+            "The English editorial-readability check rejected one or more long paragraphs. "
+            "Repair only the flagged paragraph(s): preserve every idea, fact, example, technical detail, and sentence in the same order; "
+            "do not delete, summarize, compress away, or invent information. Split each flagged paragraph at natural sentence boundaries "
+            "into multiple Markdown paragraphs, keeping each below 620 visible characters and normally 2–4 sentences (2–3 when sentences are long). "
+            "Do not merge existing paragraphs. Keep all MDX component tags, nesting, code blocks, and links unchanged."
+        )
     return "\n\n".join(parts)
 
 
@@ -864,6 +888,15 @@ def translate_note(
                             en["sections"][en_name], ko["sections"].get(ko_name, "")
                         )
                     translated = en
+
+            # Catch English-only paragraph expansion before treating translation as
+            # successful, so the translator receives the same readability feedback
+            # that the final rendered-MDX gate would otherwise report too late.
+            if translated:
+                editorial_issues = _translated_editorial_issues(spec, translated)
+                if editorial_issues:
+                    issues = list(dict.fromkeys([*issues, *editorial_issues]))
+                    translated = None
 
             metrics = {
                 **_translation_attempt_metrics(raw, spec, flexible, ko=ko),
