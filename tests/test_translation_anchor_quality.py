@@ -18,6 +18,7 @@ from topics.translate import (
     _visual_structure_issues,
     _translation_call_metrics,
     _translate_flexible_result,
+    _translated_editorial_issues,
 )
 
 
@@ -645,6 +646,73 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             "translation_validation_not_improved",
         )
         self.assertFalse(any(item["identical_failure_repeat"] for item in diagnostics))
+
+
+class TranslationEditorialReadabilityTests(unittest.TestCase):
+    def test_long_english_paragraph_is_rejected_before_translation_is_accepted(self):
+        spec = SimpleNamespace(key="algorithm")
+        translated = {
+            "sections": {
+                "Approach": "The method keeps the relevant state. " * 30,
+            }
+        }
+
+        issues = _translated_editorial_issues(spec, translated)
+
+        self.assertTrue(any("Approach" in issue and "너무 깁니다" in issue for issue in issues), issues)
+
+    def test_short_english_paragraph_passes_editorial_gate(self):
+        spec = SimpleNamespace(key="troubleshooting")
+        translated = {
+            "sections": {
+                "Symptom": "The method checks the input and returns the expected result.",
+            }
+        }
+
+        self.assertEqual(_translated_editorial_issues(spec, translated), [])
+
+    def test_algorithm_translation_must_keep_three_progressive_spoilers(self):
+        spec = SimpleNamespace(key="algorithm")
+        translated = {
+            "sections": {
+                "Approach": "The solution uses a sliding window.",
+            }
+        }
+
+        issues = _translated_editorial_issues(spec, translated)
+
+        self.assertTrue(any("Hint 1" in issue and "Hint 2" in issue for issue in issues), issues)
+
+    def test_translation_prompt_preserves_paragraphs_and_all_content(self):
+        spec = SimpleNamespace(
+            category_prefix_en="[Coding Test]",
+            section_names=("접근 방법",),
+            section_names_en=("Approach",),
+        )
+        ko = {
+            "title": "[코딩테스트] Example",
+            "summary": "문제의 핵심 접근을 설명합니다.",
+            "sections": {
+                "접근 방법": "첫 번째 논점입니다. 두 번째 논점입니다.\n\n다음 논점입니다."
+            },
+        }
+
+        prompt = _fixed_translation_prompt(spec, ko)
+
+        self.assertIn("Preserve every existing paragraph break", prompt)
+        self.assertIn("without omitting, summarizing, or adding content", prompt)
+        self.assertIn("below 620 visible characters", prompt)
+
+    def test_retry_prompt_targets_long_paragraphs_without_shortening_content(self):
+        prompt = _translation_retry_prompt(
+            "base translation instructions",
+            ["'Approach' 섹션 2번째 문단이 676자로 너무 깁니다."],
+            "Previous English translation.",
+        )
+
+        self.assertIn("editorial-readability check", prompt)
+        self.assertIn("preserve every idea, fact, example, technical detail", prompt)
+        self.assertIn("Do not merge existing paragraphs", prompt)
 
 
 if __name__ == "__main__":
