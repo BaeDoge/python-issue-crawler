@@ -839,7 +839,8 @@ def run_topic(
             "편집 품질도 평가해라. 항목·키워드만 나열하고 설명을 생략한 문단, 긴 문단, "
             "같은 내용을 반복하는 섹션은 통과시키지 말 것. 다만 목록·표·컴포넌트 사용 자체를 "
             "금지하지 말고, 설명을 더 정확하게 전달하는지 판단할 것."
-        ),        expected_output=expected,
+        ),
+        expected_output=expected,
         deterministic_check_fn=_deterministic_check(
             spec,
             ctx.get("tree_paths"),

@@ -146,6 +146,17 @@ class ArticleProseQualityTests(unittest.TestCase):
         issues = validate_editorial_readability({"원인": paragraph})
         self.assertTrue(any("너무 깁니다" in issue for issue in issues))
 
+    def test_accepts_a_standalone_checklist_component(self):
+        content = (
+            "<Checklist>\n"
+            "- [ ] 입력을 확인합니다.\n"
+            "- [ ] 결과를 검증합니다.\n"
+            "- [ ] 오류를 기록합니다.\n"
+            "- [ ] 처리를 종료합니다.\n"
+            "</Checklist>"
+        )
+        self.assertEqual(validate_editorial_readability({"확인 항목": content}), [])
+
     def test_rejects_sections_that_are_only_a_list(self):
         content = "\n".join([
             "- 첫 번째 항목입니다.",
@@ -177,8 +188,8 @@ class ArticleProseQualityTests(unittest.TestCase):
 
     def test_accepts_english_progressive_algorithm_spoilers(self):
         sections = {"Approach": (
-            '<Spoiler title="Hint 1">Consider the monotonic property of the target operation.</Spoiler>\\n'
-            '<Spoiler title="Hint 2">Track how many active values contain each bit.</Spoiler>\\n'
+            '<Spoiler title="Hint 1">Consider the monotonic property of the target operation.</Spoiler>\n'
+            '<Spoiler title="Hint 2">Track how many active values contain each bit.</Spoiler>\n'
             '<Spoiler title="Solution Outline">Expand the right edge and shrink the left edge when valid.</Spoiler>'
         )}
         self.assertEqual(validate_algorithm_hints(sections, language="en"), [])

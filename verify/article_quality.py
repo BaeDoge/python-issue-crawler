@@ -174,7 +174,13 @@ def validate_editorial_readability(sections: dict[str, str]) -> list[str]:
                 if len(issues) >= 8:
                     return issues
 
-        lines = [line.strip() for line in source.splitlines() if line.strip()]
+        list_source = re.sub(
+            r"<Checklist\b[^>]*>[\s\S]*?</Checklist\s*>",
+            " ",
+            source,
+            flags=re.IGNORECASE,
+        )
+        lines = [line.strip() for line in list_source.splitlines() if line.strip()]
         list_lines = [
             line for line in lines
             if re.match(r"^(?:[-*+]\s+|\d+[.)]\s+)", line)
