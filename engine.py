@@ -204,7 +204,7 @@ def _publication_status(publish_result: dict) -> str:
         if targets and all(item.get("committed") or item.get("ok") for item in targets):
             if any(item.get("committed") and not item.get("pushed") for item in targets):
                 return "committed_pending_push"
-            return "already_present"
+            return "committed_or_already_present"
         return "published"
     if any(item.get("committed") for item in targets):
         return "partial_publish_failure"
