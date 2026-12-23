@@ -9,7 +9,7 @@ class EngineStatusMenuTests(unittest.TestCase):
     def test_generation_summary_separates_review_failures_from_rights_holds(self):
         items = [
             {"ok": True, "generated": True, "review_passed": True,
-             "publish_attempted": True, "publish_ok": True},
+             "publish_attempted": True, "publish_ok": True, "publish_pushed": True},
             {"ok": False, "generated": True, "review_passed": False,
              "publish_attempted": False, "publish_ok": False},
             {"ok": False, "generated": True, "review_passed": False,
@@ -21,12 +21,17 @@ class EngineStatusMenuTests(unittest.TestCase):
             {"ok": True, "generated": True, "review_passed": True,
              "publish_attempted": True, "publish_ok": True},
         ]
+            {"ok": True, "generated": True, "review_passed": True,
+             "publish_attempted": True, "publish_ok": True,
+             "publish_committed": True, "publish_pushed": False},
+        ]
         counts = engine._generation_summary_counts(items, publish=True)
-        self.assertEqual(counts["requested"], 6)
-        self.assertEqual(counts["generated"], 6)
-        self.assertEqual(counts["review_passed"], 4)
+        self.assertEqual(counts["requested"], 7)
+        self.assertEqual(counts["generated"], 7)
+        self.assertEqual(counts["review_passed"], 5)
         self.assertEqual(counts["review_failed"], 2)
         self.assertEqual(counts["published"], 4)
+        self.assertEqual(counts["committed_pending_push"], 1)
         self.assertEqual(counts["publication_incomplete"], 2)
         self.assertEqual(counts["held"], 0)
         self.assertEqual(counts["failed_or_incomplete"], 2)
@@ -45,9 +50,22 @@ class EngineStatusMenuTests(unittest.TestCase):
                 "로컬 초안 정리/복구",
                 "연결 및 모델 진단",
                 "검수 완료 초안 직접 발행",
+                "누적 작성분 빌드 검사 후 배포",
                 "종료",
             ],
         )
+
+
+    def test_manual_deploy_menu_is_available(self):
+        with patch.object(
+            inquirer,
+            "list_input",
+            side_effect=["누적 작성분 빌드 검사 후 배포"],
+        ) as choose:
+            selected = engine._resolve_via_inquirer()
+
+        self.assertEqual(selected, "deploy")
+        self.assertIn("누적 작성분 빌드 검사 후 배포", choose.call_args.kwargs["choices"])
 
     def test_status_audit_is_available_under_status_menu(self):
         with patch.object(
@@ -198,6 +216,10 @@ class EngineStatusMenuTests(unittest.TestCase):
         with patch("sys.argv", ["engine.py", "--maintenance"]):
             args = engine._parse_args()
         self.assertTrue(args.maintenance)
+
+        with patch("sys.argv", ["engine.py", "--deploy"]):
+            args = engine._parse_args()
+        self.assertTrue(args.deploy)
 
     def test_cleanup_cli_flags_are_available(self):
         with patch("sys.argv", ["engine.py", "--cleanup-preview"]):
