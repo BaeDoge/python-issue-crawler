@@ -179,7 +179,7 @@ class EngineStatusMenuTests(unittest.TestCase):
     def test_interactive_generation_can_publish_everywhere_or_keep_local(self):
         targets = [{"name": "blog-a", "branch": "main"}]
         with patch.object(engine, "PUBLISH_TARGETS", targets), patch.object(
-            inquirer, "list_input", side_effect=["2편", "전체 등록 저장소에 발행"]
+            inquirer, "list_input", side_effect=["2편", "전체 등록 저장소에 로컬 커밋(수동 배포 대기)"]
         ):
             count, publish, target_names = engine._prompt_generation_settings()
         self.assertEqual((count, publish, target_names), (2, True, None))
