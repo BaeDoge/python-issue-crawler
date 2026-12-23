@@ -658,7 +658,7 @@ def _generation_summary_counts(summary: list[dict], *, publish: bool) -> dict[st
         ),
         "published": sum(
             1 for item in summary
-            if item.get("publish_attempted") and item.get("publish_pushed")
+            if item.get("publish_attempted") and item.get("publish_ok") and item.get("publish_pushed")
         ),
         "committed_pending_push": sum(
             1 for item in summary
