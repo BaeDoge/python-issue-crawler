@@ -77,6 +77,16 @@ class RichMdxComponentTests(unittest.TestCase):
         self.assertTrue(any("type은 info" in issue for issue in issues))
         self.assertFalse(any("시각 구조" in issue or "시각 블록" in issue for issue in issues))
 
+    def test_accepts_spoiler_with_title(self):
+        self.assertEqual(
+            validate_rich_mdx_components('<Spoiler title="Hint 1">A useful clue.</Spoiler>'),
+            [],
+        )
+
+    def test_rejects_spoiler_without_title(self):
+        issues = validate_rich_mdx_components('<Spoiler>A useful clue.</Spoiler>')
+        self.assertTrue(any("Spoiler" in issue and "title" in issue for issue in issues))
+
     def test_ignores_component_examples_inside_code(self):
         fence = chr(96) * 3
         source = fence + "mdx\n<Callout>literal example</Callout>\n" + fence + "\n일반 설명입니다."

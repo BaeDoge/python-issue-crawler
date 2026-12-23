@@ -2,6 +2,7 @@ import unittest
 
 from verify.article_quality import (
     validate_article_prose, validate_unreviewed_images, validate_korean_polite_style,
+    validate_editorial_readability, validate_algorithm_hints,
 )
 
 
@@ -138,6 +139,65 @@ class ArticleProseQualityTests(unittest.TestCase):
         )
         self.assertEqual(validate_unreviewed_images(content), [])
 
+
+
+    def test_rejects_paragraphs_that_are_too_long(self):
+        paragraph = "핵심 원리를 설명합니다. " * 50
+        issues = validate_editorial_readability({"원인": paragraph})
+        self.assertTrue(any("너무 깁니다" in issue for issue in issues))
+
+    def test_accepts_a_standalone_checklist_component(self):
+        content = (
+            "<Checklist>\n"
+            "- [ ] 입력을 확인합니다.\n"
+            "- [ ] 결과를 검증합니다.\n"
+            "- [ ] 오류를 기록합니다.\n"
+            "- [ ] 처리를 종료합니다.\n"
+            "</Checklist>"
+        )
+        self.assertEqual(validate_editorial_readability({"확인 항목": content}), [])
+
+    def test_rejects_sections_that_are_only_a_list(self):
+        content = "\n".join([
+            "- 첫 번째 항목입니다.",
+            "- 두 번째 항목입니다.",
+            "- 세 번째 항목입니다.",
+            "- 네 번째 항목입니다.",
+        ])
+        issues = validate_editorial_readability({"추가 참고사항": content})
+        self.assertTrue(any("목록 항목만 나열" in issue for issue in issues))
+
+    def test_accepts_explained_lists_and_short_paragraphs(self):
+        content = (
+            "각 단계는 서로 다른 검증을 수행합니다. 먼저 입력을 확인한 뒤 결과를 처리합니다. "
+            "이 순서를 지키면 경계 조건에서 발생하는 오류를 줄일 수 있습니다.\n\n"
+            "- 첫 번째 단계는 입력 형식을 검사합니다.\n"
+            "- 두 번째 단계는 결과를 검증합니다.\n"
+            "- 세 번째 단계는 오류를 기록합니다.\n"
+            "- 마지막 단계는 처리를 종료합니다."
+        )
+        self.assertEqual(validate_editorial_readability({"절차": content}), [])
+
+    def test_requires_progressive_algorithm_spoilers(self):
+        sections = {"접근 방법": (
+            '<Spoiler title="힌트 1">배열을 한 번에 처리하지 말고 조건을 만족하는 구간을 생각합니다.</Spoiler>\n'
+            '<Spoiler title="힌트 2">비트별 등장 횟수를 유지하면 원소를 제거할 때 OR 값을 복원할 수 있습니다.</Spoiler>\n'
+            '<Spoiler title="풀이 순서">오른쪽 포인터를 이동하고 조건을 만족하면 왼쪽 포인터를 줄입니다.</Spoiler>'
+        )}
+        self.assertEqual(validate_algorithm_hints(sections), [])
+
+    def test_accepts_english_progressive_algorithm_spoilers(self):
+        sections = {"Approach": (
+            '<Spoiler title="Hint 1">Consider the monotonic property of the target operation.</Spoiler>\n'
+            '<Spoiler title="Hint 2">Track how many active values contain each bit.</Spoiler>\n'
+            '<Spoiler title="Solution Outline">Expand the right edge and shrink the left edge when valid.</Spoiler>'
+        )}
+        self.assertEqual(validate_algorithm_hints(sections, language="en"), [])
+
+    def test_rejects_missing_or_reordered_algorithm_hints(self):
+        sections = {"접근 방법": '<Spoiler title="힌트 2">핵심 자료구조를 설명합니다.</Spoiler>'}
+        issues = validate_algorithm_hints(sections)
+        self.assertTrue(any("Spoiler" in issue for issue in issues))
 
 if __name__ == "__main__":
     unittest.main()

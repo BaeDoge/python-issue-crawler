@@ -53,7 +53,10 @@ def validate_rich_mdx_attributes(text: str) -> list[str]:
         name, attrs_raw, _slash = match.groups()
         attrs = _attributes(attrs_raw)
 
-        if name == "Callout":
+        if name == "Spoiler":
+            if not attrs.get("title", "").strip():
+                issues.append('<Spoiler>에는 힌트 내용을 설명하는 title 속성이 필요합니다.')
+        elif name == "Callout":
             if not attrs.get("title", "").strip():
                 issues.append('<Callout>에는 독자가 내용을 즉시 파악할 수 있는 title 속성을 지정할 것.')
             if attrs.get("type") and attrs["type"] not in {"info", "tip", "warning", "success", "important"}:
@@ -104,7 +107,10 @@ def validate_rich_mdx_components(text: str) -> list[str]:
     # Components are optional. Validate structure only when a component is present.
 
     for name, attrs in openings:
-        if name == "Callout":
+        if name == "Spoiler":
+            if not attrs.get("title", "").strip():
+                issues.append('<Spoiler>에는 힌트 내용을 설명하는 title 속성이 필요합니다.')
+        elif name == "Callout":
             if attrs.get("type") and attrs["type"] not in {"info", "tip", "warning", "success", "important"}:
                 issues.append("<Callout>의 type은 info, tip, warning, success, important 중 하나여야 합니다.")
         elif name == "Step":

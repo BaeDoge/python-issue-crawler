@@ -44,6 +44,7 @@ from verify.mdx import validate_mdx_markup
 from verify.rich_mdx import validate_rich_mdx_components
 from verify.article_quality import (
     validate_article_prose, validate_unreviewed_images, validate_korean_polite_style,
+    validate_editorial_readability, validate_algorithm_hints,
 )
 from sources.evidence import EvidenceBundle
 from topics.note_format import parse_note_text
@@ -194,6 +195,9 @@ def _writer_prompt(spec: TopicSpec, chosen_title: str, context_text: str) -> str
         "Markdown 링크의 URL은 안전한 URL 인코딩을 사용하고, 본문 속 태그처럼 보이는 문자열은 '&lt;'와 '&gt;'로 표시할 것. "
         "단, 코드 블록·인라인 코드·실제 비교 연산자와 허용된 MDX 컴포넌트는 의미를 보존할 것\n"
         "- 일반론으로 문단을 늘이지 말고, 한 문단에는 핵심 주장 하나를 설명할 것\n"
+        "- 목록만 길게 나열하는 글을 쓰지 말 것. 목록은 동질적인 항목을 간결하게 비교·열거할 때만 사용하고, 각 항목의 이유·작동 원리·결과는 설명 문단으로 풀어 쓸 것\n"
+        "- 중요한 개념은 근거와 작동 과정을 연결해 설명할 것. 용어 정의나 기능 이름을 한 줄씩 나열하고 끝내지 말 것\n"
+        "- 한 문단이 4문장을 넘거나 지나치게 길어지면 논점에 따라 나누고, 문단마다 하나의 질문에 답할 것\n"
         "- 작성자가 직접 경험하거나 실행했다고 제공되지 않은 일을 1인칭 경험담으로 서술하지 않는다. 반대로 '직접 실행하지 않았다', 'AI가 작성했다' 같은 메타 설명도 본문에 넣지 않는다. 자료와 저장소에서 확인한 사실을 근거 중심으로 설명한다.\n"
         "- 'AI가 실수할 수 있습니다', '참고하시기 바랍니다', '도움이 되셨길 바랍니다', '반드시 전문가와 상담하세요'처럼 주제와 무관한 면책·당부·상투적 마무리를 넣지 않는다.\n"
         "- 보안 위험, 지원 종료, 호환성 제약 등 독자의 기술적 판단에 필요한 경고는 삭제하지 말고, 적용 대상과 근거를 구체적으로 밝혀 짧게 설명한다.\n"
@@ -224,6 +228,7 @@ def _writer_prompt(spec: TopicSpec, chosen_title: str, context_text: str) -> str
         "MDX 편집 디자인 규칙 — 아래 지침은 발행 품질 기준이다:\n"
         "- 짧은 문단과 명확한 섹션을 우선한다. 목록·표·코드·MDX 컴포넌트는 실제 정보 구조를 더 쉽게 이해하게 할 때만 사용한다.\n"
         "- MDX 컴포넌트 개수나 시각적 장식에 대한 최소 기준은 없다. 평문 문단과 코드만으로 충분하면 그대로 둔다.\n"
+        "- Spoiler: <Spoiler title=\"힌트 1\">짧고 구체적인 힌트</Spoiler>. 알고리즘 문제 풀이의 접근 방법 섹션에만 힌트 1, 힌트 2, 풀이 순서를 각각 독립적으로 접고 펼칠 수 있도록 배치한다. 힌트에는 정답 코드나 전체 풀이를 넣지 않는다.\n"
         "- Callout은 독자가 놓치기 쉬운 핵심 결과나 구체적인 적용 조건을 별도로 강조할 때만 사용한다. 일반적인 '참고', '주의', 결론 요약을 채우기 위해 억지로 만들지 않는다.\n"
         "- 컴포넌트는 아래 API와 속성을 정확히 지킨다. 지원하지 않는 속성이나 자체 제작한 JSX 이름을 만들지 않는다.\n"
         "- Callout: <Callout type=\"info|tip|warning|success|important\" title=\"짧은 제목\">본문</Callout>. type과 title은 의미에 맞게 선택한다.\n"
@@ -367,6 +372,9 @@ def _deterministic_check(
         issues.extend(validate_mdx_markup(draft_raw, allowed_components=MDX_ALLOWED_COMPONENTS))
         issues.extend(validate_rich_mdx_components(draft_raw))
         issues.extend(validate_article_prose(sections))
+        issues.extend(validate_editorial_readability(sections))
+        if spec.key == "algorithm":
+            issues.extend(validate_algorithm_hints(sections, language="ko"))
         issues.extend(validate_unreviewed_images(draft_raw))
 
         all_text = title + " " + (data.get("summary", "") or "") + " " + json.dumps(sections, ensure_ascii=False)
@@ -826,7 +834,12 @@ def run_topic(
         writer_agent=writer,
         critic_agent=reviewer,
         initial_prompt=prompt,
-        critique_instructions=f"아래 '{spec.label}' 초안을 다음 기준으로 평가해라: {spec.reviewer_checklist}",
+        critique_instructions=(
+            f"아래 '{spec.label}' 초안을 다음 기준으로 평가해라: {spec.reviewer_checklist}\n\n"
+            "편집 품질도 평가해라. 항목·키워드만 나열하고 설명을 생략한 문단, 긴 문단, "
+            "같은 내용을 반복하는 섹션은 통과시키지 말 것. 다만 목록·표·컴포넌트 사용 자체를 "
+            "금지하지 말고, 설명을 더 정확하게 전달하는지 판단할 것."
+        ),
         expected_output=expected,
         deterministic_check_fn=_deterministic_check(
             spec,
@@ -1025,6 +1038,11 @@ def run_topic(
     rendered_issues = validate_mdx_markup(
         rendered_mdx, allowed_components=MDX_ALLOWED_COMPONENTS
     )
+    rendered_issues.extend(validate_rich_mdx_components(rendered_mdx))
+    rendered_issues.extend(validate_article_prose(data["sections"]))
+    rendered_issues.extend(validate_editorial_readability(data["sections"]))
+    if spec.key == "algorithm":
+        rendered_issues.extend(validate_algorithm_hints(data["sections"], language="ko"))
     if rendered_issues:
         result["passed"] = False
         result["final_issues"] = list(result.get("final_issues", [])) + rendered_issues
@@ -1063,6 +1081,12 @@ def run_topic(
                 english_issues = validate_mdx_markup(
                     english_mdx, allowed_components=MDX_ALLOWED_COMPONENTS
                 )
+
+                english_issues.extend(validate_rich_mdx_components(english_mdx))
+                english_issues.extend(validate_article_prose(en_data["sections"]))
+                english_issues.extend(validate_editorial_readability(en_data["sections"]))
+                if spec.key == "algorithm":
+                    english_issues.extend(validate_algorithm_hints(en_data["sections"], language="en"))
                 if english_issues:
                     en_path = None
                     result["english_translation_failed"] = True

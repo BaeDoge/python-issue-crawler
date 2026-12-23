@@ -185,7 +185,7 @@ def _ko_markdown(spec, ko: dict) -> str:
 
 
 _VISUAL_COMPONENT_NAMES = {
-    "Callout", "Steps", "Step", "Compare", "ComparePanel", "Checklist",
+    "Callout", "Spoiler", "Steps", "Step", "Compare", "ComparePanel", "Checklist",
     "StatGrid", "Stat", "Terminal", "FileTree", "Timeline", "TimelineItem",
 }
 _COMPONENT_TAG_SEQUENCE_RE = re.compile(r"</?([A-Z][A-Za-z0-9_.]*)\b[^<>]*?/?>", re.DOTALL)
@@ -234,7 +234,8 @@ def _visual_structure_contract(ko: dict) -> str:
     lines.extend([
         "- Do not omit a block because its inner text appears repetitive. Translate its text in place.",
         "- Do not move a component to another section or replace Steps/Compare/Checklist with a plain list or table.",
-        "- Keep component tag names, self-closing syntax, nesting, and attribute names unchanged. Translate only human-readable attribute values.",
+        "- Keep component tag names, self-closing syntax, nesting, and attribute names unchanged. Translate only human-readable attribute values.\n"
+        "- Translate algorithm Spoiler titles exactly: '힌트 1' to 'Hint 1', '힌트 2' to 'Hint 2', and '풀이 순서' to 'Solution Outline'.",
     ])
     return "\n".join(lines)
 

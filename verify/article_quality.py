@@ -134,3 +134,113 @@ def validate_unreviewed_images(text: str) -> list[str]:
         )
     return issues
 
+
+
+
+def _visible_editorial_text(value: str) -> str:
+    """Remove non-prose syntax while preserving text inside MDX blocks."""
+    prose = mask_fenced_code_blocks(value or "")
+    prose = re.sub(r"\{/\*[\s\S]*?\*/\}", " ", prose)
+    prose = re.sub(r"<!--[\s\S]*?-->", " ", prose)
+    prose = _INLINE_CODE_RE.sub(" ", prose)
+    prose = _URL_RE.sub(" ", prose)
+    prose = _TAG_RE.sub(" ", prose)
+    prose = re.sub(r"\]\((?:<[^>]+>|[^)]+)\)", "]", prose)
+    prose = re.sub(r"(?m)^\s{0,3}(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)", "", prose)
+    return " ".join(prose.split())
+
+
+def validate_editorial_readability(sections: dict[str, str]) -> list[str]:
+    """Reject list-only sections and unusually long prose paragraphs."""
+    issues: list[str] = []
+
+    for section, content in (sections or {}).items():
+        source = mask_fenced_code_blocks(content or "")
+        source = re.sub(r"\{/\*[\s\S]*?\*/\}", " ", source)
+        source = re.sub(r"<!--[\s\S]*?-->", " ", source, flags=re.DOTALL)
+
+        paragraphs = re.split(r"\n\s*\n", source)
+        for index, paragraph in enumerate(paragraphs, 1):
+            raw = paragraph.strip()
+            if not raw or re.match(r"^(?:[-*+]\s+|\d+[.)]\s+)", raw):
+                continue
+            visible = _visible_editorial_text(raw)
+            sentence_count = len(re.findall(r"[.!?。](?:\s|$)", visible))
+            if len(visible) >= 620 and sentence_count >= 4:
+                issues.append(
+                    f"'{section}' 섹션 {index}번째 문단이 {len(visible)}자로 너무 깁니다. "
+                    "핵심 설명을 유지하면서 2~4문장 단위로 나누고 문단마다 한 가지 논점을 설명할 것."
+                )
+                if len(issues) >= 8:
+                    return issues
+
+        list_source = re.sub(
+            r"<Checklist\b[^>]*>[\s\S]*?</Checklist\s*>",
+            " ",
+            source,
+            flags=re.IGNORECASE,
+        )
+        lines = [line.strip() for line in list_source.splitlines() if line.strip()]
+        list_lines = [
+            line for line in lines
+            if re.match(r"^(?:[-*+]\s+|\d+[.)]\s+)", line)
+        ]
+        if len(list_lines) >= 4:
+            list_chars = sum(len(_visible_editorial_text(line)) for line in list_lines)
+            all_chars = len(_visible_editorial_text(source))
+            prose_chars = max(0, all_chars - list_chars)
+            ratio = list_chars / max(1, all_chars)
+            if ratio >= 0.72 and prose_chars < 140:
+                issues.append(
+                    f"'{section}' 섹션이 설명 없이 목록 항목만 나열하고 있습니다. "
+                    "목록을 줄이고 각 선택지·단계가 필요한 이유, 작동 원리, 결과를 문단으로 설명할 것."
+                )
+
+    return issues[:8]
+
+
+def validate_algorithm_hints(sections: dict[str, str], *, language: str = "ko") -> list[str]:
+    """Require three progressive, non-empty Spoiler hints in the algorithm approach section."""
+    approach = (
+        (sections or {}).get("접근 방법")
+        or (sections or {}).get("Approach")
+        or ""
+    )
+    issues: list[str] = []
+    matches = list(re.finditer(
+        r"<Spoiler\b([^>]*)>([\s\S]*?)</Spoiler\s*>",
+        approach,
+        flags=re.IGNORECASE,
+    ))
+    expected = (
+        ["힌트 1", "힌트 2", "풀이 순서"]
+        if language.casefold().startswith("ko")
+        else ["Hint 1", "Hint 2", "Solution Outline"]
+    )
+    title_re = re.compile(r"""\btitle\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+    observed: list[str] = []
+
+    for match in matches:
+        title_match = title_re.search(match.group(1))
+        title = title_match.group(1).strip() if title_match else ""
+        observed.append(title)
+        visible = _visible_editorial_text(match.group(2))
+        if len(visible) < 18:
+            issues.append(
+                f"접이식 힌트 '{title or '(제목 없음)'}'의 설명이 너무 짧습니다. "
+                "정답을 노출하지 않는 구체적인 관찰이나 구현 단계를 작성할 것."
+            )
+        if chr(96) * 3 in match.group(2):
+            issues.append(
+                f"접이식 힌트 '{title or '(제목 없음)'}'에 코드가 포함되어 있습니다. "
+                "힌트에는 풀이 방향만 설명하고 정답 코드는 풀이 섹션에 둘 것."
+            )
+
+    if observed != expected:
+        expected_tags = " → ".join(f'<Spoiler title="{title}">' for title in expected)
+        issues.append(
+            "알고리즘 접근 방법에는 순서대로 "
+            + expected_tags
+            + "를 배치해야 합니다. 각 힌트는 독립적으로 접고 펼칠 수 있어야 하며 순서를 바꾸지 말 것."
+        )
+    return issues[:8]
