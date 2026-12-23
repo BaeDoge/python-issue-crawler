@@ -87,6 +87,19 @@ class RichMdxComponentTests(unittest.TestCase):
         issues = validate_rich_mdx_components('<Spoiler>A useful clue.</Spoiler>')
         self.assertTrue(any("Spoiler" in issue and "title" in issue for issue in issues))
 
+    def test_env_example_enables_spoiler_component(self):
+        from pathlib import Path
+
+        env_example = Path(__file__).resolve().parents[1] / ".env.example"
+        lines = [
+            line.strip()
+            for line in env_example.read_text(encoding="utf-8").splitlines()
+            if line.strip().startswith("MDX_ALLOWED_COMPONENTS=")
+        ]
+        self.assertEqual(len(lines), 1)
+        allowed = lines[0].split("=", 1)[1].split(",")
+        self.assertIn("Spoiler", {item.strip() for item in allowed})
+
     def test_ignores_component_examples_inside_code(self):
         fence = chr(96) * 3
         source = fence + "mdx\n<Callout>literal example</Callout>\n" + fence + "\n일반 설명입니다."
