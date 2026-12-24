@@ -219,10 +219,10 @@ def _paragraph_readability_issues(
     if language == "en":
         word_count = len(visible.split())
         max_words = int(rules["max_paragraph_words"])
-        if word_count > max_words and len(sentences) >= minimum_sentences:
+        if word_count > max_words:
             issues.append(
                 f"'{section}' 섹션 {index}번째 영문 문단이 {word_count}단어로 너무 깁니다 "
-                f"(기준: {minimum_sentences}문장 이상일 때 {max_words}단어 초과). "
+                f"(문단 기준: {max_words}단어 초과). "
                 "기존 정보와 문장 순서를 유지하면서 자연스러운 문장 경계에서 문단을 나눌 것."
             )
         max_sentence_words = int(rules["max_sentence_words"])
