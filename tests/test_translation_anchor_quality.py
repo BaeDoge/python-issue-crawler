@@ -701,7 +701,8 @@ class TranslationEditorialReadabilityTests(unittest.TestCase):
 
         self.assertIn("Preserve every existing paragraph break", prompt)
         self.assertIn("without omitting, summarizing, or adding content", prompt)
-        self.assertIn("below 620 visible characters", prompt)
+        self.assertIn("90 words or fewer", prompt)
+        self.assertIn("40 words or fewer", prompt)
 
     def test_retry_prompt_targets_long_paragraphs_without_shortening_content(self):
         prompt = _translation_retry_prompt(
