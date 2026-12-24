@@ -225,6 +225,16 @@ class ForeignLanguageMixingTests(unittest.TestCase):
         )
         self.assertEqual(detect_foreign_language_mixing(text), [])
 
+    def test_does_not_treat_english_apostrophes_as_quote_boundaries(self):
+        issues = detect_foreign_language_mixing("It's important that 此类 text is rejected.")
+        self.assertTrue(issues, issues)
+
+    def test_ignores_single_quoted_source_excerpt(self):
+        self.assertEqual(
+            detect_foreign_language_mixing("원문 표현은 '此类'로 표시되어 있습니다."),
+            [],
+        )
+
     def test_ignores_cjk_inside_quoted_literals(self):
         self.assertEqual(
             detect_foreign_language_mixing('문자열 "此类"는 원문 그대로 인용했습니다.'),
