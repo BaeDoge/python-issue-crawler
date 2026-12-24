@@ -28,6 +28,32 @@ class TopicDuplicateDetectionTests(unittest.TestCase):
 
         self.assertIsNone(find_duplicate_topic(second, None, [{"title": first}]))
 
+    def test_different_leetcode_problem_numbers_are_not_semantic_duplicates(self):
+        previous = "[코딩테스트] LeetCode 53 Maximum Subarray"
+        candidate = "[코딩테스트] LeetCode 1749 Maximum Absolute Sum of Any Subarray"
+
+        self.assertIsNone(find_duplicate_topic(
+            candidate, None, [{"title": previous}], topic_key="algorithm"
+        ))
+
+    def test_same_leetcode_problem_number_is_duplicate(self):
+        previous = "[코딩테스트] LeetCode 1749 Maximum Absolute Sum of Any Subarray"
+        candidate = "[코딩테스트] LeetCode 1749 최대 부분 배열 합의 절댓값"
+
+        duplicate = find_duplicate_topic(
+            candidate, None, [{"title": previous}], topic_key="algorithm"
+        )
+        self.assertIsNotNone(duplicate)
+        self.assertEqual(duplicate["reason"], "동일한 LeetCode 문제 번호")
+
+    def test_algorithm_without_problem_number_requires_exact_title(self):
+        previous = "[코딩테스트] Maximum Subarray Sum"
+        candidate = "[코딩테스트] Maximum Absolute Subarray Sum"
+
+        self.assertIsNone(find_duplicate_topic(
+            candidate, None, [{"title": previous}], topic_key="algorithm"
+        ))
+
     def test_same_stackoverflow_question_is_duplicate_even_with_query_variants(self):
         first = "List sort returns None"
         second = "Python list.sort NoneType"
