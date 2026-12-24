@@ -441,7 +441,7 @@ def _fixed_translation_prompt(spec, ko: dict) -> str:
         "- Do not remove components, rename attributes, alter enum values, or replace a real Callout with a Markdown blockquote.\n"
         "- Translate the actual subject/problem name in the title. Never use generic placeholders such as Core Keywords, Core Keyword, Overview, or Key Concepts.\n"
         "- Do not add or remove information. Keep the same number of code blocks in every section.\n"
-        "- Preserve every existing paragraph break from the Korean source; never merge separate source paragraphs. If English wording makes one translated paragraph too long, split it at a natural sentence boundary into multiple paragraphs without omitting, summarizing, or adding content. Keep English prose paragraphs at 90 words or fewer when they contain 4 or more sentences, and keep each sentence at 40 words or fewer. These are readability limits, not a reason to delete or summarize content.\n"
+        "- Preserve every existing paragraph break from the Korean source; never merge separate source paragraphs. If English wording makes one translated paragraph too long, split it at a natural sentence boundary into multiple paragraphs without omitting, summarizing, or adding content. Keep every English prose paragraph at 90 words or fewer and every sentence at 40 words or fewer. These are readability limits, not a reason to delete or summarize content.\n"
         f"- The title must start with '{spec.category_prefix_en}'.\n"
         "- Section headers must use this exact mapping:\n" + header_map + "\n"
         "- Write concise English. No Korean characters outside code.\n\n"
@@ -577,7 +577,7 @@ def _translation_retry_prompt(
             "The English editorial-readability check rejected one or more long paragraphs. "
             "Repair only the flagged paragraph(s): preserve every idea, fact, example, technical detail, and sentence in the same order; "
             "do not delete, summarize, compress away, or invent information. Split each flagged paragraph at natural sentence boundaries "
-            "into multiple Markdown paragraphs, keeping paragraphs at 90 words or fewer when they contain 4 or more sentences, "
+            "into multiple Markdown paragraphs, keeping every paragraph at 90 words or fewer, "
             "and each sentence at 40 words or fewer. "
             "Do not merge existing paragraphs. Keep all MDX component tags, nesting, code blocks, and links unchanged."
         )
