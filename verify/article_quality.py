@@ -190,7 +190,7 @@ def _visible_editorial_text(value: str) -> str:
 def _split_prose_sentences(value: str) -> list[str]:
     return [
         sentence.strip()
-        for sentence in re.split(r"(?<=[.!?。])\\s+", value or "")
+        for sentence in re.split(r"(?<=[.!?。])\s+", value or "")
         if sentence.strip()
     ]
 
@@ -272,13 +272,13 @@ def validate_editorial_readability(
 
     for section, content in (sections or {}).items():
         source = mask_fenced_code_blocks(content or "")
-        source = re.sub(r"\\{/\\*[\\s\\S]*?\\*/\\}", " ", source)
-        source = re.sub(r"<!--[\\s\\S]*?-->", " ", source, flags=re.DOTALL)
+        source = re.sub(r"\{/\*[\s\S]*?\*/\}", " ", source)
+        source = re.sub(r"<!--[\s\S]*?-->", " ", source, flags=re.DOTALL)
 
-        paragraphs = re.split(r"\\n\\s*\\n", source)
+        paragraphs = re.split(r"\n\s*\n", source)
         for index, paragraph in enumerate(paragraphs, 1):
             raw = paragraph.strip()
-            if not raw or re.match(r"^(?:[-*+]\\s+|\\d+[.)]\\s+)", raw):
+            if not raw or re.match(r"^(?:[-*+]\s+|\d+[.)]\s+)", raw):
                 continue
             visible = _visible_editorial_text(raw)
             issues.extend(_paragraph_readability_issues(
@@ -290,7 +290,7 @@ def validate_editorial_readability(
                 return issues[:8]
 
         list_source = re.sub(
-            r"<Checklist\\b[^>]*>[\\s\\S]*?</Checklist\\s*>",
+            r"<Checklist\b[^>]*>[\s\S]*?</Checklist\s*>",
             " ",
             source,
             flags=re.IGNORECASE,
@@ -298,7 +298,7 @@ def validate_editorial_readability(
         lines = [line.strip() for line in list_source.splitlines() if line.strip()]
         list_lines = [
             line for line in lines
-            if re.match(r"^(?:[-*+]\\s+|\\d+[.)]\\s+)", line)
+            if re.match(r"^(?:[-*+]\s+|\d+[.)]\s+)", line)
         ]
         if len(list_lines) >= 4:
             list_chars = sum(len(_visible_editorial_text(line)) for line in list_lines)
