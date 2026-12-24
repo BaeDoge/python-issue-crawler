@@ -5,15 +5,15 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from verify.article_quality import READABILITY, validate_editorial_readability
+from verify.article_quality import READABILITY, _readability_enabled, validate_editorial_readability
 
 
 _FRONTMATTER_RE = re.compile(
-    r"\\A---[ \\t]*\\r?\\n.*?\\r?\\n---[ \\t]*\\r?\\n",
+    r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*\r?\n",
     re.DOTALL,
 )
-_HEADING_RE = re.compile(r"^##[ \\t]+(.+?)\\s*$")
-_FENCE_RE = re.compile(r"^\\s{0,3}(`{3,}|~{3,})")
+_HEADING_RE = re.compile(r"^##[ \t]+(.+?)\s*$")
+_FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 _SOURCE_HEADINGS = {
     "출처", "출처 및 참고", "참고문헌", "참고 자료",
     "sources", "references",
@@ -32,7 +32,7 @@ def _extract_readability_sections(mdx: str) -> dict[str, str]:
 
     def flush() -> None:
         if current_heading and not skip_current:
-            sections[current_heading] = "\\n".join(current_lines).strip()
+            sections[current_heading] = "\n".join(current_lines).strip()
 
     for line in body.splitlines():
         fence_match = _FENCE_RE.match(line)
@@ -116,7 +116,7 @@ def audit_readability(project_root: str | Path) -> dict:
     return {
         "schema_version": 1,
         "mode": "read_only_audit",
-        "thresholds_enabled": True,
+        "thresholds_enabled": _readability_enabled(),
         "readability_language_aware": READABILITY,
         "legacy_mode_when_disabled": {
             "paragraph_chars": 620,
