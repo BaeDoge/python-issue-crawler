@@ -141,19 +141,19 @@ def _mask_non_prose(text: str) -> str:
     """Remove code, URLs, Markdown/HTML quotes, and quoted literals before language checks."""
     prose = mask_fenced_code_blocks(text or "")
     prose = re.sub(r"`[^`]*`", " ", prose)
-    prose = re.sub(r"https?://\\S+", " ", prose)
-    prose = re.sub(r"\\]\\(\\s*[^)]+\\)", "]", prose)
+    prose = re.sub(r"https?://\S+", " ", prose)
+    prose = re.sub(r"\]\(\s*[^)]+\)", "]", prose)
     prose = re.sub(r"(?<![A-Za-z0-9])(?:[A-Za-z0-9_.-]+/){1,}[A-Za-z0-9_.+@-]+", " ", prose)
 
     # Quoted source material is retained for readers but must not trigger the
     # Korean-prose language gate. Cover Markdown and HTML blockquotes first.
-    prose = re.sub(r"(?m)^\\s{0,3}>.*$", " ", prose)
-    prose = re.sub(r"<blockquote\\b[^>]*>[\\s\\S]*?</blockquote\\s*>", " ", prose, flags=re.IGNORECASE)
+    prose = re.sub(r"(?m)^\s{0,3}>.*$", " ", prose)
+    prose = re.sub(r"<blockquote\b[^>]*>[\s\S]*?</blockquote\s*>", " ", prose, flags=re.IGNORECASE)
     for opening, closing in (
         ('"', '"'), ("'", "'"), ("“", "”"), ("‘", "’"),
         ("「", "」"), ("『", "』"), ("《", "》"), ("〈", "〉"),
     ):
-        pattern = re.escape(opening) + r"[^" + re.escape(closing) + r"\\n]*" + re.escape(closing)
+        pattern = re.escape(opening) + r"[^" + re.escape(closing) + r"\n]*" + re.escape(closing)
         prose = re.sub(pattern, " ", prose)
     return prose
 
@@ -161,8 +161,8 @@ def _mask_non_prose(text: str) -> str:
 def detect_foreign_language_mixing(text: str) -> list[str]:
     """Reject any Han or Japanese kana in Korean prose outside code and quoted text."""
     prose = _mask_non_prose(text)
-    has_han = re.search(r"[\\u3400-\\u4dbf\\u4e00-\\u9fff\\uf900-\\ufaff]", prose) is not None
-    has_japanese_kana = re.search(r"[\\u3040-\\u30ff\\uff66-\\uff9f]", prose) is not None
+    has_han = re.search(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]", prose) is not None
+    has_japanese_kana = re.search(r"[\u3040-\u30ff\uff66-\uff9f]", prose) is not None
     if has_han or has_japanese_kana:
         return [
             "한국어 본문에 한자 또는 일본어 문자가 남아 있음 — 코드·인용문이 아니라면 자연스러운 한국어로 바꿀 것"
