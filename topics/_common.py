@@ -44,7 +44,7 @@ from verify.mdx import validate_mdx_markup
 from verify.rich_mdx import validate_rich_mdx_components
 from verify.article_quality import (
     validate_article_prose, validate_unreviewed_images, validate_korean_polite_style,
-    validate_editorial_readability, validate_algorithm_hints,
+    validate_editorial_readability, validate_algorithm_hints, build_plain_text_for_style,
 )
 from sources.evidence import EvidenceBundle
 from topics.note_format import parse_note_text
@@ -377,7 +377,11 @@ def _deterministic_check(
             issues.extend(validate_algorithm_hints(sections, language="ko"))
         issues.extend(validate_unreviewed_images(draft_raw))
 
-        all_text = title + " " + (data.get("summary", "") or "") + " " + json.dumps(sections, ensure_ascii=False)
+        all_text = build_plain_text_for_style(
+            title,
+            data.get("summary", "") or "",
+            sections,
+        )
         body_chars = sum(len((content or "").strip()) for _, content in section_items)
         if spec.min_total_chars and body_chars < spec.min_total_chars:
             issues.append(
@@ -1084,7 +1088,9 @@ def run_topic(
 
                 english_issues.extend(validate_rich_mdx_components(english_mdx))
                 english_issues.extend(validate_article_prose(en_data["sections"]))
-                english_issues.extend(validate_editorial_readability(en_data["sections"]))
+                english_issues.extend(validate_editorial_readability(
+                    en_data["sections"], language="en"
+                ))
                 if spec.key == "algorithm":
                     english_issues.extend(validate_algorithm_hints(en_data["sections"], language="en"))
                 if english_issues:
