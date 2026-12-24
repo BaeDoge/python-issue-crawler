@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 
 from verify.code_blocks import mask_fenced_code_blocks
@@ -15,6 +16,42 @@ _SOURCE_LABEL_RE = re.compile(
 )
 _TASK_CHECKBOX_RE = re.compile(r"(?m)^\s{0,3}(?:[-*+]|(?:\d+[.)]))\s+\[\s\]\s+")
 _STRAY_FRAGMENT_RE = re.compile(r"(?m)^\s*i\s*$")
+
+
+READABILITY = {
+    "ko": {
+        "max_paragraph_chars": 450,
+        "max_sentence_chars": 110,
+        "min_sentences": 4,
+    },
+    "en": {
+        "max_paragraph_words": 90,
+        "max_sentence_words": 40,
+        "min_sentences": 4,
+    },
+}
+LEGACY_MAX_PARAGRAPH_CHARS = 620
+
+
+def _readability_enabled() -> bool:
+    return os.getenv("READABILITY_LANGUAGE_AWARE", "true").strip().casefold() not in {
+        "0", "false", "no", "off",
+    }
+
+
+def build_plain_text_for_style(
+    title: str,
+    summary: str,
+    sections: dict[str, str],
+) -> str:
+    """Join real prose with paragraph breaks while excluding fenced code blocks."""
+    parts = [title or "", summary or ""]
+    parts.extend((content or "") for content in (sections or {}).values())
+    return "\n\n".join(
+        masked.strip()
+        for part in parts
+        if (masked := mask_fenced_code_blocks(part)).strip()
+    )
 
 
 def _paragraph_key(value: str) -> str:
@@ -150,8 +187,87 @@ def _visible_editorial_text(value: str) -> str:
     return " ".join(prose.split())
 
 
-def validate_editorial_readability(sections: dict[str, str]) -> list[str]:
-    """Reject list-only sections and unusually long prose paragraphs."""
+def _split_prose_sentences(value: str) -> list[str]:
+    return [
+        sentence.strip()
+        for sentence in re.split(r"(?<=[.!?。])\s+", value or "")
+        if sentence.strip()
+    ]
+
+
+def _paragraph_readability_issues(
+    section: str,
+    index: int,
+    visible: str,
+    *,
+    language: str,
+    enabled: bool,
+) -> list[str]:
+    rules = READABILITY.get(language, READABILITY["ko"])
+    sentences = _split_prose_sentences(visible)
+    minimum_sentences = int(rules["min_sentences"])
+    issues: list[str] = []
+
+    if not enabled:
+        if len(visible) >= LEGACY_MAX_PARAGRAPH_CHARS and len(sentences) >= minimum_sentences:
+            issues.append(
+                f"'{section}' 섹션 {index}번째 문단이 {len(visible)}자로 너무 깁니다. "
+                "핵심 설명을 유지하면서 2~4문장 단위로 나누고 문단마다 한 가지 논점을 설명할 것."
+            )
+        return issues
+
+    if language == "en":
+        word_count = len(visible.split())
+        max_words = int(rules["max_paragraph_words"])
+        if word_count > max_words:
+            issues.append(
+                f"'{section}' 섹션 {index}번째 영문 문단이 {word_count}단어로 너무 깁니다 "
+                f"(문단 기준: {max_words}단어 초과). "
+                "기존 정보와 문장 순서를 유지하면서 자연스러운 문장 경계에서 문단을 나눌 것."
+            )
+        max_sentence_words = int(rules["max_sentence_words"])
+        for sentence_index, sentence in enumerate(sentences, 1):
+            sentence_words = len(sentence.split())
+            if sentence_words > max_sentence_words:
+                issues.append(
+                    f"'{section}' 섹션 {index}번째 문단의 {sentence_index}번째 영문 문장이 "
+                    f"{sentence_words}단어로 너무 깁니다(문장 기준: {max_sentence_words}단어). "
+                    "문장 의미를 유지하며 두 문장으로 나눌 것."
+                )
+                if len(issues) >= 4:
+                    break
+        return issues
+
+    paragraph_chars = len(visible)
+    max_chars = int(rules["max_paragraph_chars"])
+    if paragraph_chars > max_chars and len(sentences) >= minimum_sentences:
+        issues.append(
+            f"'{section}' 섹션 {index}번째 한국어 문단이 {paragraph_chars}자로 너무 깁니다 "
+            f"(기준: {minimum_sentences}문장 이상일 때 {max_chars}자 초과). "
+            "핵심 설명을 유지하면서 2~4문장 단위로 나누고 문단마다 한 가지 논점을 설명할 것."
+        )
+    max_sentence_chars = int(rules["max_sentence_chars"])
+    for sentence_index, sentence in enumerate(sentences, 1):
+        sentence_chars = len(sentence)
+        if sentence_chars > max_sentence_chars:
+            issues.append(
+                f"'{section}' 섹션 {index}번째 문단의 {sentence_index}번째 한국어 문장이 "
+                f"{sentence_chars}자로 너무 깁니다(문장 기준: {max_sentence_chars}자). "
+                "한 문장에 여러 논점을 넣지 말고 자연스럽게 나눌 것."
+            )
+            if len(issues) >= 4:
+                break
+    return issues
+
+
+def validate_editorial_readability(
+    sections: dict[str, str],
+    *,
+    language: str = "ko",
+) -> list[str]:
+    """Reject language-specific long prose and list-only sections."""
+    normalized_language = "en" if str(language).casefold().startswith("en") else "ko"
+    enabled = _readability_enabled()
     issues: list[str] = []
 
     for section, content in (sections or {}).items():
@@ -165,14 +281,13 @@ def validate_editorial_readability(sections: dict[str, str]) -> list[str]:
             if not raw or re.match(r"^(?:[-*+]\s+|\d+[.)]\s+)", raw):
                 continue
             visible = _visible_editorial_text(raw)
-            sentence_count = len(re.findall(r"[.!?。](?:\s|$)", visible))
-            if len(visible) >= 620 and sentence_count >= 4:
-                issues.append(
-                    f"'{section}' 섹션 {index}번째 문단이 {len(visible)}자로 너무 깁니다. "
-                    "핵심 설명을 유지하면서 2~4문장 단위로 나누고 문단마다 한 가지 논점을 설명할 것."
-                )
-                if len(issues) >= 8:
-                    return issues
+            issues.extend(_paragraph_readability_issues(
+                section, index, visible,
+                language=normalized_language,
+                enabled=enabled,
+            ))
+            if len(issues) >= 8:
+                return issues[:8]
 
         list_source = re.sub(
             r"<Checklist\b[^>]*>[\s\S]*?</Checklist\s*>",

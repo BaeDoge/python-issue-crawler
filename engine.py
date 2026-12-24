@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 from datetime import datetime
 
-from config import AUTO_PUSH, HOLD_THIRD_PARTY, LOG_DIR, PUBLISH_TARGETS, BACKLOG_MAX_PER_RUN
+from config import AUTO_PUSH, HOLD_THIRD_PARTY, LOG_DIR, OUTPUT_DIR, PUBLISH_TARGETS, BACKLOG_MAX_PER_RUN
 from topics import TOPICS, topic_choices
 from publish.git_publish import publish_note
 
@@ -77,6 +77,8 @@ def _parse_args():
                         help="로컬 실패/중복/검수 미통과 초안 정리 및 복구 메뉴 실행")
     parser.add_argument("--cleanup-preview", action="store_true",
                         help="로컬 정리 후보만 확인하고 파일은 이동하지 않음")
+    parser.add_argument("--audit-readability", action="store_true",
+                        help="state/와 output_files/의 과거 MDX 글을 새 언어별 가독성 기준으로 보고만 함 (수정/발행 안 함)")
     parser.add_argument("--translate-pending", action="store_true",
                         help="검수 통과 초안 중 영문 MDX 누락/실패분만 다시 번역 (발행하지 않음)")
     parser.add_argument("--publish-ready", action="store_true",
@@ -965,6 +967,30 @@ def main():
     args = _parse_args()
     if args.backlog_limit is not None and args.backlog_limit < 1:
         raise SystemExit("--backlog-limit은 1 이상의 정수여야 합니다.")
+    if args.audit_readability:
+        from verify.readability_audit import audit_readability
+
+        project_root = Path(__file__).resolve().parent
+        report = audit_readability(project_root)
+        report["generated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        report_path = OUTPUT_DIR / "reports" / "readability_audit_latest.json"
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        print(
+            f"[가독성 감사] 파일 {report['files_scanned']}개 검사 / "
+            f"위반 파일 {report['files_with_issues']}개 / 지적 {report['issue_count']}건"
+        )
+        for language, stats in report["by_language"].items():
+            print(
+                f"  {language}: {stats['files_scanned']}개 검사 / "
+                f"{stats['files_with_issues']}개 위반 / {stats['issue_count']}건"
+            )
+        print(f"[가독성 감사 보고서] {report_path}")
+        print("보고 전용 실행입니다. 원문, 검수 상태, 발행 상태는 변경하지 않았습니다.")
+        return
     if args.deploy:
         run_manual_deploy()
         return

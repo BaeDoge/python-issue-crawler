@@ -44,7 +44,7 @@ from verify.mdx import validate_mdx_markup
 from verify.rich_mdx import validate_rich_mdx_components
 from verify.article_quality import (
     validate_article_prose, validate_unreviewed_images, validate_korean_polite_style,
-    validate_editorial_readability, validate_algorithm_hints,
+    validate_editorial_readability, validate_algorithm_hints, build_plain_text_for_style,
 )
 from sources.evidence import EvidenceBundle
 from topics.note_format import parse_note_text
@@ -197,7 +197,7 @@ def _writer_prompt(spec: TopicSpec, chosen_title: str, context_text: str) -> str
         "- 일반론으로 문단을 늘이지 말고, 한 문단에는 핵심 주장 하나를 설명할 것\n"
         "- 목록만 길게 나열하는 글을 쓰지 말 것. 목록은 동질적인 항목을 간결하게 비교·열거할 때만 사용하고, 각 항목의 이유·작동 원리·결과는 설명 문단으로 풀어 쓸 것\n"
         "- 중요한 개념은 근거와 작동 과정을 연결해 설명할 것. 용어 정의나 기능 이름을 한 줄씩 나열하고 끝내지 말 것\n"
-        "- 한 문단이 4문장을 넘거나 지나치게 길어지면 논점에 따라 나누고, 문단마다 하나의 질문에 답할 것\n"
+        "- 한국어 일반 서술은 문장당 110자 이내를 목표로 하고, 4문장 이상인 문단은 450자 이내로 정리한다. 기준을 넘으면 정보를 삭제하지 말고 자연스러운 문장 경계에서 나누며, 문단마다 하나의 논점만 다룰 것\n"
         "- 작성자가 직접 경험하거나 실행했다고 제공되지 않은 일을 1인칭 경험담으로 서술하지 않는다. 반대로 '직접 실행하지 않았다', 'AI가 작성했다' 같은 메타 설명도 본문에 넣지 않는다. 자료와 저장소에서 확인한 사실을 근거 중심으로 설명한다.\n"
         "- 'AI가 실수할 수 있습니다', '참고하시기 바랍니다', '도움이 되셨길 바랍니다', '반드시 전문가와 상담하세요'처럼 주제와 무관한 면책·당부·상투적 마무리를 넣지 않는다.\n"
         "- 보안 위험, 지원 종료, 호환성 제약 등 독자의 기술적 판단에 필요한 경고는 삭제하지 말고, 적용 대상과 근거를 구체적으로 밝혀 짧게 설명한다.\n"
@@ -377,7 +377,11 @@ def _deterministic_check(
             issues.extend(validate_algorithm_hints(sections, language="ko"))
         issues.extend(validate_unreviewed_images(draft_raw))
 
-        all_text = title + " " + (data.get("summary", "") or "") + " " + json.dumps(sections, ensure_ascii=False)
+        all_text = build_plain_text_for_style(
+            title,
+            data.get("summary", "") or "",
+            sections,
+        )
         body_chars = sum(len((content or "").strip()) for _, content in section_items)
         if spec.min_total_chars and body_chars < spec.min_total_chars:
             issues.append(
@@ -1084,7 +1088,9 @@ def run_topic(
 
                 english_issues.extend(validate_rich_mdx_components(english_mdx))
                 english_issues.extend(validate_article_prose(en_data["sections"]))
-                english_issues.extend(validate_editorial_readability(en_data["sections"]))
+                english_issues.extend(validate_editorial_readability(
+                    en_data["sections"], language="en"
+                ))
                 if spec.key == "algorithm":
                     english_issues.extend(validate_algorithm_hints(en_data["sections"], language="en"))
                 if english_issues:

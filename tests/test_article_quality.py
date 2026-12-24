@@ -1,8 +1,10 @@
 import unittest
+from unittest.mock import patch
 
 from verify.article_quality import (
     validate_article_prose, validate_unreviewed_images, validate_korean_polite_style,
     validate_editorial_readability, validate_algorithm_hints,
+    build_plain_text_for_style,
 )
 
 
@@ -198,6 +200,69 @@ class ArticleProseQualityTests(unittest.TestCase):
         sections = {"접근 방법": '<Spoiler title="힌트 2">핵심 자료구조를 설명합니다.</Spoiler>'}
         issues = validate_algorithm_hints(sections)
         self.assertTrue(any("Spoiler" in issue for issue in issues))
+
+class LanguageAwareReadabilityTests(unittest.TestCase):
+    def test_english_paragraph_uses_word_count_not_korean_character_count(self):
+        sentence = " ".join(["implementationdetail"] * 22) + "."
+        sections = {"Approach": " ".join([sentence] * 4)}
+
+        self.assertGreater(len(sections["Approach"]), 620)
+        self.assertEqual(validate_editorial_readability(sections, language="en"), [])
+
+    def test_english_paragraph_over_90_words_is_rejected(self):
+        sentence = " ".join(["implementationdetail"] * 24) + "."
+        issues = validate_editorial_readability(
+            {"Approach": " ".join([sentence] * 4)},
+            language="en",
+        )
+
+        self.assertTrue(any("96단어" in issue or "단어로 너무 깁니다" in issue for issue in issues), issues)
+
+    def test_three_sentence_english_paragraph_over_90_words_is_rejected(self):
+        sentence = " ".join(["implementationdetail"] * 40) + "."
+        issues = validate_editorial_readability(
+            {"Approach": " ".join([sentence] * 3)},
+            language="en",
+        )
+
+        self.assertTrue(any("120단어" in issue for issue in issues), issues)
+
+    def test_english_single_sentence_over_40_words_is_rejected(self):
+        sentence = " ".join(["implementationdetail"] * 41) + "."
+        issues = validate_editorial_readability({"Approach": sentence}, language="en")
+
+        self.assertTrue(any("영문 문장이" in issue and "41단어" in issue for issue in issues), issues)
+
+    def test_korean_paragraph_and_sentence_limits_are_detected(self):
+        sentence = ("가" * 120) + "."
+        issues = validate_editorial_readability(
+            {"접근 방법": " ".join([sentence] * 4)},
+            language="ko",
+        )
+
+        self.assertTrue(any("한국어 문단" in issue for issue in issues), issues)
+        self.assertTrue(any("한국어 문장이" in issue for issue in issues), issues)
+
+    def test_legacy_readability_switch_preserves_620_character_rule(self):
+        sentence = ("가" * 120) + "."
+        sections = {"설명": " ".join([sentence] * 4)}
+        with patch.dict("os.environ", {"READABILITY_LANGUAGE_AWARE": "false"}):
+            self.assertEqual(validate_editorial_readability(sections), [])
+
+    def test_plain_text_builder_preserves_paragraphs_and_excludes_fenced_code(self):
+        sections = {
+            "문제": (
+                "첫 문단입니다.\n\n이 코드는 잘못된 값을 처리한다.\n\n"
+                "```python\n# 이 주석은 테스트를 수행한다.\nprint('ok')\n```"
+            )
+        }
+        plain = build_plain_text_for_style("제목", "요약", sections)
+
+        self.assertIn("첫 문단입니다.\n\n이 코드는 잘못된 값을 처리한다.", plain)
+        self.assertNotIn("이 주석은 테스트를 수행한다", plain)
+        issues = validate_korean_polite_style(plain)
+        self.assertTrue(any("잘못된 값을 처리한다" in issue for issue in issues), issues)
+
 
 if __name__ == "__main__":
     unittest.main()
