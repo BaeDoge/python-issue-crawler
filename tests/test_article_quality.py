@@ -218,6 +218,15 @@ class LanguageAwareReadabilityTests(unittest.TestCase):
 
         self.assertTrue(any("96단어" in issue or "단어로 너무 깁니다" in issue for issue in issues), issues)
 
+    def test_three_sentence_english_paragraph_over_90_words_is_rejected(self):
+        sentence = " ".join(["implementationdetail"] * 40) + "."
+        issues = validate_editorial_readability(
+            {"Approach": " ".join([sentence] * 3)},
+            language="en",
+        )
+
+        self.assertTrue(any("120단어" in issue for issue in issues), issues)
+
     def test_english_single_sentence_over_40_words_is_rejected(self):
         sentence = " ".join(["implementationdetail"] * 41) + "."
         issues = validate_editorial_readability({"Approach": sentence}, language="en")
