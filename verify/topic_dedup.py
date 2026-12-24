@@ -13,8 +13,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 _TOKEN_RE = re.compile(r"[a-z][a-z0-9_+#-]*|[가-힣]{2,}", re.IGNORECASE)
 _CATEGORY_RE = re.compile(r"\[[^\]]{1,40}\]")
-_LEETCODE_ID_RE = re.compile(r"\\b(?:leetcode|lc)\\s*#?\\s*(\\d{1,5})\\b", re.IGNORECASE)
-_LEETCODE_URL_ID_RE = re.compile(r"/problems/(\\d{1,5})(?:[-/]|$)", re.IGNORECASE)
+_LEETCODE_ID_RE = re.compile(r"\b(?:leetcode|lc)\s*#?\s*(\d{1,5})\b", re.IGNORECASE)
+_LEETCODE_URL_ID_RE = re.compile(r"/problems/(\d{1,5})(?:[-/]|$)", re.IGNORECASE)
 
 
 def extract_leetcode_problem_number(title: str, source_url: str | None = None) -> str | None:
