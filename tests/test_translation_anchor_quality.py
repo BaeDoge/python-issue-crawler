@@ -19,6 +19,8 @@ from topics.translate import (
     _translation_call_metrics,
     _translate_flexible_result,
     _translated_editorial_issues,
+    _protect_inline_literals_in_note,
+    _restore_inline_literal_markers,
 )
 
 
@@ -112,6 +114,45 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         }
         issues = _fixed_translation_issues(spec, ko, en)
         self.assertFalse(any("굵은 강조 개수" in issue for issue in issues), issues)
+
+    def test_protects_immutable_inline_code_before_translation_and_restores_exactly(self):
+        tick = chr(96)
+        ko = {
+            "title": "[코딩테스트] Example",
+            "summary": "Use " + tick + "dp[u] = dp[v]" + tick + " with " + tick + "n = 4" + tick + ".",
+            "sections": {
+                "풀이": (
+                    "The formula is " + tick + "dp[u] = dp[v]" + tick + ". "
+                    "The explanatory pseudo-code " + tick + "현재 dp[u]" + tick + " stays translatable.\n"
+                    "```python\ndp[u] = dp[v]\n```"
+                )
+            },
+        }
+
+        protected, replacements = _protect_inline_literals_in_note(ko)
+        self.assertEqual(len(replacements), 3)
+        self.assertNotIn(tick + "dp[u] = dp[v]" + tick, protected["summary"])
+        self.assertIn(tick + "현재 dp[u]" + tick, protected["sections"]["풀이"])
+        self.assertIn("```python\ndp[u] = dp[v]\n```", protected["sections"]["풀이"])
+
+        translated = protected["summary"] + "\n" + protected["sections"]["풀이"]
+        restored, issues = _restore_inline_literal_markers(translated, replacements)
+
+        self.assertEqual(issues, [])
+        self.assertEqual(restored.count(tick + "dp[u] = dp[v]" + tick), 2)
+        self.assertEqual(restored.count(tick + "n = 4" + tick), 1)
+
+    def test_missing_inline_code_placeholder_is_reported(self):
+        _, replacements = _protect_inline_literals_in_note({
+            "title": "Example",
+            "summary": "Keep " + chr(96) + "dp[u] = dp[v]" + chr(96),
+            "sections": {},
+        })
+        restored, issues = _restore_inline_literal_markers("The value is preserved.", replacements)
+
+        self.assertEqual(restored, "The value is preserved.")
+        self.assertEqual(len(issues), 1)
+        self.assertIn("누락되거나 중복", issues[0])
 
     def test_all_fixed_topics_preserve_inline_code_and_links(self):
         tick = chr(96)
