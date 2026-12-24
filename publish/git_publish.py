@@ -10,7 +10,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from config import AUTO_PUSH, PUBLISH_TARGETS
+from config import AUTO_PUSH, PUBLISH_TARGETS, ALLOW_REBASE_ON_DIVERGENCE
 from verify.mdx import normalize_mdx_text
 
 
@@ -105,8 +105,8 @@ def _sync_branch(repo_path: Path, branch: str) -> None:
     """Fetch and safely sync the local branch before publishing.
 
     Fast-forward when possible. If local and remote both contain unique commits,
-    rebase local-only commits onto origin/<branch>. On conflict, abort the rebase
-    so the publisher does not leave the target repository mid-rebase.
+    stop by default to avoid rewriting local commits. Rebase is permitted only when
+    ALLOW_REBASE_ON_DIVERGENCE is explicitly enabled.
     """
     remote_ref = f"origin/{branch}"
     counts_text = _run_git(
@@ -130,6 +130,16 @@ def _sync_branch(repo_path: Path, branch: str) -> None:
             stage="원격 변경사항 fast-forward 반영",
         )
         return
+
+    if not ALLOW_REBASE_ON_DIVERGENCE:
+        raise PublishError(
+            f"{repo_path.name}: 로컬 {branch}와 {remote_ref}가 분기되어 있습니다 "
+            f"(로컬 전용 {local_only}개, 원격 전용 {remote_only}개). "
+            "자동 rebase는 커밋 해시와 순서를 변경할 수 있어 중단했습니다. "
+            "수동으로 상태를 확인한 뒤 동기화하거나, 명시적으로 "
+            "ALLOW_REBASE_ON_DIVERGENCE=true를 설정하세요.",
+            stage="분기된 브랜치 동기화 확인",
+        )
 
     print(
         f"{repo_path.name}: 로컬 {branch}와 {remote_ref}가 분기되어 있습니다 "
