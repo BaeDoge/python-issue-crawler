@@ -156,7 +156,7 @@ def _mask_non_prose(text: str) -> str:
         pattern = re.escape(opening) + r"[^" + re.escape(closing) + r"\n]*" + re.escape(closing)
         prose = re.sub(pattern, " ", prose)
     # Apostrophes in contractions (it's, don't) are not quotation marks.
-    prose = re.sub(r"(?<![A-Za-z0-9])'[^'\\n]+'(?![A-Za-z0-9])", " ", prose)
+    prose = re.sub(r"(?<![A-Za-z0-9])'[^'\n]+'(?![A-Za-z0-9])", " ", prose)
     return prose
 
 
