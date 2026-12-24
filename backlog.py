@@ -18,6 +18,12 @@ from config import (
   )
 from topics import TOPICS
 from topics.note_format import parse_note_text
+from verify.article_quality import (
+    validate_article_prose,
+    validate_editorial_readability,
+    validate_algorithm_hints,
+)
+from verify.rich_mdx import validate_rich_mdx_components
 
 _FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(?P<front>.*?)\r?\n---[ \t]*\r?\n(?P<body>.*)\Z", re.DOTALL)
 _SOURCE_HEADING_RE = re.compile(r"(?im)^##[ \t]+(?:출처|sources|references|참고문헌|참고자료)[ \t]*$")
@@ -289,7 +295,13 @@ def _translate_article(path: Path, meta: dict, spec, data: dict | None = None) -
         out_dir=path.parent,
     )
     en_path = Path(result["en_path"])
-    issues = validate_mdx_markup(en_path.read_text(encoding="utf-8"), allowed_components=MDX_ALLOWED_COMPONENTS)
+    english_mdx = en_path.read_text(encoding="utf-8")
+    issues = validate_mdx_markup(english_mdx, allowed_components=MDX_ALLOWED_COMPONENTS)
+    issues.extend(validate_rich_mdx_components(english_mdx))
+    issues.extend(validate_article_prose(translated["sections"]))
+    issues.extend(validate_editorial_readability(translated["sections"], language="en"))
+    if spec.key == "algorithm":
+        issues.extend(validate_algorithm_hints(translated["sections"], language="en"))
     if issues:
         meta["english_translation"] = {
             "status": "failed",
