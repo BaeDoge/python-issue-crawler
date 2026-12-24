@@ -300,7 +300,7 @@ def _translate_article(path: Path, meta: dict, spec, data: dict | None = None) -
     issues.extend(validate_rich_mdx_components(english_mdx))
     issues.extend(validate_article_prose(translated["sections"]))
     issues.extend(validate_editorial_readability(translated["sections"], language="en"))
-    if spec.key == "algorithm":
+    if getattr(spec, "key", "") == "algorithm":
         issues.extend(validate_algorithm_hints(translated["sections"], language="en"))
     if issues:
         meta["english_translation"] = {
