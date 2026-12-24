@@ -950,9 +950,6 @@ def translate_note(
             else:
                 en = parse_note_text(raw, list(spec.section_names_en))
                 issues = _fixed_translation_issues(spec, ko, en)
-            if inline_literal_issues:
-                issues = list(dict.fromkeys([*issues, *inline_literal_issues]))
-                translated = None
                 translated = None
                 if not issues:
                     for ko_name, en_name in zip(spec.section_names, spec.section_names_en):
@@ -960,6 +957,10 @@ def translate_note(
                             en["sections"][en_name], ko["sections"].get(ko_name, "")
                         )
                     translated = en
+
+            if inline_literal_issues:
+                issues = list(dict.fromkeys([*issues, *inline_literal_issues]))
+                translated = None
 
             # Catch English-only paragraph expansion before treating translation as
             # successful, so the translator receives the same readability feedback
