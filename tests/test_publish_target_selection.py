@@ -5,6 +5,8 @@ from unittest.mock import patch
 
 os.environ.setdefault("OMNIROUTE_API_KEY", "unit-test-only")
 
+from config import select_publish_targets  # noqa: E402
+
 from publish import git_publish
 
 
@@ -20,6 +22,25 @@ class PublishTargetSelectionTests(unittest.TestCase):
             "pushed": True,
             "message": "published",
         }
+
+    def test_default_target_selection_keeps_only_baejoon(self):
+        selected = select_publish_targets(
+            [{"name": "baejoon"}, {"name": "portpolio"}]
+        )
+
+        self.assertEqual([item["name"] for item in selected], ["baejoon"])
+
+    def test_wildcard_restores_all_explicitly_configured_targets(self):
+        selected = select_publish_targets(
+            [{"name": "baejoon"}, {"name": "portpolio"}],
+            selection="*",
+        )
+
+        self.assertEqual([item["name"] for item in selected], ["baejoon", "portpolio"])
+
+    def test_unknown_publish_target_fails_loudly(self):
+        with self.assertRaisesRegex(ValueError, "없는 발행 대상"):
+            select_publish_targets([{"name": "baejoon"}], selection="portpolio")
 
     def test_only_selected_target_is_published(self):
         with patch.object(git_publish, "PUBLISH_TARGETS", self.targets), \
