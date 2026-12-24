@@ -97,7 +97,8 @@ class SyncBranchTests(unittest.TestCase):
         self._push_remote_commit("remote.txt", "remote\n", "remote-only update")
         git(self.local, "fetch", "origin", "main")
 
-        _sync_branch(self.local, "main")
+        with patch.object(git_publish, "ALLOW_REBASE_ON_DIVERGENCE", True):
+            _sync_branch(self.local, "main")
 
         self.assertNotEqual(git(self.local, "rev-parse", "HEAD").stdout.strip(), local_commit_before)
         self.assertTrue((self.local / "local.txt").is_file())
@@ -106,6 +107,22 @@ class SyncBranchTests(unittest.TestCase):
         counts = git(self.local, "rev-list", "--left-right", "--count", "HEAD...origin/main").stdout.split()
         self.assertEqual(counts, ["1", "0"])
 
+    def test_divergent_branch_stops_without_rebase_by_default(self):
+        self._commit(self.local, "local.txt", "local\\n", "local-only update")
+        local_commit_before = git(self.local, "rev-parse", "HEAD").stdout.strip()
+        self._push_remote_commit("remote.txt", "remote\\n", "remote-only update")
+        git(self.local, "fetch", "origin", "main")
+
+        with patch.object(git_publish, "ALLOW_REBASE_ON_DIVERGENCE", False):
+            with self.assertRaises(PublishError) as raised:
+                _sync_branch(self.local, "main")
+
+        self.assertIn("자동 rebase는", str(raised.exception))
+        self.assertEqual(git(self.local, "rev-parse", "HEAD").stdout.strip(), local_commit_before)
+        self.assertEqual(git(self.local, "status", "--porcelain").stdout.strip(), "")
+        self.assertFalse((self.local / ".git" / "rebase-merge").exists())
+        self.assertFalse((self.local / ".git" / "rebase-apply").exists())
+
     def test_aborts_rebase_and_preserves_local_commit_on_conflict(self):
         self._commit(self.local, "README.md", "local edit\n", "local edit")
         local_commit_before = git(self.local, "rev-parse", "HEAD").stdout.strip()
@@ -113,8 +130,9 @@ class SyncBranchTests(unittest.TestCase):
         git(self.remote_work, "push", "origin", "main")
         git(self.local, "fetch", "origin", "main")
 
-        with self.assertRaises(PublishError) as raised:
-            _sync_branch(self.local, "main")
+        with patch.object(git_publish, "ALLOW_REBASE_ON_DIVERGENCE", True):
+            with self.assertRaises(PublishError) as raised:
+                _sync_branch(self.local, "main")
 
         self.assertIn("자동 rebase에 충돌", str(raised.exception))
         self.assertEqual(git(self.local, "rev-parse", "HEAD").stdout.strip(), local_commit_before)

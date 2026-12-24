@@ -463,7 +463,9 @@ def filter_candidates(
             skipped.append({"candidate": candidate, "reason": "이미 시도했거나 검수된 원문 링크"})
             continue
 
-        duplicate = find_duplicate_topic(title, link, [*existing, *accepted_records])
+        duplicate = find_duplicate_topic(
+            title, link, [*existing, *accepted_records], topic_key=topic_key
+        )
         if duplicate:
             skipped.append({"candidate": candidate, "reason": duplicate["reason"],
                             "matched_title": duplicate.get("title")})

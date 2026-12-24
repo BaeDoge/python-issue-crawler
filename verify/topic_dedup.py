@@ -13,6 +13,23 @@ from urllib.parse import urlsplit, urlunsplit
 
 _TOKEN_RE = re.compile(r"[a-z][a-z0-9_+#-]*|[가-힣]{2,}", re.IGNORECASE)
 _CATEGORY_RE = re.compile(r"\[[^\]]{1,40}\]")
+_LEETCODE_ID_RE = re.compile(r"\b(?:leetcode|lc)\s*#?\s*(\d{1,5})\b", re.IGNORECASE)
+_LEETCODE_URL_ID_RE = re.compile(r"/problems/(\d{1,5})(?:[-/]|$)", re.IGNORECASE)
+
+
+def extract_leetcode_problem_number(title: str, source_url: str | None = None) -> str | None:
+    """Extract a LeetCode problem number from the visible title or a numeric problem URL."""
+    match = _LEETCODE_ID_RE.search(str(title or ""))
+    if match:
+        return str(int(match.group(1)))
+    try:
+        path = urlsplit(str(source_url or "")).path
+    except ValueError:
+        path = ""
+    match = _LEETCODE_URL_ID_RE.search(path)
+    return str(int(match.group(1))) if match else None
+
+
 _GENERIC = {
     "python", "error", "errors", "exception", "warning", "issue", "fix",
     "solution", "solve", "solving", "how", "to", "the", "a", "an", "of",
@@ -157,12 +174,18 @@ def find_duplicate_topic(
     title: str,
     source_url: str | None,
     existing: list[dict],
+    *,
+    topic_key: str | None = None,
 ) -> dict | None:
     """Return the closest existing topic when source/title identity is too strong."""
     candidate_url = canonical_source_url(source_url)
     candidate_norm, candidate_tokens = normalize_topic_title(title)
     if not candidate_norm and not candidate_url:
         return None
+    candidate_problem_id = (
+        extract_leetcode_problem_number(title, source_url)
+        if topic_key == "algorithm" else None
+    )
 
     best: tuple[float, dict] | None = None
     for record in existing:
@@ -174,6 +197,26 @@ def find_duplicate_topic(
         old_norm, old_tokens = normalize_topic_title(old_title)
         if not candidate_norm or not old_norm:
             continue
+
+        if topic_key == "algorithm":
+            old_problem_id = extract_leetcode_problem_number(old_title, old_url)
+            if candidate_problem_id or old_problem_id:
+                # A known LeetCode number is the problem identity. Different
+                # numbers must not be rejected just because they share a pattern.
+                if candidate_problem_id and old_problem_id and candidate_problem_id == old_problem_id:
+                    return {
+                        "reason": "동일한 LeetCode 문제 번호",
+                        "title": old_title,
+                        "link": old_url,
+                        "score": 1.0,
+                    }
+                continue
+            # Without a known problem number, use exact normalized title only;
+            # broad semantic similarity is too imprecise for distinct exercises.
+            if candidate_norm == old_norm:
+                return {"reason": "정규화된 알고리즘 제목이 동일함", "title": old_title, "link": old_url, "score": 1.0}
+            continue
+
         if candidate_norm == old_norm:
             return {"reason": "정규화된 제목이 동일함", "title": old_title, "link": old_url, "score": 1.0}
 

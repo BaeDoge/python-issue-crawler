@@ -138,37 +138,37 @@ def has_noop_loop_code(text: str) -> bool:
 
 
 def _mask_non_prose(text: str) -> str:
-    """Remove code, links, and path-like tokens before checking natural-language prose."""
+    """Remove code, URLs, Markdown/HTML quotes, and quoted literals before language checks."""
     prose = mask_fenced_code_blocks(text or "")
     prose = re.sub(r"`[^`]*`", " ", prose)
     prose = re.sub(r"https?://\S+", " ", prose)
-    # Markdown link destinations and bare repository paths are not natural-language text.
     prose = re.sub(r"\]\(\s*[^)]+\)", "]", prose)
     prose = re.sub(r"(?<![A-Za-z0-9])(?:[A-Za-z0-9_.-]+/){1,}[A-Za-z0-9_.+@-]+", " ", prose)
+
+    # Quoted source material is retained for readers but must not trigger the
+    # Korean-prose language gate. Cover Markdown and HTML blockquotes first.
+    prose = re.sub(r"(?m)^\s{0,3}>.*$", " ", prose)
+    prose = re.sub(r"<blockquote\b[^>]*>[\s\S]*?</blockquote\s*>", " ", prose, flags=re.IGNORECASE)
+    for opening, closing in (
+        ('"', '"'), ("“", "”"), ("‘", "’"),
+        ("「", "」"), ("『", "』"), ("《", "》"), ("〈", "〉"),
+    ):
+        pattern = re.escape(opening) + r"[^" + re.escape(closing) + r"\n]*" + re.escape(closing)
+        prose = re.sub(pattern, " ", prose)
+    # Apostrophes in contractions (it's, don't) are not quotation marks.
+    prose = re.sub(r"(?<![A-Za-z0-9])'[^'\n]+'(?![A-Za-z0-9])", " ", prose)
     return prose
 
 
-_CHINESE_FUNCTION_CHARS = frozenset("的是了在不有我你他她它们这那和与为对从将被把可以一个我们你们他们她们其并及等")
-
-
 def detect_foreign_language_mixing(text: str) -> list[str]:
-    """Flag clear Japanese/Chinese prose without treating every Han character as foreign text.
-
-    Han characters are shared by Chinese and Japanese and can also appear in technical
-    material. Japanese kana is a strong signal; Chinese is flagged only for a longer
-    Han-character run containing multiple common Chinese grammatical characters.
-    """
+    """Reject any Han or Japanese kana in Korean prose outside code and quoted text."""
     prose = _mask_non_prose(text)
+    has_han = re.search(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]", prose) is not None
     has_japanese_kana = re.search(r"[\u3040-\u30ff\uff66-\uff9f]", prose) is not None
-    han_chars = re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff]", prose)
-    # Chinese prose commonly contains spaces; count grammatical markers across the
-    # sentence rather than requiring one uninterrupted Han-character run.
-    has_chinese_sentence = (
-        len(han_chars) >= 8
-        and sum(char in _CHINESE_FUNCTION_CHARS for char in han_chars) >= 3
-    )
-    if has_japanese_kana or has_chinese_sentence:
-        return ["한국어 본문에 일본어/중국어 문장이 섞여 있음 — 해당 문장을 자연스러운 한국어로 바꿀 것"]
+    if has_han or has_japanese_kana:
+        return [
+            "한국어 본문에 한자 또는 일본어 문자가 남아 있음 — 코드·인용문이 아니라면 자연스러운 한국어로 바꿀 것"
+        ]
     return []
 
 

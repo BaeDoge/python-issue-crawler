@@ -206,7 +206,37 @@ def _load_publish_targets() -> list[dict]:
     return targets
 
 
-PUBLISH_TARGETS = _load_publish_targets()
+def select_publish_targets(
+    targets: list[dict],
+    selection: str | None = None,
+) -> list[dict]:
+    """Select configured publish repositories; default to the primary baejoon blog only."""
+    if not targets:
+        return []
+    raw = (selection if selection is not None else os.getenv("PUBLISH_TARGET_NAMES", "baejoon")).strip()
+    raw = raw or "baejoon"
+    if raw == "*":
+        return list(targets)
+
+    requested = {name.strip().casefold() for name in re.split(r"[,;]", raw) if name.strip()}
+    available = {str(item.get("name") or "").casefold() for item in targets}
+    missing = sorted(requested - available)
+    if missing:
+        raise ValueError(
+            "PUBLISH_TARGET_NAMES에 설정한 발행 대상이 PUBLISH_TARGETS에 없습니다: "
+            + ", ".join(missing)
+        )
+    return [
+        item for item in targets
+        if str(item.get("name") or "").casefold() in requested
+    ]
+
+
+PUBLISH_TARGETS = select_publish_targets(_load_publish_targets())
+ALLOW_REBASE_ON_DIVERGENCE = (
+    os.getenv("ALLOW_REBASE_ON_DIVERGENCE", "false").strip().casefold()
+    in {"1", "true", "yes", "on"}
+)
 
 # true면 각 대상 레포에 commit 후 push. Vercel이 GitHub push를 감지해 배포합니다.
 AUTO_PUSH = os.getenv("AUTO_PUSH", "false").strip().lower() in ("1", "true", "yes")

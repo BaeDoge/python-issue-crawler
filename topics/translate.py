@@ -79,6 +79,64 @@ _URL_LITERAL_RE = re.compile(r"https?://[^\s<>()]+")
 _MDX_COMPONENT_RE = re.compile(r"</?([A-Z][A-Za-z0-9_.]*)\b")
 
 
+def _protect_inline_literals_in_note(ko: dict) -> tuple[dict, dict[str, str]]:
+    """Replace immutable inline-code spans with opaque markers before LLM translation."""
+    protected = dict(ko)
+    replacements: dict[str, str] = {}
+    counter = 0
+
+    def protect(value: str) -> str:
+        nonlocal counter
+        value = str(value or "")
+        visible = mask_fenced_code_blocks(value)
+        matches = list(_INLINE_LITERAL_RE.finditer(visible))
+        for match in reversed(matches):
+            literal = match.group(1)
+            # Korean explanatory pseudo-code may need translation; its ASCII
+            # identifiers are still checked by the existing literal-anchor gate.
+            if _HANGUL.search(literal):
+                continue
+            while True:
+                marker = f"ZXQINLINECODE{counter:04d}ZXQ"
+                counter += 1
+                if marker not in value and marker not in replacements:
+                    break
+            replacements[marker] = match.group(0)
+            value = value[:match.start()] + marker + value[match.end():]
+        return value
+
+    for field in ("title", "summary"):
+        if field in protected:
+            protected[field] = protect(protected.get(field, ""))
+
+    sections = protected.get("sections")
+    if isinstance(sections, dict):
+        protected["sections"] = {
+            name: protect(content)
+            for name, content in sections.items()
+        }
+    return protected, replacements
+
+
+def _restore_inline_literal_markers(
+    translated: str,
+    replacements: dict[str, str],
+) -> tuple[str, list[str]]:
+    """Restore protected code exactly and report missing/duplicated markers."""
+    issues: list[str] = []
+    value = str(translated or "")
+    for marker, literal in replacements.items():
+        occurrences = value.count(marker)
+        if occurrences != 1:
+            issues.append(
+                "번역 과정에서 보호된 인라인 코드가 누락되거나 중복되었습니다 "
+                f"({marker}, 횟수 {occurrences}). 원문 코드를 그대로 한 번 보존할 것."
+            )
+        if occurrences:
+            value = value.replace(marker, literal)
+    return value, issues
+
+
 def extract_literal_anchors(text: str) -> set[str]:
     """Extract exact literals that translation must preserve, excluding fenced examples."""
     value = mask_fenced_code_blocks(text or "")
@@ -398,6 +456,7 @@ def _flexible_translation_prompt(spec, ko: dict) -> str:
         "- Preserve exactly the same number and order of sections. Do not merge, split, add, or omit sections.\n"
         "- Every output heading MUST begin with its matching marker, exactly '[SECTION N] ', followed by a concise English heading.\n"
         "- Keep executable code blocks (Python, shell, JSON, etc.) exactly as written. For fenced 'flow' diagrams only, translate visible labels into English while preserving every line and arrow connector in the same order.\n"
+        "- Opaque markers beginning with ZXQINLINECODE and ending with ZXQ protect exact inline-code literals. Copy every marker exactly once; the original code is restored after translation. Never translate, edit, omit, or duplicate these markers.\n"
         "- Preserve all custom MDX component tag names, opening/closing structure, nesting, and attribute names exactly as the Korean source. These components are required document structure, not optional decoration.\n"
         "- Preserve the source's component structure and counts. When the source contains Callout plus Steps, Compare, StatGrid, Terminal, FileTree, Timeline, or Checklist, keep the matching components in the English output. Never flatten them into plain paragraphs.\n"
         "- Preserve only the visual components that exist in the source. Keep their exact order, nesting, and counts; never add a new Callout, Steps, Compare, or other block just to change the style.\n"
@@ -431,6 +490,7 @@ def _fixed_translation_prompt(spec, ko: dict) -> str:
         "Translate the following Korean developer note into natural English.\n\n"
         "Rules:\n"
         "- Keep executable code blocks exactly as is. In fenced 'flow' diagrams, translate visible labels but preserve line count and arrow connectors. Never change commands, error messages, filenames, or identifiers.\n"
+        "- Opaque markers beginning with ZXQINLINECODE and ending with ZXQ protect exact inline-code literals. Copy every marker exactly once; the original code is restored after translation. Never translate, edit, omit, or duplicate these markers.\n"
         "- In mixed inline pseudo-code, translate Korean explanatory labels naturally while preserving every embedded ASCII identifier and executable expression.\n"
         "- Preserve all custom MDX component tag names, opening/closing structure, nesting, and attribute names exactly as the Korean source. These components are required document structure, not optional decoration.\n"
         "- Preserve the source's component structure and counts. When the source contains Callout plus Steps, Compare, StatGrid, Terminal, FileTree, Timeline, or Checklist, keep the matching components in the English output. Never flatten them into plain paragraphs.\n"
@@ -761,7 +821,11 @@ def translate_note(
     if diagnostics is None:
         diagnostics = []
     flexible = bool(spec.flexible_sections)
-    base = _flexible_translation_prompt(spec, ko) if flexible else _fixed_translation_prompt(spec, ko)
+    protected_ko, inline_literal_replacements = _protect_inline_literals_in_note(ko)
+    base = (
+        _flexible_translation_prompt(spec, protected_ko)
+        if flexible else _fixed_translation_prompt(spec, protected_ko)
+    )
     structure_guidance = _visual_structure_contract(ko)
     routes = [("primary", build_translator_agent())]
     routes.extend(
@@ -806,6 +870,10 @@ def translate_note(
                 if raw_value is None:
                     raise RuntimeError("번역 작업 결과에 task.output.raw가 없습니다.")
                 raw = str(raw_value)
+                raw_for_retry = raw
+                raw, inline_literal_issues = _restore_inline_literal_markers(
+                    raw, inline_literal_replacements
+                )
             except Exception as exc:
                 circuit_info = provider_circuit_open_info(exc)
                 issues = [f"번역 모델 호출 오류: {type(exc).__name__}: {str(exc)[:400]}"]
@@ -890,6 +958,10 @@ def translate_note(
                         )
                     translated = en
 
+            if inline_literal_issues:
+                issues = list(dict.fromkeys([*issues, *inline_literal_issues]))
+                translated = None
+
             # Catch English-only paragraph expansion before treating translation as
             # successful, so the translator receives the same readability feedback
             # that the final rendered-MDX gate would otherwise report too late.
@@ -965,7 +1037,7 @@ def translate_note(
             _log_translation_attempt(route_name, attempt, metrics, passed=False)
             print(f"[번역 {route_name} {attempt}/{MAX_ATTEMPTS}] 지적: {issues}")
 
-            last_failed_output = raw
+            last_failed_output = raw_for_retry
             last_failed_issues = list(issues)
             previous_failure_signature = failure_signature
             previous_validation_signature = validation_signature
