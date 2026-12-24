@@ -40,7 +40,7 @@ class PublishTargetSelectionTests(unittest.TestCase):
         self.assertEqual([item["name"] for item in selected], ["baejoon", "portpolio"])
 
     def test_unknown_publish_target_fails_loudly(self):
-        with self.assertRaisesRegex(ValueError, "없는 발행 대상"):
+        with self.assertRaisesRegex(ValueError, "PUBLISH_TARGET_NAMES"):
             select_publish_targets([{"name": "baejoon"}], selection="portpolio")
 
     def test_only_selected_target_is_published(self):
