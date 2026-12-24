@@ -4,8 +4,9 @@ from unittest.mock import patch
 from verify.article_quality import (
     validate_article_prose, validate_unreviewed_images, validate_korean_polite_style,
     validate_editorial_readability, validate_algorithm_hints,
-    build_plain_text_for_style, detect_foreign_language_mixing,
+    build_plain_text_for_style,
 )
+from verify.quality import detect_foreign_language_mixing
 
 
 class ArticleProseQualityTests(unittest.TestCase):
