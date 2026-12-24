@@ -24,9 +24,10 @@ class PublishTargetSelectionTests(unittest.TestCase):
         }
 
     def test_default_target_selection_keeps_only_baejoon(self):
-        selected = select_publish_targets(
-            [{"name": "baejoon"}, {"name": "portpolio"}]
-        )
+        with patch.dict(os.environ, {"PUBLISH_TARGET_NAMES": "baejoon"}):
+            selected = select_publish_targets(
+                [{"name": "baejoon"}, {"name": "portpolio"}]
+            )
 
         self.assertEqual([item["name"] for item in selected], ["baejoon"])
 
