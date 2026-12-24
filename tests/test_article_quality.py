@@ -4,7 +4,7 @@ from unittest.mock import patch
 from verify.article_quality import (
     validate_article_prose, validate_unreviewed_images, validate_korean_polite_style,
     validate_editorial_readability, validate_algorithm_hints,
-    build_plain_text_for_style,
+    build_plain_text_for_style, detect_foreign_language_mixing,
 )
 
 
@@ -200,6 +200,37 @@ class ArticleProseQualityTests(unittest.TestCase):
         sections = {"접근 방법": '<Spoiler title="힌트 2">핵심 자료구조를 설명합니다.</Spoiler>'}
         issues = validate_algorithm_hints(sections)
         self.assertTrue(any("Spoiler" in issue for issue in issues))
+
+class ForeignLanguageMixingTests(unittest.TestCase):
+    def test_rejects_a_single_han_character_in_korean_prose(self):
+        issues = detect_foreign_language_mixing("이런 경로는 此类 항목으로 처리됩니다.")
+        self.assertTrue(issues, issues)
+
+    def test_rejects_a_single_japanese_kana_character_in_korean_prose(self):
+        issues = detect_foreign_language_mixing("이 설정은 あ 값과 다릅니다.")
+        self.assertTrue(issues, issues)
+
+    def test_ignores_han_and_kana_inside_inline_and_fenced_code(self):
+        text = (
+            "문자열 `此类`는 코드 값입니다.\n\n"
+            "```python\nlabel = '此类 あ'\n```"
+        )
+        self.assertEqual(detect_foreign_language_mixing(text), [])
+
+    def test_ignores_markdown_and_html_blockquotes(self):
+        text = (
+            "정상적인 한국어 설명입니다.\n\n"
+            "> 此类文本来自 원문 인용입니다.\n\n"
+            "<blockquote>これは引用文です.</blockquote>"
+        )
+        self.assertEqual(detect_foreign_language_mixing(text), [])
+
+    def test_ignores_cjk_inside_quoted_literals(self):
+        self.assertEqual(
+            detect_foreign_language_mixing('문자열 "此类"는 원문 그대로 인용했습니다.'),
+            [],
+        )
+
 
 class LanguageAwareReadabilityTests(unittest.TestCase):
     def test_english_paragraph_uses_word_count_not_korean_character_count(self):
