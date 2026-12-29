@@ -71,7 +71,7 @@ class ResearchSourceResilienceTests(unittest.TestCase):
         )
 
     def test_github_file_uses_contents_api_when_raw_host_fails(self):
-        encoded = base64.b64encode(b"def answer():\\n    return 42\\n").decode("ascii")
+        encoded = base64.b64encode(b"def answer():\n    return 42\n").decode("ascii")
         with patch(
             "sources.github_trending.SESSION.get",
             side_effect=requests.ConnectionError("raw host unavailable"),
@@ -82,7 +82,7 @@ class ResearchSourceResilienceTests(unittest.TestCase):
             content = github_trending._fetch_repository_file_text(
                 "owner/repository", "main", "src/example.py"
             )
-        self.assertEqual(content, "def answer():\\n    return 42\\n")
+        self.assertEqual(content, "def answer():\n    return 42\n")
 
     def test_arxiv_fallback_extracts_recent_developer_paper_without_fake_citations(self):
         abstract = (
