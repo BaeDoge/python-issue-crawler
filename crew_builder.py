@@ -19,6 +19,9 @@ COMMON_GUARDRAILS = (
     "(4) 블로그 narrative체(길게 풀어쓰는 문체)가 아니라, 정보 전달 목적의 담백한 "
     "표준적인 정중한 '-습니다/-입니다' 문체로 통일한다. '-한다/-이다/-했다' 문장체와 반말, '-해요'체를 섞지 않는다. "
     "코드와 설명의 변수명·속성명·자료형·입력·출력을 서로 대조하고, 출처에 없는 경로·함수명·버전·실행 결과를 만들지 않는다. 섹션 사이 설명과 결론을 반복하지 않는다."
+    " "
+    "일반적인 면책, 형식적인 당부, 독자에게 연락을 요청하는 문장, 감사 인사, 상투적인 맺음말을 추가하지 않는다. "
+    "기술적으로 필요한 보안·호환성·운영 경고는 삭제하지 말고, 실제 위험과 영향을 사실 중심으로 설명한다."
 )
 
 
@@ -60,6 +63,11 @@ def build_writer_agent(
         "한 문장에 전문 용어를 과도하게 몰아넣지 말고, 설명은 짧고 자연스럽게 이어간다. "
         "같은 의미의 문장을 반복하거나 형식적인 서론을 길게 쓰지 않는다."
     )
+    style_guardrails += (
+        "\n\n편집 문체 규칙: 글 끝에 일반적인 면책, 독자에게 참고·확인을 요청하는 당부, 연락 유도, 감사 인사, "
+        "도움이 되길 바란다는 문구를 추가하지 않는다. 문단은 기술적 결론이나 확인된 결과로 마무리한다. "
+        "구체적인 보안·호환성 위험은 발생 조건과 영향을 사실 중심으로 설명한다."
+    )
     return Agent(
         role=role,
         goal=goal,
@@ -81,7 +89,8 @@ def build_reviewer_agent(
         "출처에 없다는 이유만으로 주장을 거짓이라고 단정하지 말고, 핵심 주장인지 판단한다. "
         "변수명 변경이나 다른 API를 쓰는 대안은 의미와 데이터 흐름이 맞으면 허용한다. "
         "실질적인 차단 결함이 없으면 반드시 passed=true와 빈 issues 목록을 반환한다. "
-        "지적은 최대 3개이며, 각 지적은 실제 결함·근거·수정 방향을 한 문장으로 제시한다."
+        "지적은 최대 3개이며, 각 지적은 실제 결함·근거·수정 방향을 한 문장으로 제시한다. "
+        "면책성 문구, 일반적인 독자 당부, 상투적인 맺음말은 기술적 근거가 있는 경고와 구분해 제거 대상으로 판정한다."
     )
     return Agent(
         role=role,
@@ -104,7 +113,8 @@ def build_cloud_repair_agent(*, role: str, goal: str, backstory: str) -> Agent:
             "검수자가 지적한 구체적 결함만 해결하는 기술 편집자다. "
             "원문 근거와 기존 글의 일치 여부를 다시 판단하고, 불필요한 문단은 추가하지 않는다. "
             "현상·원인·해결 방법의 코드와 설명이 서로 모순되지 않도록 전체 흐름을 확인한다. "
-            "실행하지 않은 코드를 실행했다고 주장하지 않으며, 출처에 없는 사실을 만들어내지 않는다."
+            "실행하지 않은 코드를 실행했다고 주장하지 않으며, 출처에 없는 사실을 만들어내지 않는다. "
+            "면책 문구, 일반적인 독자 당부, 형식적인 감사·맺음말을 새로 추가하지 않는다. 구체적인 기술 위험은 사실 중심으로 유지한다."
         ),
         llm=llm_repairer,
         verbose=CREW_VERBOSE,
@@ -122,7 +132,7 @@ def build_translator_agent(*, llm_override=None) -> Agent:
         backstory=(
             "Korean-to-English technical translator for developer documentation. Write concise, plain English. "
             "Do not add or remove facts. Preserve code, error messages, file names, identifiers, and library names; "
-            "translate prose and comments only."
+            "translate prose and comments only. Do not add generic closings, disclaimers, contact invitations, or reader-directed admonitions that are absent from the source."
         ),
         llm=llm_override or llm_translator,
         verbose=CREW_VERBOSE,
