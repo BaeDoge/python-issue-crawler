@@ -244,7 +244,7 @@ def _editorial_boilerplate_issues(section: str, content: str, *, language: str) 
         if match:
             excerpt = " ".join(match.group(0).split())[:90]
             issues.append(
-                f"'{section}' 섹션에 상투적인 면책·당부·마무리 문구가 있습니다: "
+                f"'{section}' 섹션에 상투적인 면책·당부·마무리 문구({label})가 있습니다: "
                 f"'{excerpt}'. 일반 문구는 삭제하고 기술적 사실이나 구체적인 조치만 남길 것."
             )
     return issues
