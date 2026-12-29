@@ -54,7 +54,6 @@ def request(method: str, url: str, *, headers: dict | None = None, json_body=Non
     if headers:
         h.update(headers)
     client = session or requests
-    last_error = None
     # Transient connection failures and upstream 5xx responses must not turn a
     # temporary outage into an empty candidate pool. Keep retries bounded.
     max_attempts = 3
@@ -69,7 +68,6 @@ def request(method: str, url: str, *, headers: dict | None = None, json_body=Non
             _report(url, f"{type(e).__name__}: {str(e)[:220]}", quiet, record)
             return None
         except (requests.Timeout, requests.ConnectionError) as e:
-            last_error = e
             if attempt + 1 >= max_attempts:
                 _report(url, f"{type(e).__name__} after {max_attempts} attempts: {str(e)[:220]}", quiet, record)
                 return None
