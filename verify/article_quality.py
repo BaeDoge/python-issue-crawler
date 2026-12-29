@@ -187,6 +187,69 @@ def _visible_editorial_text(value: str) -> str:
     return " ".join(prose.split())
 
 
+
+_EDITORIAL_BOILERPLATE_PATTERNS = {
+    "ko": (
+        ("형식적인 도움이 되길 바라는 마무리", re.compile(
+            r"(?:이\\s*)?(?:글|내용|정보)가?\\s*(?:도움이\\s*되셨길|도움이\\s*되었으면\\s*좋겠습니다|도움이\\s*되셨으면\\s*(?:합니다|좋겠습니다))"
+        )),
+        ("독자에게 막연히 참고·활용을 요청하는 문구", re.compile(
+            r"(?:참고하시기\\s*바랍니다|참고해\\s*주시기\\s*바랍니다|활용하시기\\s*바랍니다|유용하게\\s*활용하시기\\s*바랍니다)"
+        )),
+        ("질문이나 연락을 유도하는 상투 문구", re.compile(
+            r"(?:질문|궁금한\\s*점)(?:이|은)?\\s*있으시면.{0,80}(?:문의|연락|남겨)"
+        )),
+        ("일반적인 전문가 상담 면책 문구", re.compile(
+            r"(?:전문가와\\s*상담하시기\\s*바랍니다|전문가의\\s*조언을\\s*구하시기\\s*바랍니다|전문가와\\s*상의하세요)"
+        )),
+        ("정보 제공 목적만을 내세우는 면책 문구", re.compile(
+            r"(?:정보\\s*제공(?:을|만을)?\\s*목적(?:으로|으로만)\\s*(?:작성|제공)|전문적인\\s*조언을\\s*대신하지\\s*않)"
+        )),
+        ("문제 해결을 기원하는 형식적인 마무리", re.compile(
+            r"(?:문제가|오류가)\\s*잘\\s*해결되(?:길|기를)\\s*바랍니다"
+        )),
+    ),
+    "en": (
+        ("formulaic closing", re.compile(
+            r"\\b(?:i\\s+hope\\s+this\\s+helps|hope\\s+this\\s+helps|thanks\\s+for\\s+reading)\\b",
+            re.IGNORECASE,
+        )),
+        ("reader contact invitation", re.compile(
+            r"\\b(?:please\\s+)?feel\\s+free\\s+to\\s+(?:reach\\s+out|contact\\s+me|ask)|"
+            r"if\\s+you\\s+have\\s+(?:any\\s+)?questions.{0,100}(?:contact|reach\\s+out|let\\s+me\\s+know)\\b",
+            re.IGNORECASE,
+        )),
+        ("generic documentation admonition", re.compile(
+            r"\\bfor\\s+(?:more|further)\\s+information,?\\s+(?:please\\s+)?"
+            r"(?:refer\\s+to|consult|check)\\s+(?:the\\s+)?(?:official\\s+)?(?:documentation|docs|guide)\\b|"
+            r"\\bit\\s+is\\s+recommended\\s+to\\s+(?:check|consult|refer\\s+to|review)\\s+"
+            r"(?:the\\s+)?(?:official\\s+)?(?:documentation|docs|guide|cookbook)\\b",
+            re.IGNORECASE,
+        )),
+        ("professional-advice disclaimer", re.compile(
+            r"\\b(?:consult|seek\\s+advice\\s+from)\\s+(?:a\\s+|an\\s+)?(?:qualified\\s+)?(?:professional|expert)\\b|"
+            r"for\\s+informational\\s+purposes\\s+only|not\\s+a\\s+substitute\\s+for\\s+professional\\s+advice",
+            re.IGNORECASE,
+        )),
+    ),
+}
+
+
+def _editorial_boilerplate_issues(section: str, content: str, *, language: str) -> list[str]:
+    """Reject formulaic closings, disclaimers, and reader-directed filler without banning technical guidance."""
+    visible = _visible_editorial_text(content or "")
+    issues = []
+    for label, pattern in _EDITORIAL_BOILERPLATE_PATTERNS.get(language, ()):
+        match = pattern.search(visible)
+        if match:
+            excerpt = " ".join(match.group(0).split())[:90]
+            issues.append(
+                f"'{section}' 섹션에 상투적인 면책·당부·마무리 문구가 있습니다: "
+                f"'{excerpt}'. 일반 문구는 삭제하고 기술적 사실이나 구체적인 조치만 남길 것."
+            )
+    return issues
+
+
 def _split_prose_sentences(value: str) -> list[str]:
     return [
         sentence.strip()
@@ -271,6 +334,14 @@ def validate_editorial_readability(
     issues: list[str] = []
 
     for section, content in (sections or {}).items():
+        issues.extend(_editorial_boilerplate_issues(
+            section,
+            content or "",
+            language=normalized_language,
+        ))
+        if len(issues) >= 8:
+            return issues[:8]
+
         source = mask_fenced_code_blocks(content or "")
         source = re.sub(r"\{/\*[\s\S]*?\*/\}", " ", source)
         source = re.sub(r"<!--[\s\S]*?-->", " ", source, flags=re.DOTALL)
