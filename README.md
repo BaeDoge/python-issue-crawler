@@ -9,6 +9,9 @@ Python Issue Crawler is a content pipeline for researching, drafting, validating
 - Separate pipelines for troubleshooting, algorithms, open-source projects, and paper reviews.
 - Review new candidates against published articles and prior drafts before approving one topic for generation.
 - Source collection from technical Q&A sites, GitHub, LeetCode, OpenAlex, arXiv, and configured web sources.
+- Bounded retries for transient network failures and upstream rate limits, so temporary outages are reported separately from empty search results.
+- An arXiv fallback for paper discovery when OpenAlex is unavailable, with unavailable citation and affiliation metrics kept explicitly unknown.
+- A GitHub Contents API fallback when raw source-file downloads are unavailable.
 - Role-based LLM workflow for topic selection, writing, reviewing, translation, and optional repair through an OpenAI-compatible endpoint such as OmniRoute.
 - Shared evidence bundles so the writer and reviewer can evaluate the same collected source material.
 - Structural MDX validation, code-block checks, source tracking, and duplicate-topic detection.
@@ -212,7 +215,7 @@ The default schedule is 09:00 local machine time. It creates one new article per
 - English translation checks preserve technical identifiers, code, versions, exception names, and command-line options.
 - Translation integrity checks also preserve technical anchors and the original MDX component structure and emphasis, while allowing explanatory Korean labels in inline pseudocode where appropriate.
 - Optional image review requires a vision-capable model. If it is unavailable or the review is inconclusive, the article is produced without the image.
-- Paper reviews use OpenAlex metadata and abstracts, with additional content from accessible arXiv or publisher pages. Full PDF parsing is not part of the current pipeline.
+- Paper reviews prefer OpenAlex metadata and abstracts, supplement smaller candidate pools with recent arXiv records, and use accessible arXiv or publisher pages for additional content. When the arXiv fallback is used, citation and affiliation metadata remain unknown rather than being inferred. Full PDF parsing is not part of the current pipeline.
 
 Automated checks reduce common formatting and consistency errors, but generated articles should still be reviewed before publication.
 
@@ -238,16 +241,30 @@ The state history files are intentionally version-controlled so topic deduplicat
 ## Repository layout
 
 ~~~text
-engine.py, batch.py, scheduler.py     Entry points and scheduling
-topics/                              Topic-specific workflows
-sources/                             Research source adapters and evidence
-verify/                              Content, MDX, code, and safety checks
-output/                              MDX rendering
-publish/                             Git publication
+engine.py, batch.py, scheduler.py     Entry points, CLI, and workflow orchestration
+topics/                              Topic-specific discovery, writing, and translation
+sources/                             Source adapters, shared HTTP, and evidence bundles
+verify/                              Content, MDX, code, consistency, and safety checks
+output/                              Korean and English MDX rendering
+publish/                             Git publication and pending-commit deployment
 state/                               Versioned topic and attempt history
-tests/                               Automated regression tests
+tests/                               Regression tests for pipeline behaviour
 ~~~
+
+## Code map and regression checks
+
+The pipeline is divided by responsibility: source adapters collect evidence, topic modules define each article type, shared topic orchestration runs the writer/reviewer loop, validators enforce publication gates, and the output/publish layers create and deliver MDX files. Keep new source-specific parsing in \`sources/\`, article-type rules in \`topics/\`, and reusable quality checks in \`verify/\`; avoid adding another parallel implementation when a shared helper already exists.
+
+Run the focused source and rendering regression tests after changing those boundaries:
+
+~~~bash
+uv run python tests/test_note_sources.py
+uv run python tests/test_research_source_resilience.py
+uv run python tests/test_candidate_review.py
+~~~
+
+The pull-request workflow runs the broader regression suite, including retry progression, candidate review, MDX validation, algorithm execution, translation integrity, and publication behaviour. A passing test suite is still not a substitute for reviewing generated content before publication.
 
 ## License
 
-See the repository's LICENSE file for applicable terms.
+This repository currently has no `LICENSE` file. Reuse and redistribution terms are therefore not explicitly granted by a repository license; contact the repository owner before reusing code or generated content.
