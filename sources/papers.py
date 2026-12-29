@@ -230,7 +230,7 @@ def _discover_arxiv_fallback() -> list[dict]:
             "previous_year_citations": None,
             "fwci": None,
             "citation_percentile": None,
-            "is_domestic": False,
+            "is_domestic": None,
             "query": "arXiv computing-category fallback",
             "abstract": abstract,
             "pdf_url": pdf_url,
@@ -268,6 +268,7 @@ def discover_candidates() -> list[dict]:
         SEARCH_TERMS[6], SEARCH_TERMS[7], SEARCH_TERMS[8],
         SEARCH_TERMS[12], SEARCH_TERMS[13], SEARCH_TERMS[14], SEARCH_TERMS[15],
     ]
+    consecutive_failures = 0
     for index, term in enumerate(selected_terms):
         params = {
             "search": term,
@@ -278,8 +279,15 @@ def discover_candidates() -> list[dict]:
         headers = {"Authorization": f"Bearer {OPENALEX_API_KEY}"} if OPENALEX_API_KEY else None
         data = net.get_json(OPENALEX_API, params=params, headers=headers, timeout=25)
         if not isinstance(data, dict):
+            consecutive_failures += 1
             print(f"[논문] OpenAlex 검색 실패: {term}")
+            # All queries share the same API host. Stop the batch after repeated
+            # connection failures instead of waiting through every search term.
+            if consecutive_failures >= 2:
+                print("[논문] OpenAlex 연결 연속 실패로 검색을 조기 중단하고 arXiv 대체 경로를 사용합니다.")
+                break
             continue
+        consecutive_failures = 0
         for work in data.get("results", []):
             item = _candidate(work, term)
             if not item:
@@ -517,6 +525,14 @@ def build_context(chosen: dict) -> dict:
     if len(abstract) < MIN_ABSTRACT_CHARS or not landing:
         return {}
 
+    domestic_affiliation = chosen.get("is_domestic")
+    domestic_label = (
+        "저자 소속에 대한민국 기관 포함"
+        if domestic_affiliation is True
+        else "대한민국 기관 소속 확인 안 됨"
+        if domestic_affiliation is False
+        else "저자 소속 정보 조회되지 않음"
+    )
     cited_count = chosen.get("cited_by_count")
     recent_cited_count = chosen.get("recent_citations_2y")
     cited_label = f"{cited_count:,}" if isinstance(cited_count, int) else "조회되지 않음"
@@ -537,7 +553,7 @@ def build_context(chosen: dict) -> dict:
             if chosen.get("source") != "arXiv"
             else f"arXiv 최신성 점수: {chosen.get('ranking_score', 0)}/20 (인용 지표 미제공)"
         ),
-        f"국내 연구 분류: {'저자 소속에 대한민국 기관 포함' if chosen.get('is_domestic') else '대한민국 기관 소속 확인 안 됨'}",
+        f"국내 연구 분류: {domestic_label}",
         "", "초록(원문):", abstract,
     ]
     evidence = [abstract]
