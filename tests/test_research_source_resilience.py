@@ -1,3 +1,4 @@
+import base64
 import unittest
 from datetime import datetime, timedelta
 from unittest.mock import patch
@@ -6,6 +7,7 @@ import requests
 
 import history
 from sources import net, papers
+from sources import github_trending
 from topics.translate import missing_literal_anchors
 
 
@@ -67,6 +69,20 @@ class ResearchSourceResilienceTests(unittest.TestCase):
                 now=now + timedelta(minutes=31),
             )
         )
+
+    def test_github_file_uses_contents_api_when_raw_host_fails(self):
+        encoded = base64.b64encode(b"def answer():\\n    return 42\\n").decode("ascii")
+        with patch(
+            "sources.github_trending.SESSION.get",
+            side_effect=requests.ConnectionError("raw host unavailable"),
+        ), patch(
+            "sources.github_trending._request",
+            return_value={"encoding": "base64", "content": encoded},
+        ):
+            content = github_trending._fetch_repository_file_text(
+                "owner/repository", "main", "src/example.py"
+            )
+        self.assertEqual(content, "def answer():\\n    return 42\\n")
 
     def test_arxiv_fallback_extracts_recent_developer_paper_without_fake_citations(self):
         abstract = (
