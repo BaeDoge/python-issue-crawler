@@ -182,6 +182,8 @@ def _source_line(src: dict, *, language: str = "ko") -> str:
 def _source_line_en(src: dict) -> str:
     """Backward-compatible wrapper for callers using the former English helper."""
     return _source_line(src, language="en")
+
+
 def _extra_frontmatter_lines(extra: dict | None) -> str:
     """Serialize a small allowlist of source-backed metadata fields."""
     if not isinstance(extra, dict):
