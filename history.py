@@ -193,6 +193,9 @@ _PERMANENT_ATTEMPT_STATUSES = {
 }
 _RETRYABLE_FAILURE_STATUSES = {
     "review_failed", "writer_failed", "english_translation_failed",
+    # Temporary source-access failures should be skipped during the current
+    # batch, then become eligible again after the short cooldown.
+    "context_unavailable",
 }
 _ACTIVE_ATTEMPT_GRACE_HOURS = 6
 _RECENT_FAILURE_GRACE_MINUTES = 30

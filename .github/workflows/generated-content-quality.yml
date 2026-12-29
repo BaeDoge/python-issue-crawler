@@ -73,3 +73,4 @@ jobs:
           uv run python tests/test_backlog.py
           uv run python tests/test_scheduler.py
           uv run python tests/test_translation_provider_fallback.py
+          uv run python tests/test_research_source_resilience.py

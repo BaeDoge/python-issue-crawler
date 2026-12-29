@@ -75,7 +75,10 @@ def missing_technical_anchors(korean_text: str, english_text: str) -> list[str]:
 
 _INLINE_LITERAL_RE = re.compile(r"(?<!\x60)\x60([^\x60\n]{1,180})\x60(?!\x60)")
 _LINK_DESTINATION_RE = re.compile(r"\]\(\s*(?:<([^>\n]+)>|([^\s)]+))\s*\)")
-_URL_LITERAL_RE = re.compile(r"https?://[^\s<>()]+")
+# Exclude Markdown backticks from raw URL matches. A URL wrapped in inline
+# code is already protected as an inline literal; including its closing
+# backtick here creates a second, impossible-to-match URL anchor.
+_URL_LITERAL_RE = re.compile(r"https?://[^\s<>()\x60]+")
 _MDX_COMPONENT_RE = re.compile(r"</?([A-Z][A-Za-z0-9_.]*)\b")
 
 

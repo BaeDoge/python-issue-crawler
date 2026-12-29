@@ -790,8 +790,29 @@ def run_topic(
             if id(item) not in attempted_ids and item.get("link") not in attempted_links
         ]
     if not chosen:
-        print(f"⚠️ [{spec.label}] {len(context_attempts)}개 후보에서 상세 자료를 확보하지 못했습니다. 후보를 소진 처리하고 다음 검색 구간을 사용합니다.")
-        return {"ok": False, "reason": "no_context"}
+        # Persist context failures so the next article in the same run does not
+        # select the same inaccessible repositories again. The history layer
+        # applies a short cooldown and allows later retries.
+        if selected_candidate is None:
+            for candidate in context_attempts:
+                history.mark_attempted(
+                    spec.key,
+                    candidate.get("link"),
+                    candidate.get("title", ""),
+                    status="context_unavailable",
+                )
+        print(
+            f"⚠️ [{spec.label}] {len(context_attempts)}개 후보에서 상세 자료를 확보하지 못했습니다. "
+            "실패 후보는 임시 제외하고 다음 실행에서 다시 시도할 수 있습니다."
+        )
+        return {
+            "ok": False,
+            "reason": "no_context",
+            "context_unavailable": [
+                {"title": item.get("title", ""), "link": item.get("link", "")}
+                for item in context_attempts
+            ],
+        }
     print(
         f"[{spec.key}] 단계 시간: 후보 필터 {discovery_seconds:.1f}초 / "
         f"주제 선정 {selection_seconds:.1f}초 / 원문 수집 {context_seconds:.1f}초"

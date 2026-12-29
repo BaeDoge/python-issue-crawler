@@ -5,6 +5,7 @@ import base64
 import os
 import re
 import time
+import xml.etree.ElementTree as ET
 from datetime import date, datetime
 from math import log1p
 from urllib.parse import urlsplit
@@ -14,6 +15,7 @@ from bs4 import BeautifulSoup
 from sources import net
 
 OPENALEX_API = "https://api.openalex.org/works"
+ARXIV_API = "https://export.arxiv.org/api/query"
 OPENALEX_API_KEY = os.getenv("OPENALEX_API_KEY", "").strip()
 SEARCH_TERMS = [
     "large language models", "retrieval augmented generation", "AI agents",
@@ -145,6 +147,117 @@ def _candidate(work: dict, query: str) -> dict | None:
     }
 
 
+def _discover_arxiv_fallback() -> list[dict]:
+    """Return recent computing papers from arXiv when OpenAlex is unreachable.
+
+    arXiv does not provide the OpenAlex citation metrics used by the primary
+    ranking, so fallback candidates are ranked by submission recency only and
+    explicitly labelled as lacking citation metadata.
+    """
+    category_query = (
+        "(cat:cs.AI OR cat:cs.CL OR cat:cs.LG OR cat:cs.CV OR "
+        "cat:cs.SE OR cat:cs.DB OR cat:cs.DC OR cat:cs.IR OR "
+        "cat:cs.CR OR cat:cs.NI OR cat:cs.RO)"
+    )
+    params = {
+        "search_query": category_query,
+        "start": 0,
+        "max_results": 100,
+        "sortBy": "submittedDate",
+        "sortOrder": "descending",
+    }
+    xml_text = net.get_text(ARXIV_API, params=params, timeout=25)
+    if not xml_text:
+        print("[논문] OpenAlex와 arXiv 모두 검색 결과를 가져오지 못했습니다. 글감이 소진된 것으로 처리하지 않습니다.")
+        return []
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        print(f"[논문] arXiv 대체 검색 응답을 해석하지 못했습니다: {exc}")
+        return []
+
+    ns = {"atom": "http://www.w3.org/2005/Atom"}
+    candidates: dict[str, dict] = {}
+    for entry in root.findall("atom:entry", ns):
+        title_node = entry.find("atom:title", ns)
+        abstract_node = entry.find("atom:summary", ns)
+        id_node = entry.find("atom:id", ns)
+        published_node = entry.find("atom:published", ns)
+        if title_node is None or abstract_node is None or id_node is None or published_node is None:
+            continue
+        title = re.sub(r"\s+", " ", title_node.text or "").strip()
+        abstract = re.sub(r"\s+", " ", abstract_node.text or "").strip()
+        landing = (id_node.text or "").strip()
+        publication_date = (published_node.text or "").strip()[:10]
+        if not title or not landing or len(abstract) < MIN_ABSTRACT_CHARS:
+            continue
+        if not _is_developer_focused(title, abstract):
+            continue
+        try:
+            published = date.fromisoformat(publication_date)
+        except ValueError:
+            continue
+        if published < date(2019, 1, 1):
+            continue
+        authors = [
+            (node.text or "").strip()
+            for node in entry.findall("atom:author/atom:name", ns)
+            if (node.text or "").strip()
+        ][:12]
+        pdf_url = next(
+            (
+                link.get("href")
+                for link in entry.findall("atom:link", ns)
+                if link.get("title") == "pdf" or link.get("type") == "application/pdf"
+            ),
+            None,
+        )
+        age_days = max(0, (date.today() - published).days)
+        recency_score = round(20.0 * max(0.0, 1.0 - age_days / (365.0 * 3.0)))
+        paper = {
+            "title": title,
+            "link": landing,
+            "source": "arXiv",
+            "paper_id": landing,
+            "doi": None,
+            "publication_date": publication_date,
+            "year": published.year,
+            "authors": authors,
+            "venue": "arXiv preprint",
+            "cited_by_count": None,
+            "recent_citations_2y": None,
+            "latest_year_citations": None,
+            "previous_year_citations": None,
+            "fwci": None,
+            "citation_percentile": None,
+            "is_domestic": None,
+            "query": "arXiv computing-category fallback",
+            "abstract": abstract,
+            "pdf_url": pdf_url,
+            "type": "international",
+            "ranking_score": recency_score,
+            "signal": (
+                f"arXiv 공개일 {publication_date} · 최신성 점수 {recency_score}/20 · "
+                "인용 지표 미제공"
+            ),
+            "meta": (
+                f"source=arXiv; 공개일={publication_date}; "
+                "OpenAlex 인용 수/FWCI/국내 소속 정보 미제공"
+            ),
+        }
+        candidates[landing.casefold()] = paper
+
+    results = sorted(
+        candidates.values(),
+        key=lambda item: (item.get("publication_date") or "", item.get("ranking_score", 0)),
+        reverse=True,
+    )[:MAX_PAPERS]
+    print(f"[논문] OpenAlex 대체 경로(arXiv): 개발 관련 신규 후보 {len(results)}편")
+    for item in results[:8]:
+        print(f"  [최신성 {item['ranking_score']}/20] {item['title']} — {item['publication_date']}")
+    return results
+
+
 def discover_candidates() -> list[dict]:
     """Collect domestic-affiliated and international research, deduplicated by DOI/URL."""
     collected: dict[str, dict] = {}
@@ -155,6 +268,7 @@ def discover_candidates() -> list[dict]:
         SEARCH_TERMS[6], SEARCH_TERMS[7], SEARCH_TERMS[8],
         SEARCH_TERMS[12], SEARCH_TERMS[13], SEARCH_TERMS[14], SEARCH_TERMS[15],
     ]
+    consecutive_failures = 0
     for index, term in enumerate(selected_terms):
         params = {
             "search": term,
@@ -165,8 +279,15 @@ def discover_candidates() -> list[dict]:
         headers = {"Authorization": f"Bearer {OPENALEX_API_KEY}"} if OPENALEX_API_KEY else None
         data = net.get_json(OPENALEX_API, params=params, headers=headers, timeout=25)
         if not isinstance(data, dict):
+            consecutive_failures += 1
             print(f"[논문] OpenAlex 검색 실패: {term}")
+            # All queries share the same API host. Stop the batch after repeated
+            # connection failures instead of waiting through every search term.
+            if consecutive_failures >= 2:
+                print("[논문] OpenAlex 연결 연속 실패로 검색을 조기 중단하고 arXiv 대체 경로를 사용합니다.")
+                break
             continue
+        consecutive_failures = 0
         for work in data.get("results", []):
             item = _candidate(work, term)
             if not item:
@@ -180,19 +301,52 @@ def discover_candidates() -> list[dict]:
             time.sleep(1.0)
 
     candidates = list(collected.values())
+    if not candidates:
+        # Do not interpret an upstream outage as exhaustion of the paper backlog.
+        candidates = _discover_arxiv_fallback()
+        return candidates
+
     candidates.sort(key=_base_interest_score, reverse=True)
     candidates = candidates[:MAX_PAPERS]
     candidates = _enrich_research_interest(candidates)
-    domestic = sum(1 for item in candidates if item["is_domestic"])
+    if len(candidates) < min(12, MAX_PAPERS):
+        # A small primary-source result set can be caused by partial upstream
+        # results or strict metadata filters. Supplement it so a multi-article
+        # batch does not exhaust its pool after one paper.
+        fallback = _discover_arxiv_fallback()
+        known = {
+            (item.get("doi") or item.get("link") or "").casefold()
+            for item in candidates
+        }
+        additions = []
+        for item in fallback:
+            key = (item.get("doi") or item.get("link") or "").casefold()
+            if key and key not in known:
+                known.add(key)
+                additions.append(item)
+            if len(candidates) + len(additions) >= MAX_PAPERS:
+                break
+        if additions:
+            candidates.extend(additions)
+            print(f"[논문] 후보 풀이 적어 arXiv에서 {len(additions)}편을 추가 확보했습니다.")
+
+    domestic = sum(1 for item in candidates if item.get("is_domestic") is True)
+    international = sum(1 for item in candidates if item.get("is_domestic") is False)
     with_repositories = sum(1 for item in candidates if item.get("github_repositories"))
     print(
-        f"[논문 후보] 관심도 검증 {len(candidates)}편 "
-        f"(국내 소속 {domestic}, 해외/국제 {len(candidates)-domestic}, "
+        f"[논문 후보] 총 {len(candidates)}편 "
+        f"(국내 소속 {domestic}, 해외/국제 {international}, "
+        f"소속 정보 미확인 {len(candidates)-domestic-international}, "
         f"GitHub 저장소 확인 {with_repositories})"
     )
     for item in candidates[:8]:
-        print(f"  [우선순위 {item['ranking_score']}/100] {item['title']} — {item['signal']}")
-    return candidates
+        score_label = (
+            f"{item['ranking_score']}/20 최신성"
+            if item.get("source") == "arXiv"
+            else f"{item['ranking_score']}/100 우선순위"
+        )
+        print(f"  [{score_label}] {item['title']} — {item['signal']}")
+    return candidates[:MAX_PAPERS]
 
 
 def _arxiv_html_url(url: str) -> str | None:
@@ -399,20 +553,40 @@ def build_context(chosen: dict) -> dict:
     if len(abstract) < MIN_ABSTRACT_CHARS or not landing:
         return {}
 
+    domestic_affiliation = chosen.get("is_domestic")
+    domestic_label = (
+        "저자 소속에 대한민국 기관 포함"
+        if domestic_affiliation is True
+        else "대한민국 기관 소속 확인 안 됨"
+        if domestic_affiliation is False
+        else "저자 소속 정보 조회되지 않음"
+    )
+    cited_count = chosen.get("cited_by_count")
+    recent_cited_count = chosen.get("recent_citations_2y")
+    cited_label = f"{cited_count:,}" if isinstance(cited_count, int) else "조회되지 않음"
+    recent_cited_label = (
+        f"{recent_cited_count:,}"
+        if isinstance(recent_cited_count, int) else "조회되지 않음"
+    )
     parts = [
         f"논문 제목: {chosen['title']}", f"논문 원문/랜딩 페이지: {landing}",
         f"DOI: {chosen.get('doi') or '없음'}",
         f"발행일: {chosen.get('publication_date') or '확인되지 않음'}",
         f"저자: {', '.join(chosen.get('authors') or []) or '확인되지 않음'}",
         f"학술지/학회: {chosen.get('venue') or '확인되지 않음'}",
-        f"인용 수(OpenAlex 조회 시점): {chosen.get('cited_by_count', 0)}",
-        f"최근 2년 인용 수: {chosen.get('recent_citations_2y', 0)}",
-        f"논문 우선순위 점수: {chosen.get('ranking_score', 0)}/100",
-        f"국내 연구 분류: {'저자 소속에 대한민국 기관 포함' if chosen.get('is_domestic') else '대한민국 기관 소속 확인 안 됨'}",
+        f"인용 수(OpenAlex 조회 시점): {cited_label}",
+        f"최근 2년 인용 수: {recent_cited_label}",
+        (
+            f"논문 우선순위 점수: {chosen.get('ranking_score', 0)}/100"
+            if chosen.get("source") != "arXiv"
+            else f"arXiv 최신성 점수: {chosen.get('ranking_score', 0)}/20 (인용 지표 미제공)"
+        ),
+        f"국내 연구 분류: {domestic_label}",
         "", "초록(원문):", abstract,
     ]
     evidence = [abstract]
-    sources = [{"platform": "OpenAlex / 논문 원문", "title": chosen["title"], "url": landing,
+    source_label = "arXiv" if chosen.get("source") == "arXiv" else "OpenAlex / 논문 원문"
+    sources = [{"platform": source_label, "title": chosen["title"], "url": landing,
                 "author": ", ".join(chosen.get("authors") or []) or None}]
     source_keys = {_source_url_key(landing)}
 

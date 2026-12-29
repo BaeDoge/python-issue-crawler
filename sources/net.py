@@ -54,26 +54,53 @@ def request(method: str, url: str, *, headers: dict | None = None, json_body=Non
     if headers:
         h.update(headers)
     client = session or requests
-    for attempt in range(2):
+    # Transient connection failures and upstream 5xx responses must not turn a
+    # temporary outage into an empty candidate pool. Keep retries bounded.
+    max_attempts = 3
+    for attempt in range(max_attempts):
         try:
             r = client.request(
                 method, url, headers=h, json=json_body, params=params, timeout=timeout
             )
+        except requests.exceptions.SSLError as e:
+            # Certificate/hostname failures are configuration or trust errors,
+            # not transient connection drops. Retrying cannot repair them.
+            _report(url, f"{type(e).__name__}: {str(e)[:220]}", quiet, record)
+            return None
+        except (requests.Timeout, requests.ConnectionError) as e:
+            if attempt + 1 >= max_attempts:
+                _report(url, f"{type(e).__name__} after {max_attempts} attempts: {str(e)[:220]}", quiet, record)
+                return None
+            delay = min(2 ** attempt, 4)
+            if not quiet:
+                print(
+                    f"[네트워크] {urlparse(url).netloc}: {type(e).__name__}, "
+                    f"{delay}초 후 재시도 ({attempt + 1}/{max_attempts - 1})"
+                )
+            time.sleep(delay)
+            continue
         except requests.RequestException as e:
             _report(url, f"{type(e).__name__}: {str(e)[:220]}", quiet, record)
             return None
-        if r.status_code == 429 and attempt == 0:
-            retry_after = r.headers.get("Retry-After", "")
+
+        retryable_status = r.status_code == 429 or r.status_code in {500, 502, 503, 504}
+        if retryable_status and attempt + 1 < max_attempts:
+            retry_after = r.headers.get("Retry-After", "") if r.status_code == 429 else ""
             match = re.search(r"retry in (\d+)s", r.text or "", re.I)
             try:
-                delay = int(retry_after) if retry_after else (int(match.group(1)) if match else 5)
+                delay = int(retry_after) if retry_after else (int(match.group(1)) if match else min(2 ** attempt, 4))
             except (TypeError, ValueError):
-                delay = 5
-            delay = max(1, min(delay + 1, 60))
-            print(f"[네트워크] {urlparse(url).netloc}: 요청 제한(429), {delay}초 후 1회 재시도")
+                delay = min(2 ** attempt, 4)
+            delay = max(1, min(delay, 15))
+            if not quiet:
+                print(
+                    f"[네트워크] {urlparse(url).netloc}: HTTP {r.status_code}, "
+                    f"{delay}초 후 재시도 ({attempt + 1}/{max_attempts - 1})"
+                )
             time.sleep(delay)
             continue
         break
+
     if r.status_code >= 400:
         snippet = re.sub(r"\s+", " ", r.text[:160])
         _report(url, f"HTTP {r.status_code} {r.reason} — {snippet}", quiet, record)
