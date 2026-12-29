@@ -202,6 +202,40 @@ class ArticleProseQualityTests(unittest.TestCase):
         issues = validate_algorithm_hints(sections)
         self.assertTrue(any("Spoiler" in issue for issue in issues))
 
+class EditorialBoilerplateTests(unittest.TestCase):
+    def test_rejects_korean_generic_closing_and_reader_admonition(self):
+        issues = validate_editorial_readability({
+            "추가 참고사항": (
+                "이 글이 도움이 되셨길 바랍니다. 자세한 내용은 공식 문서를 참고하시기 바랍니다."
+            )
+        })
+        self.assertGreaterEqual(len(issues), 2, issues)
+        self.assertTrue(all("상투적인 면책·당부·마무리" in issue for issue in issues), issues)
+
+    def test_rejects_english_generic_closing_and_documentation_admonition(self):
+        issues = validate_editorial_readability({
+            "Additional notes": (
+                "I hope this helps. For more information, please refer to the official documentation."
+            )
+        }, language="en")
+        self.assertGreaterEqual(len(issues), 2, issues)
+
+    def test_keeps_specific_technical_warning_and_supported_recommendation(self):
+        sections = {
+            "배포 조건": (
+                "이 서비스는 0.0.0.0에 바인딩하면 외부 네트워크에서 접근할 수 있습니다. "
+                "인증을 활성화하고 공개 포트를 제한합니다. UTF-8 인코딩은 여러 운영체제와 도구에서 "
+                "문자 데이터를 교환할 때 폭넓게 지원됩니다."
+            )
+        }
+        self.assertEqual(validate_editorial_readability(sections), [])
+
+    def test_ignores_boilerplate_inside_fenced_code(self):
+        fence = chr(96) * 3
+        content = fence + "text\nI hope this helps. 참고하시기 바랍니다.\n" + fence
+        self.assertEqual(validate_editorial_readability({"예시": content}), [])
+
+
 class ForeignLanguageMixingTests(unittest.TestCase):
     def test_rejects_a_single_han_character_in_korean_prose(self):
         issues = detect_foreign_language_mixing("이런 경로는 此类 항목으로 처리됩니다.")
