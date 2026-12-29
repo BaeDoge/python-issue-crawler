@@ -253,7 +253,7 @@ tests/                               Regression tests for pipeline behaviour
 
 ## Code map and regression checks
 
-The pipeline is divided by responsibility: source adapters collect evidence, topic modules define each article type, shared topic orchestration runs the writer/reviewer loop, validators enforce publication gates, and the output/publish layers create and deliver MDX files. Keep new source-specific parsing in \`sources/\`, article-type rules in \`topics/\`, and reusable quality checks in \`verify/\`; avoid adding another parallel implementation when a shared helper already exists.
+The pipeline is divided by responsibility: source adapters collect evidence, topic modules define each article type, shared topic orchestration runs the writer/reviewer loop, validators enforce publication gates, and the output/publish layers create and deliver MDX files. Keep new source-specific parsing in `sources/`, article-type rules in `topics/`, and reusable quality checks in `verify/`; avoid adding another parallel implementation when a shared helper already exists.
 
 Run the focused source and rendering regression tests after changing those boundaries:
 
