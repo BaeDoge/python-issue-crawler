@@ -161,18 +161,27 @@ def _markdown_url(value: str) -> str:
     return quote(str(value), safe=":/?#[]@!&()*+,;=%")
 
 
-def _source_line(src: dict) -> str:
-    platform = _markdown_label(src.get("platform") or "원문")
+def _source_line(src: dict, *, language: str = "ko") -> str:
+    """Render an escaped source citation using the requested article language."""
+    is_english = str(language).casefold().startswith("en")
+    platform = _markdown_label(src.get("platform") or ("Source" if is_english else "원문"))
     label = _markdown_label(src.get("title") or src["url"])
     url = _markdown_url(src["url"])
     line = f"- {platform}: [{label}]({url})"
     author = src.get("author")
     if author:
-        line += f" — 작성자: {_markdown_label(author)}"
+        if is_english:
+            author = author.replace("(질문)", "(question)").replace("(답변)", "(answer)")
+        author_label = "Author" if is_english else "작성자"
+        line += f" — {author_label}: {_markdown_label(author)}"
     if src.get("platform") == "StackOverflow":
         line += " (CC BY-SA)"
     return line
 
+
+def _source_line_en(src: dict) -> str:
+    """Backward-compatible wrapper for callers using the former English helper."""
+    return _source_line(src, language="en")
 def _extra_frontmatter_lines(extra: dict | None) -> str:
     """Serialize a small allowlist of source-backed metadata fields."""
     if not isinstance(extra, dict):
@@ -192,6 +201,19 @@ def _extra_frontmatter_lines(extra: dict | None) -> str:
             lines.append("topics:")
             lines.extend(f"  - {_yaml_str(value)}" for value in values[:12])
     return "".join(line + "\n" for line in lines)
+
+
+def _render_frontmatter(*, title: str, summary: str, tag: str, extra: dict | None = None) -> str:
+    """Build the identical frontmatter envelope for Korean and English notes."""
+    return (
+        "---\n"
+        f"title: {_yaml_str(title)}\n"
+        f"publishedAt: {_yaml_str(f'{datetime.now():%Y-%m-%d}')}\n"
+        f"summary: {_yaml_str(summary)}\n"
+        f"tag: {_yaml_str(tag)}\n"
+        + _extra_frontmatter_lines(extra)
+        + "---\n\n"
+    )
 
 
 def render_note(
@@ -253,14 +275,11 @@ def render_note(
 
     sources = _dedupe_sources(sources)
 
-    frontmatter = (
-        "---\n"
-        f"title: {_yaml_str(title)}\n"
-        f"publishedAt: {_yaml_str(f'{datetime.now():%Y-%m-%d}')}\n"
-        f"summary: {_yaml_str(summary)}\n"
-        f"tag: {_yaml_str(tag)}\n"
-        + _extra_frontmatter_lines(extra_frontmatter)
-        + "---\n\n"
+    frontmatter = _render_frontmatter(
+        title=title,
+        summary=summary,
+        tag=tag,
+        extra=extra_frontmatter,
     )
 
     body_parts = []
@@ -304,18 +323,6 @@ def render_note(
 
 
 
-def _source_line_en(src: dict) -> str:
-    platform = _markdown_label(src.get("platform") or "Source")
-    label = _markdown_label(src.get("title") or src["url"])
-    url = _markdown_url(src["url"])
-    line = f"- {platform}: [{label}]({url})"
-    author = src.get("author")
-    if author:
-        author = author.replace("(질문)", "(question)").replace("(답변)", "(answer)")
-        line += f" — Author: {_markdown_label(author)}"
-    if src.get("platform") == "StackOverflow":
-        line += " (CC BY-SA)"
-    return line
 
 
 def render_note_en(
@@ -334,14 +341,11 @@ def render_note_en(
             "url": ref["url"], "alt": ref.get("alt_en") or f"{en_section} screenshot",
         })
 
-    frontmatter = (
-        "---\n"
-        f"title: {_yaml_str(title)}\n"
-        f"publishedAt: {_yaml_str(f'{datetime.now():%Y-%m-%d}')}\n"
-        f"summary: {_yaml_str(summary)}\n"
-        f"tag: {_yaml_str(tag)}\n"
-        + _extra_frontmatter_lines(ko_result.get("frontmatter_extra"))
-        + "---\n\n"
+    frontmatter = _render_frontmatter(
+        title=title,
+        summary=summary,
+        tag=tag,
+        extra=ko_result.get("frontmatter_extra"),
     )
     body_parts = []
     for header, content in sections.items():
@@ -355,7 +359,7 @@ def render_note_en(
 
     sources = _dedupe_sources(ko_result.get("sources", []))
     if sources:
-        src_block = "## Sources\n\n" + "\n".join(_source_line_en(s) for s in sources) + "\n"
+        src_block = "## Sources\n\n" + "\n".join(_source_line(s, language="en") for s in sources) + "\n"
         if ko_result.get("image_files"):
             src_block += "\nImages are taken from the sources above.\n"
         body_parts.append(src_block)
