@@ -69,8 +69,10 @@ class PaperSourceLinkTests(unittest.TestCase):
             "author": "A. Author",
         }
 
-        rendered = _source_line_en(source)
+        rendered = _source_line(source, language="en")
+        legacy_rendered = _source_line_en(source)
 
+        self.assertEqual(rendered, legacy_rendered)
         self.assertIn("A title &lt;script&gt;", rendered)
         self.assertIn("https://example.com/path/%3Cscript%3E", rendered)
 
