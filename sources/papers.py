@@ -309,16 +309,44 @@ def discover_candidates() -> list[dict]:
     candidates.sort(key=_base_interest_score, reverse=True)
     candidates = candidates[:MAX_PAPERS]
     candidates = _enrich_research_interest(candidates)
-    domestic = sum(1 for item in candidates if item["is_domestic"])
+    if len(candidates) < min(12, MAX_PAPERS):
+        # A small primary-source result set can be caused by partial upstream
+        # results or strict metadata filters. Supplement it so a multi-article
+        # batch does not exhaust its pool after one paper.
+        fallback = _discover_arxiv_fallback()
+        known = {
+            (item.get("doi") or item.get("link") or "").casefold()
+            for item in candidates
+        }
+        additions = []
+        for item in fallback:
+            key = (item.get("doi") or item.get("link") or "").casefold()
+            if key and key not in known:
+                known.add(key)
+                additions.append(item)
+            if len(candidates) + len(additions) >= MAX_PAPERS:
+                break
+        if additions:
+            candidates.extend(additions)
+            print(f"[논문] 후보 풀이 적어 arXiv에서 {len(additions)}편을 추가 확보했습니다.")
+
+    domestic = sum(1 for item in candidates if item.get("is_domestic") is True)
+    international = sum(1 for item in candidates if item.get("is_domestic") is False)
     with_repositories = sum(1 for item in candidates if item.get("github_repositories"))
     print(
-        f"[논문 후보] 관심도 검증 {len(candidates)}편 "
-        f"(국내 소속 {domestic}, 해외/국제 {len(candidates)-domestic}, "
+        f"[논문 후보] 총 {len(candidates)}편 "
+        f"(국내 소속 {domestic}, 해외/국제 {international}, "
+        f"소속 정보 미확인 {len(candidates)-domestic-international}, "
         f"GitHub 저장소 확인 {with_repositories})"
     )
     for item in candidates[:8]:
-        print(f"  [우선순위 {item['ranking_score']}/100] {item['title']} — {item['signal']}")
-    return candidates
+        score_label = (
+            f"{item['ranking_score']}/20 최신성"
+            if item.get("source") == "arXiv"
+            else f"{item['ranking_score']}/100 우선순위"
+        )
+        print(f"  [{score_label}] {item['title']} — {item['signal']}")
+    return candidates[:MAX_PAPERS]
 
 
 def _arxiv_html_url(url: str) -> str | None:
