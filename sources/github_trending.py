@@ -4,6 +4,7 @@ TLS 인증서 검증을 기본 활성화합니다. 검증을 명시적으로 끈
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -415,6 +416,55 @@ def print_candidates(payload: dict, display_limit: int = 15) -> None:
     print("\n참고: 최근 활동은 별점 증가량과 같지 않습니다. 선택 전 저장소와 라이선스를 확인하세요.")
 
 
+def _fetch_repository_file_text(full_name: str, branch: str, path: str) -> str | None:
+    """Fetch a repository file through raw.githubusercontent, then GitHub Contents API.
+
+    Some networks can reach api.github.com but intermittently block or fail the
+    raw-content CDN. The fallback keeps a CDN routing issue from emptying the
+    evidence bundle.
+    """
+    raw_url = (
+        f"https://raw.githubusercontent.com/{full_name}/"
+        f"{quote(branch, safe='')}/{quote(path, safe='/')}"
+    )
+    raw_failure = ""
+    try:
+        response = SESSION.get(raw_url, timeout=20, verify=SSL_VERIFY)
+        if response.status_code == 200 and len(response.content) < 180_000:
+            response.encoding = response.apparent_encoding or "utf-8"
+            return response.text
+        raw_failure = f"raw HTTP {response.status_code}"
+    except RequestException as exc:
+        raw_failure = f"raw {type(exc).__name__}: {exc}"
+
+    api_url = (
+        f"{API_ROOT}/repos/{quote(full_name, safe='/')}/contents/"
+        f"{quote(path, safe='/')}"
+    )
+    try:
+        payload = _request(api_url, {"ref": branch})
+        if isinstance(payload, dict):
+            content = payload.get("content")
+            encoding = payload.get("encoding")
+            if isinstance(content, str) and encoding == "base64":
+                decoded = base64.b64decode("".join(content.split()))
+                if len(decoded) < 180_000:
+                    return decoded.decode("utf-8", errors="replace")
+            elif isinstance(content, str) and encoding in {"utf-8", "none"}:
+                if len(content.encode("utf-8")) < 180_000:
+                    return content
+    except (RequestException, ValueError, TypeError) as exc:
+        api_failure = f"Contents API {type(exc).__name__}: {exc}"
+    else:
+        api_failure = "Contents API returned no decodable file content"
+
+    print(
+        f"[GitHub] 파일 원문 수집 실패: {full_name}/{path} "
+        f"({raw_failure}; {api_failure})"
+    )
+    return None
+
+
 def fetch_repository_context(candidate: dict) -> dict:
     """선택한 저장소의 메타데이터와 README를 가져옵니다."""
     full_name = candidate.get("title", "")
@@ -568,7 +618,6 @@ def fetch_repository_context(candidate: dict) -> dict:
         writer_context_limit = 30_000
     used_chars = 0
     for path in selected_paths:
-        url = f"https://raw.githubusercontent.com/{full_name}/{quote(branch, safe='')}/{quote(path, safe='/')}"
         lower = path.lower()
         name = lower.rsplit("/", 1)[-1]
         if "/" not in path and name in {"readme.md", "readme.rst", "readme"}:
@@ -587,14 +636,11 @@ def fetch_repository_context(candidate: dict) -> dict:
         if remaining_budget < 700:
             break
         file_budget = min(file_budget, remaining_budget)
-        try:
-            response = SESSION.get(url, timeout=20, verify=SSL_VERIFY)
-            if response.status_code == 200 and len(response.text) < 180_000:
-                excerpt = _source_excerpt(path, response.text, file_budget)
-                file_texts.append((path, excerpt))
-                used_chars += len(excerpt) + len(path) + 80
-        except RequestException:
-            continue
+        source_text = _fetch_repository_file_text(full_name, branch, path)
+        if source_text is not None:
+            excerpt = _source_excerpt(path, source_text, file_budget)
+            file_texts.append((path, excerpt))
+            used_chars += len(excerpt) + len(path) + 80
 
     license_info = repo.get("license") or {}
     parts = [
