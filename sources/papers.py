@@ -517,14 +517,21 @@ def build_context(chosen: dict) -> dict:
     if len(abstract) < MIN_ABSTRACT_CHARS or not landing:
         return {}
 
+    cited_count = chosen.get("cited_by_count")
+    recent_cited_count = chosen.get("recent_citations_2y")
+    cited_label = f"{cited_count:,}" if isinstance(cited_count, int) else "조회되지 않음"
+    recent_cited_label = (
+        f"{recent_cited_count:,}"
+        if isinstance(recent_cited_count, int) else "조회되지 않음"
+    )
     parts = [
         f"논문 제목: {chosen['title']}", f"논문 원문/랜딩 페이지: {landing}",
         f"DOI: {chosen.get('doi') or '없음'}",
         f"발행일: {chosen.get('publication_date') or '확인되지 않음'}",
         f"저자: {', '.join(chosen.get('authors') or []) or '확인되지 않음'}",
         f"학술지/학회: {chosen.get('venue') or '확인되지 않음'}",
-        f"인용 수(OpenAlex 조회 시점): {f'{chosen.get("cited_by_count"):,}' if isinstance(chosen.get('cited_by_count'), int) else '조회되지 않음'}",
-        f"최근 2년 인용 수: {f'{chosen.get("recent_citations_2y"):,}' if isinstance(chosen.get('recent_citations_2y'), int) else '조회되지 않음'}",
+        f"인용 수(OpenAlex 조회 시점): {cited_label}",
+        f"최근 2년 인용 수: {recent_cited_label}",
         (
             f"논문 우선순위 점수: {chosen.get('ranking_score', 0)}/100"
             if chosen.get("source") != "arXiv"
