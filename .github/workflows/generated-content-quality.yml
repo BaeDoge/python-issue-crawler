@@ -53,6 +53,7 @@ jobs:
           uv run python tests/test_article_quality.py
           uv run python tests/test_readability_audit.py
           uv run python tests/test_note_slug.py
+          uv run python tests/test_note_sources.py
           uv run python tests/test_batch_defaults.py
           uv run python tests/test_rich_mdx.py
           uv run python tests/test_translation_anchor_quality.py

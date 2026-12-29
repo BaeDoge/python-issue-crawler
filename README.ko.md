@@ -8,6 +8,9 @@ Python Issue Crawler는 기술 콘텐츠를 조사하고, 초안을 작성하고
 
 - 트러블슈팅, 알고리즘, 오픈소스, 논문 리뷰를 위한 독립 파이프라인
 - 기술 Q&A, GitHub, LeetCode, OpenAlex, arXiv 및 설정된 웹 소스에서 자료 수집
+- 일시적인 연결 오류와 외부 API 요청 제한에 대한 횟수 제한 재시도. 네트워크 장애를 검색 결과 없음과 구분
+- OpenAlex에 연결할 수 없을 때 arXiv의 최신 논문 후보로 보완. 확인할 수 없는 인용·소속 지표는 추정하지 않고 미확인으로 유지
+- raw.githubusercontent.com에서 소스 파일을 받지 못하면 GitHub Contents API로 재시도
 - 트러블슈팅은 Python뿐 아니라 JavaScript/TypeScript, Java, Docker/Kubernetes, DB, 네트워크, 보안, 클라우드, AI 관련 Stack Overflow 태그를 순환 탐색
 - 알고리즘 후보는 LeetCode 주제 태그 분포를 고려해 특정 자료구조·풀이 유형에 치우치지 않도록 선택
 - 신규 후보만 별도 수집해 기존 게시글·초안과 중복 및 유사 주제를 검토한 뒤 승인한 소재만 생성
@@ -217,7 +220,7 @@ uv run scheduler.py
 - 영어 번역에서는 기술 식별자, 코드, 버전, 예외명, 명령줄 옵션이 유지되는지 검사합니다.
 - 번역 검수에서는 기술 식별자뿐 아니라 원문 MDX 컴포넌트 구조와 강조 표현도 보존합니다. 인라인 의사코드 안의 한국어 설명 라벨은 허용하되 ASCII 식별자는 그대로 유지하도록 검사합니다.
 - 이미지 검수는 선택 기능이며 비전 모델이 승인하지 못하면 이미지를 삽입하지 않습니다.
-- 논문 리뷰는 OpenAlex 메타데이터와 초록을 사용하며, 접근 가능한 arXiv 또는 출판사 페이지의 내용을 추가로 활용합니다. 현재 파이프라인에는 논문 PDF 전체를 자동 파싱하는 기능이 포함되어 있지 않습니다.
+- 논문 리뷰는 OpenAlex 메타데이터와 초록을 우선 사용하고, 후보가 부족하거나 OpenAlex에 연결할 수 없을 때 arXiv 최신 논문으로 보완합니다. arXiv 대체 경로에서 확인할 수 없는 인용 수와 소속 정보는 미확인으로 유지합니다. 접근 가능한 arXiv 또는 출판사 페이지의 본문도 추가로 활용할 수 있지만, 논문 PDF 전체를 자동 파싱하지는 않습니다.
 
 자동 검사는 자주 발생하는 형식 및 일관성 오류를 줄이기 위한 기능입니다. 게시하기 전 생성된 글을 검토하는 것이 좋습니다.
 
@@ -243,16 +246,30 @@ uv run scheduler.py
 ## 저장소 구조
 
 ~~~text
-engine.py, batch.py, scheduler.py     실행 진입점 및 스케줄 관리
-topics/                              주제별 처리 흐름
-sources/                             자료 수집 어댑터 및 근거 관리
-verify/                              콘텐츠·MDX·코드·안전성 검사
-output/                              MDX 렌더링
-publish/                             Git 발행
+engine.py, batch.py, scheduler.py     실행 진입점, CLI 및 전체 흐름 조정
+topics/                              주제별 후보 탐색·작성·번역
+sources/                             자료 수집 어댑터, 공용 HTTP, 근거 묶음
+verify/                              콘텐츠·MDX·코드·일관성·안전성 검사
+output/                              한국어·영어 MDX 렌더링
+publish/                             Git 발행 및 누적 커밋 배포
 state/                               버전 관리되는 소재 및 시도 이력
-tests/                               자동 회귀 테스트
+tests/                               파이프라인 동작 회귀 테스트
 ~~~
+
+## 코드 경계와 회귀 테스트
+
+파이프라인은 자료 수집, 주제별 규칙, 공통 작성·검수 흐름, 품질 검사, MDX 렌더링, Git 발행을 서로 다른 디렉터리로 구분합니다. 새 자료 소스의 파싱은 `sources/`, 글 유형별 규칙은 `topics/`, 재사용 가능한 품질 검사는 `verify/`에 둡니다. 이미 공통 함수가 있는 경우 같은 기능을 별도 구현으로 다시 추가하지 않는 것을 원칙으로 합니다.
+
+자료 수집과 렌더링 경계를 수정한 뒤에는 관련 회귀 테스트를 실행합니다.
+
+~~~bash
+uv run python tests/test_note_sources.py
+uv run python tests/test_research_source_resilience.py
+uv run python tests/test_candidate_review.py
+~~~
+
+Pull Request의 GitHub Actions는 알고리즘 실행, 후보 선택, MDX 품질, 번역 무결성, 발행 동작 등을 포함한 회귀 테스트를 실행합니다. 테스트 통과와 별개로 실제 생성 결과물은 게시 전에 검토해야 합니다.
 
 ## 라이선스
 
-적용되는 라이선스가 있다면 저장소의 LICENSE 파일을 확인하세요.
+현재 저장소에는 `LICENSE` 파일이 없습니다. 따라서 저장소 라이선스를 통한 코드나 생성 콘텐츠의 재사용·재배포 허가가 명시되어 있지 않습니다. 재사용이 필요하면 저장소 소유자에게 먼저 문의하세요.
