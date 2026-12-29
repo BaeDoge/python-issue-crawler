@@ -793,13 +793,14 @@ def run_topic(
         # Persist context failures so the next article in the same run does not
         # select the same inaccessible repositories again. The history layer
         # applies a short cooldown and allows later retries.
-        for candidate in context_attempts:
-            history.mark_attempted(
-                spec.key,
-                candidate.get("link"),
-                candidate.get("title", ""),
-                status="context_unavailable",
-            )
+        if selected_candidate is None:
+            for candidate in context_attempts:
+                history.mark_attempted(
+                    spec.key,
+                    candidate.get("link"),
+                    candidate.get("title", ""),
+                    status="context_unavailable",
+                )
         print(
             f"⚠️ [{spec.label}] {len(context_attempts)}개 후보에서 상세 자료를 확보하지 못했습니다. "
             "실패 후보는 임시 제외하고 다음 실행에서 다시 시도할 수 있습니다."
