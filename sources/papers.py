@@ -185,8 +185,8 @@ def _discover_arxiv_fallback() -> list[dict]:
         published_node = entry.find("atom:published", ns)
         if title_node is None or abstract_node is None or id_node is None or published_node is None:
             continue
-        title = re.sub(r"\\s+", " ", title_node.text or "").strip()
-        abstract = re.sub(r"\\s+", " ", abstract_node.text or "").strip()
+        title = re.sub(r"\s+", " ", title_node.text or "").strip()
+        abstract = re.sub(r"\s+", " ", abstract_node.text or "").strip()
         landing = (id_node.text or "").strip()
         publication_date = (published_node.text or "").strip()[:10]
         if not title or not landing or len(abstract) < MIN_ABSTRACT_CHARS:
