@@ -344,6 +344,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertIn("FAILED DRAFT 1", descriptions[1])
         self.assertNotIn("FAILED DRAFT 2", descriptions[2])
         self.assertIn("[코딩테스트] Example", descriptions[2])
+        self.assertIn("Title must start with '[Coding Test]'", descriptions[2])
         self.assertIn("FAILED DRAFT 3", descriptions[3])
         self.assertEqual([item["route"] for item in diagnostics], [
             "primary", "primary", "fallback_1", "fallback_1"
