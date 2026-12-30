@@ -309,7 +309,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         ko = {
             "title": "[코딩테스트] Example",
             "summary": "요약입니다.",
-            "sections": {"도식": "A -- 원인 --> B"},
+            "sections": {"도식": "```flow\nA -- 원인 --> B\n```"},
         }
         translated = (
             "Title: [Coding Test] Example\n"
