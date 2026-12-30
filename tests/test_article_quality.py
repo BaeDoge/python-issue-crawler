@@ -203,37 +203,68 @@ class ArticleProseQualityTests(unittest.TestCase):
         self.assertTrue(any("Spoiler" in issue for issue in issues))
 
 class EditorialBoilerplateTests(unittest.TestCase):
-    def test_rejects_korean_generic_closing_and_reader_admonition(self):
+    def test_rejects_formulaic_korean_closing_but_keeps_reader_guidance(self):
         issues = validate_editorial_readability({
             "추가 참고사항": (
-                "이 글이 도움이 되셨길 바랍니다. 자세한 내용은 공식 문서를 참고하시기 바랍니다."
+                "이 글이 도움이 되셨길 바랍니다. 실제 배포 전에는 공식 문서에서 지원 버전을 확인하시기 바랍니다."
             )
         })
-        self.assertGreaterEqual(len(issues), 2, issues)
-        self.assertTrue(all("상투적인 면책·당부·마무리" in issue for issue in issues), issues)
+        self.assertTrue(any("상투적인 면책·마무리" in issue for issue in issues), issues)
+        self.assertFalse(any("참고하시기 바랍니다" in issue for issue in issues), issues)
 
-    def test_rejects_english_generic_closing_and_documentation_admonition(self):
+    def test_rejects_formulaic_english_closing_but_keeps_documentation_guidance(self):
         issues = validate_editorial_readability({
             "Additional notes": (
-                "I hope this helps. For more information, please refer to the official documentation."
+                "I hope this helps. For production deployments, consult the official documentation for supported versions."
             )
         }, language="en")
-        self.assertGreaterEqual(len(issues), 2, issues)
+        self.assertTrue(any("상투적인 면책·마무리" in issue for issue in issues), issues)
+        self.assertFalse(any("official documentation" in issue for issue in issues), issues)
 
-    def test_keeps_specific_technical_warning_and_supported_recommendation(self):
+    def test_rejects_author_facing_abstract_and_full_paper_request(self):
+        content = (
+            "현재 확인한 초록에는 사용한 모델과 데이터셋의 상세 구성, 병합 알고리즘의 구체적인 계산 방식, "
+            "평가 지표별 수치가 드러나 있지 않습니다. 따라서 실제 구현 방법이나 성능 개선 폭을 재현하려면 "
+            "논문 전문의 실험 설정과 방법론을 추가로 확인해야 합니다."
+        )
+        issues = validate_editorial_readability({"초록만으로는 알 수 없는 점": content})
+        self.assertTrue(any("작성자에게 원문·추가 자료 확인" in issue for issue in issues), issues)
+        self.assertTrue(any("섹션 제목은 자료 수집·작성 과정" in issue for issue in issues), issues)
+
+    def test_rejects_author_facing_reproduction_checklist_heading(self):
+        issues = validate_editorial_readability({
+            "재현을 위한 필요 정보(논문 전체에서 확인해야 할 항목)": (
+                "- 전문가 풀의 활성화 함수 목록\n- 라우팅 학습률과 가중치 초기화"
+            )
+        })
+        self.assertTrue(any("내부 메모" in issue for issue in issues), issues)
+
+    def test_rejects_english_full_paper_verification_request(self):
+        issues = validate_editorial_readability({
+            "What the abstract does not tell us": (
+                "The abstract omits the detailed dataset configuration. To reproduce the implementation, "
+                "the full paper and its appendix should be reviewed."
+            )
+        }, language="en")
+        self.assertTrue(any("author-facing" in issue or "작성자에게 원문·추가 자료 확인" in issue for issue in issues), issues)
+
+    def test_keeps_external_reader_instructions_and_specific_technical_warning(self):
         sections = {
             "배포 조건": (
                 "이 서비스는 0.0.0.0에 바인딩하면 외부 네트워크에서 접근할 수 있습니다. "
-                "인증을 활성화하고 공개 포트를 제한합니다. UTF-8 인코딩은 여러 운영체제와 도구에서 "
-                "문자 데이터를 교환할 때 폭넓게 지원됩니다."
+                "운영자는 인증을 활성화하고 공개 포트를 제한해야 합니다. "
+                "호환 버전을 선택할 때는 공식 문서의 지원 범위를 참고하시기 바랍니다. "
+                "For production deployments, configure TLS and consult the official guide for supported versions."
             )
         }
         self.assertEqual(validate_editorial_readability(sections), [])
 
     def test_ignores_boilerplate_inside_fenced_code(self):
         fence = chr(96) * 3
-        content = fence + "text\nI hope this helps. 참고하시기 바랍니다.\n" + fence
+        content = fence + "text\nI hope this helps. 초록만으로는 알 수 없는 점\n" + fence
         self.assertEqual(validate_editorial_readability({"예시": content}), [])
+
+
 
 
 class ForeignLanguageMixingTests(unittest.TestCase):
