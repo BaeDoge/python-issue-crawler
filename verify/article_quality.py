@@ -193,9 +193,6 @@ _EDITORIAL_BOILERPLATE_PATTERNS = {
         ("형식적인 도움이 되길 바라는 마무리", re.compile(
             r"(?:도움이\s*되셨길\s*바랍니다|도움이\s*되었으면\s*좋겠습니다|도움이\s*되셨으면\s*(?:합니다|좋겠습니다)|도움이\s*되길\s*바랍니다|도움이\s*되기를\s*바랍니다)"
         )),
-        ("독자에게 막연히 참고·활용을 요청하는 문구", re.compile(
-            r"(?:참고하시기\s*바랍니다|참고해\s*주시기\s*바랍니다|활용하시기\s*바랍니다|유용하게\s*활용하시기\s*바랍니다)"
-        )),
         ("질문이나 연락을 유도하는 상투 문구", re.compile(
             r"(?:질문|궁금한\s*점)(?:이|은)?\s*있으시면.{0,80}(?:문의|연락|남겨)"
         )),
@@ -219,13 +216,6 @@ _EDITORIAL_BOILERPLATE_PATTERNS = {
             r"if\s+you\s+have\s+(?:any\s+)?questions.{0,100}(?:contact|reach\s+out|let\s+me\s+know)\b",
             re.IGNORECASE,
         )),
-        ("generic documentation admonition", re.compile(
-            r"\bfor\s+(?:more|further)\s+information,?\s+(?:please\s+)?"
-            r"(?:refer\s+to|consult|check)\s+(?:the\s+)?(?:official\s+)?(?:documentation|docs|guide)\b|"
-            r"\bit\s+is\s+recommended\s+to\s+(?:check|consult|refer\s+to|review)\s+"
-            r"(?:the\s+)?(?:official\s+)?(?:documentation|docs|guide|cookbook)\b",
-            re.IGNORECASE,
-        )),
         ("professional-advice disclaimer", re.compile(
             r"\b(?:consult|seek\s+advice\s+from)\s+(?:a\s+|an\s+)?(?:qualified\s+)?(?:professional|expert)\b|"
             r"for\s+informational\s+purposes\s+only|not\s+a\s+substitute\s+for\s+professional\s+advice",
@@ -234,21 +224,76 @@ _EDITORIAL_BOILERPLATE_PATTERNS = {
     ),
 }
 
+_AUTHOR_FACING_META_PATTERNS = {
+    "ko": (
+        ("논문 전문이나 원문을 추가 확인하라는 작성자 메타 문구", re.compile(
+            r"(?:논문\s*(?:전문|본문|원문)|논문\s*전체|본문과\s*부록|초록|요약\s*자료).{0,120}"
+            r"(?:확인해야|확인할\s*필요가|확인이\s*필요|추가로\s*확인|검토해야|살펴봐야|대조해야)"
+            r"|(?:재현하려면|구현하려면|성능\s*개선\s*폭을\s*재현하려면).{0,120}"
+            r"(?:논문\s*(?:전문|본문|원문)|본문과\s*부록|추가\s*자료).{0,100}"
+            r"(?:확인|검토|살펴)",
+            re.IGNORECASE,
+        )),
+        ("자료 부족을 말한 뒤 작성자에게 원문 확인을 요구하는 문구", re.compile(
+            r"(?:현재|제공된|공개된|확인한)\s*(?:자료|요약|초록).{0,120}"
+            r"(?:따라서|그러므로|재현하려면|구현하려면).{0,140}"
+            r"(?:논문|원문|전문|본문|부록).{0,80}(?:확인|검토|살펴)",
+            re.IGNORECASE,
+        )),
+    ),
+    "en": (
+        ("instruction to check the full paper or source material", re.compile(
+            r"(?:the\s+)?(?:full\s+paper|full\s+text|main\s+text|original\s+paper|appendix).{0,120}"
+            r"(?:must|need\s+to|needs\s+to|should).{0,70}(?:check|review|verify|consult|inspect)"
+            r"|(?:to\s+reproduce|for\s+reproducibility|to\s+assess).{0,120}"
+            r"(?:full\s+paper|full\s+text|appendix).{0,100}(?:check|review|verify|consult)",
+            re.IGNORECASE,
+        )),
+    ),
+}
+
+_AUTHOR_FACING_SECTION_PATTERNS = {
+    "ko": re.compile(
+        r"^(?:초록만으로는\s*알\s*수\s*없는\s*점|"
+        r"재현을\s*위한\s*필요\s*정보(?:\s*\([^)]*확인해야[^)]*\))?|"
+        r"재현에\s*필요한\s*추가\s*정보|논문\s*전문에서\s*확인할\s*사항)$",
+        re.IGNORECASE,
+    ),
+    "en": re.compile(
+        r"^(?:what\s+the\s+abstract\s+does\s+not\s+tell\s+us|"
+        r"details\s+to\s+verify\s+in\s+the\s+full\s+paper)$",
+        re.IGNORECASE,
+    ),
+}
+
 
 def _editorial_boilerplate_issues(section: str, content: str, *, language: str) -> list[str]:
-    """Reject formulaic closings, disclaimers, and reader-directed filler without banning technical guidance."""
+    """Reject formulaic filler and author-facing source-check instructions while preserving reader guidance."""
     visible = _visible_editorial_text(content or "")
+    combined = _visible_editorial_text(f"{section}\n{content or ''}")
     issues = []
+    if _AUTHOR_FACING_SECTION_PATTERNS.get(language, re.compile(r"(?!x)x")).search(section.strip()):
+        issues.append(
+            f"'{section}' 섹션 제목은 자료 수집·작성 과정에 대한 내부 메모입니다. "
+            "해당 섹션을 삭제하고 독자가 읽을 수 있는 분석 내용만 남길 것."
+        )
+    for label, pattern in _AUTHOR_FACING_META_PATTERNS.get(language, ()):
+        match = pattern.search(combined)
+        if match:
+            excerpt = " ".join(match.group(0).split())[:110]
+            issues.append(
+                f"'{section}' 섹션에 작성자에게 원문·추가 자료 확인을 요구하는 메타 문구({label})가 있습니다: "
+                f"'{excerpt}'. 확인된 사실만 서술하고 확인 요청 문장은 삭제할 것."
+            )
     for label, pattern in _EDITORIAL_BOILERPLATE_PATTERNS.get(language, ()):
         match = pattern.search(visible)
         if match:
             excerpt = " ".join(match.group(0).split())[:90]
             issues.append(
-                f"'{section}' 섹션에 상투적인 면책·당부·마무리 문구({label})가 있습니다: "
-                f"'{excerpt}'. 일반 문구는 삭제하고 기술적 사실이나 구체적인 조치만 남길 것."
+                f"'{section}' 섹션에 상투적인 면책·마무리 문구({label})가 있습니다: "
+                f"'{excerpt}'. 일반적인 맺음말은 삭제하고 기술적 사실이나 구체적인 조치만 남길 것."
             )
     return issues
-
 
 def _split_prose_sentences(value: str) -> list[str]:
     return [
