@@ -240,6 +240,14 @@ def _flow_structure(block: str) -> tuple:
     connectors = re.compile(r"(?:→|->|-->|⇒|⇢)")
     return len(lines), tuple(tuple(connectors.findall(line)) for line in lines)
 
+
+def _code_block_signature(block: str) -> tuple:
+    """Compare executable code exactly and flow diagrams by their structural connectors."""
+    language = _block_language(block)
+    if language == "flow":
+        return language, _flow_structure(block)
+    return language, tuple(_code_signature(block))
+
 def restore_code_blocks(en_text: str, ko_text: str) -> str:
     """Preserve executable code; allow flow labels to be translated without changing diagram structure."""
     ko_blocks = iter(_blocks(ko_text))
@@ -731,8 +739,8 @@ def _translation_attempt_metrics(raw: str, spec, flexible: bool, ko: dict | None
     source_component_sequence = _visual_component_sequence(source_body)
     source_code_blocks = _blocks(source_body)
     output_code_blocks = _blocks(body)
-    source_code_signatures = [_code_signature(block) for block in source_code_blocks]
-    output_code_signatures = [_code_signature(block) for block in output_code_blocks]
+    source_code_signatures = [_code_block_signature(block) for block in source_code_blocks]
+    output_code_signatures = [_code_block_signature(block) for block in output_code_blocks]
     section_component_sequences_match = (
         len(source_section_values) == len(translated_section_values)
         and all(
@@ -743,8 +751,8 @@ def _translation_attempt_metrics(raw: str, spec, flexible: bool, ko: dict | None
     section_code_blocks_match = (
         len(source_section_values) == len(translated_section_values)
         and all(
-            [_code_signature(block) for block in _blocks(source_section)]
-            == [_code_signature(block) for block in _blocks(translated_section)]
+            [_code_block_signature(block) for block in _blocks(source_section)]
+            == [_code_block_signature(block) for block in _blocks(translated_section)]
             for source_section, translated_section in zip(source_section_values, translated_section_values)
         )
     ) if parsed is not None else False
