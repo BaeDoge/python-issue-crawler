@@ -737,17 +737,41 @@ def _translation_attempt_metrics(raw: str, spec, flexible: bool, ko: dict | None
         if parsed else raw
     )
     source_sections = (ko or {}).get("sections") or {}
-    source_body = "\n\n".join(source_sections.values())
+    translated_sections = (parsed.get("sections") or {}) if parsed else {}
+    source_section_values = list(source_sections.values())
+    translated_section_values = list(translated_sections.values())
+    source_body = "\n\n".join(source_section_values)
     component_sequence = _visual_component_sequence(body)
     source_component_sequence = _visual_component_sequence(source_body)
     source_code_blocks = _blocks(source_body)
     output_code_blocks = _blocks(body)
     source_code_signatures = [_code_signature(block) for block in source_code_blocks]
     output_code_signatures = [_code_signature(block) for block in output_code_blocks]
+    section_component_sequences_match = (
+        len(source_section_values) == len(translated_section_values)
+        and all(
+            _visual_component_sequence(source_section) == _visual_component_sequence(translated_section)
+            for source_section, translated_section in zip(source_section_values, translated_section_values)
+        )
+    ) if parsed is not None else False
+    section_code_blocks_match = (
+        len(source_section_values) == len(translated_section_values)
+        and all(
+            [_code_signature(block) for block in _blocks(source_section)]
+            == [_code_signature(block) for block in _blocks(translated_section)]
+            for source_section, translated_section in zip(source_section_values, translated_section_values)
+        )
+    ) if parsed is not None else False
     return {
         "output_sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
         "output_chars": len(raw),
         "parse_succeeded": parsed is not None,
+        "section_count_matches_source": (
+            len(source_section_values) == len(translated_section_values)
+            if parsed is not None else False
+        ),
+        "section_component_sequences_match_source": section_component_sequences_match,
+        "section_code_blocks_match_source": section_code_blocks_match,
         "bold_span_count": count_markdown_bold_spans(body),
         "source_bold_span_count": count_markdown_bold_spans(source_body),
         "bold_span_delta": (
@@ -778,8 +802,11 @@ def _translation_requires_source_regeneration(
     return bool(
         inline_literal_issues
         or not metrics.get("parse_succeeded")
+        or metrics.get("section_count_matches_source") is False
         or metrics.get("component_sequence_matches_source") is False
+        or metrics.get("section_component_sequences_match_source") is False
         or metrics.get("code_block_sequence_matches_source") is False
+        or metrics.get("section_code_blocks_match_source") is False
         or metrics.get("missing_literal_anchors")
         or metrics.get("missing_technical_anchors")
     )
