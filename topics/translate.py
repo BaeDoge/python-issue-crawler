@@ -935,6 +935,7 @@ def translate_note(
         for index, llm in enumerate(llm_translator_fallbacks, 1)
     )
 
+    previous_route_feedback: list[str] = []
     for route_index, (route_name, agent) in enumerate(routes):
         model_name = getattr(getattr(agent, "llm", None), "model", None)
         if not isinstance(model_name, str) or not model_name.strip():
@@ -945,7 +946,15 @@ def translate_note(
         previous_route_issues: list[str] = []
         route_failed_output: str | None = None
         route_failed_issues: list[str] = []
-        prompt = base
+        # Pass known validation findings to the next provider, but never pass the
+        # previous provider's malformed translation as its starting draft.
+        prompt = (
+            _translation_retry_prompt(
+                base, previous_route_feedback, None,
+                structure_guidance=structure_guidance,
+            )
+            if previous_route_feedback else base
+        )
         waited_for_circuit = False
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
@@ -1175,6 +1184,9 @@ def translate_note(
                 previous_for_repair,
                 structure_guidance=structure_guidance,
             )
+
+    if route_failed_issues:
+            previous_route_feedback = list(route_failed_issues)
 
     circuit_open = [
         item for item in diagnostics
