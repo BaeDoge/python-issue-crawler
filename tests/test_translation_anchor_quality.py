@@ -385,7 +385,8 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             diagnostics = []
             translated = translate_note(spec, ko, diagnostics=diagnostics)
 
-        self.assertIsNone(translated)
+        self.assertIsNotNone(translated)
+        self.assertEqual(translated["sections"]["Problem"], "Rebuilt source text.")
         self.assertEqual(len(descriptions), 2)
         self.assertIn("REQUIRED MDX STRUCTURE CONTRACT", descriptions[1])
         self.assertNotIn('<Spoiler title="Hint 1">Broken', descriptions[1])
@@ -759,12 +760,13 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertIsNone(translated)
         self.assertEqual(len(descriptions), 2)
         self.assertEqual(len(diagnostics), 2)
-        self.assertTrue(diagnostics[1]["same_validation_state_repeat"])
+        self.assertTrue(diagnostics[1]["no_issue_progress"])
         self.assertTrue(diagnostics[1]["no_validation_progress"])
         self.assertEqual(
             diagnostics[1]["failure_classification"],
-            "translation_validation_not_improved",
+            "translation_feedback_not_applied",
         )
+        self.assertEqual(len(diagnostics[1]["persistent_issues"]), 1)
         self.assertFalse(any(item["identical_failure_repeat"] for item in diagnostics))
 
 
