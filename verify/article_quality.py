@@ -240,6 +240,14 @@ _AUTHOR_FACING_META_PATTERNS = {
             r"(?:논문|원문|전문|본문|부록).{0,80}(?:확인|검토|살펴)",
             re.IGNORECASE,
         )),
+        ("초록의 정보 부족을 재현 지시로 연결하는 문구", re.compile(
+            r"(?:초록만으로는|공개\s*초록에는|요약\s*자료에는).{0,140}"
+            r"(?:세부\s*사항|세부\s*정보|실험\s*설정|상세\s*정보).{0,100}"
+            r"(?:부족|제시되어\s*있지|포함되어\s*있지|드러나\s*있지).{0,120}"
+            r"(?:따라서|그러므로|재현을\s*위해|재현하려면|유효성을\s*입증하려면).{0,140}"
+            r"(?:실제\s*코드.{0,60}재현|재현\s*과정을\s*거쳐야|논문\s*전문.{0,40}확인|추가로\s*확인)",
+            re.IGNORECASE,
+        )),
     ),
     "en": (
         ("instruction to check the full paper or source material", re.compile(
@@ -249,7 +257,12 @@ _AUTHOR_FACING_META_PATTERNS = {
             r"(?:must|need\s+to|needs\s+to|should).{0,70}(?:check|review|verify|consult|inspect)"
             r"|(?:this\s+review|this\s+analysis).{0,250}"
             r"(?:to\s+reproduce|for\s+reproducibility|to\s+assess).{0,120}"
-            r"(?:full\s+paper|full\s+text|appendix).{0,100}(?:check|review|verify|consult)",
+            r"(?:full\s+paper|full\s+text|appendix).{0,100}(?:check|review|verify|consult)"
+            r"|(?:the\s+abstract|abstract\s+alone|available\s+abstract).{0,150}"
+            r"(?:does\s+not|doesn't|lacks|omits|is\s+missing).{0,130}"
+            r"(?:therefore|thus|to\s+reproduce|for\s+reproducibility).{0,140}"
+            r"(?:full\s+paper|full\s+text|actual\s+code|reproduce\s+the\s+experiment).{0,100}"
+            r"(?:should|must|need\s+to|needs\s+to|requires).{0,80}(?:review|check|reproduce|verify)",
             re.IGNORECASE,
         )),
     ),
