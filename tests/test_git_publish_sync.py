@@ -107,21 +107,43 @@ class SyncBranchTests(unittest.TestCase):
         counts = git(self.local, "rev-list", "--left-right", "--count", "HEAD...origin/main").stdout.split()
         self.assertEqual(counts, ["1", "0"])
 
-    def test_divergent_branch_stops_without_rebase_by_default(self):
-        self._commit(self.local, "local.txt", "local\\n", "local-only update")
+    def test_divergent_branch_merges_by_default_without_rewriting_commits(self):
+        self._commit(self.local, "local.txt", "local\n", "local-only update")
         local_commit_before = git(self.local, "rev-parse", "HEAD").stdout.strip()
-        self._push_remote_commit("remote.txt", "remote\\n", "remote-only update")
+        self._push_remote_commit("remote.txt", "remote\n", "remote-only update")
+        remote_commit = git(self.remote_work, "rev-parse", "HEAD").stdout.strip()
+        git(self.local, "fetch", "origin", "main")
+
+        with patch.object(git_publish, "ALLOW_REBASE_ON_DIVERGENCE", False):
+            _sync_branch(self.local, "main")
+
+        merged_head = git(self.local, "rev-parse", "HEAD").stdout.strip()
+        self.assertNotEqual(merged_head, local_commit_before)
+        self.assertEqual(git(self.local, "rev-parse", "HEAD^1").stdout.strip(), local_commit_before)
+        self.assertEqual(git(self.local, "rev-parse", "HEAD^2").stdout.strip(), remote_commit)
+        self.assertTrue((self.local / "local.txt").is_file())
+        self.assertTrue((self.local / "remote.txt").is_file())
+        self.assertEqual(git(self.local, "status", "--porcelain").stdout.strip(), "")
+        self.assertFalse((self.local / ".git" / "MERGE_HEAD").exists())
+        counts = git(self.local, "rev-list", "--left-right", "--count", "HEAD...origin/main").stdout.split()
+        self.assertEqual(counts, ["2", "0"])
+
+    def test_default_merge_aborts_on_conflict_and_preserves_local_commit(self):
+        self._commit(self.local, "README.md", "local edit\n", "local edit")
+        local_commit_before = git(self.local, "rev-parse", "HEAD").stdout.strip()
+        self._commit(self.remote_work, "README.md", "remote edit\n", "remote edit")
+        git(self.remote_work, "push", "origin", "main")
         git(self.local, "fetch", "origin", "main")
 
         with patch.object(git_publish, "ALLOW_REBASE_ON_DIVERGENCE", False):
             with self.assertRaises(PublishError) as raised:
                 _sync_branch(self.local, "main")
 
-        self.assertIn("자동 rebase는", str(raised.exception))
+        self.assertIn("자동 merge에 충돌", str(raised.exception))
         self.assertEqual(git(self.local, "rev-parse", "HEAD").stdout.strip(), local_commit_before)
         self.assertEqual(git(self.local, "status", "--porcelain").stdout.strip(), "")
+        self.assertFalse((self.local / ".git" / "MERGE_HEAD").exists())
         self.assertFalse((self.local / ".git" / "rebase-merge").exists())
-        self.assertFalse((self.local / ".git" / "rebase-apply").exists())
 
     def test_aborts_rebase_and_preserves_local_commit_on_conflict(self):
         self._commit(self.local, "README.md", "local edit\n", "local edit")
