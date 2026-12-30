@@ -857,9 +857,10 @@ class TranslationEditorialReadabilityTests(unittest.TestCase):
             "Previous English translation.",
         )
 
-        self.assertIn("editorial-readability check", prompt)
-        self.assertIn("preserve every idea, fact, example, technical detail", prompt)
+        self.assertIn("When a finding concerns sentence or paragraph length", prompt)
+        self.assertIn("preserve every idea, fact, example, and technical detail", prompt)
         self.assertIn("Do not merge existing paragraphs", prompt)
+        self.assertNotIn("Alternative Approaches", prompt)
 
 
 if __name__ == "__main__":
