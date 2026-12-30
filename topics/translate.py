@@ -964,6 +964,7 @@ def translate_note(
         previous_route_issues: list[str] = []
         route_failed_output: str | None = None
         route_failed_issues: list[str] = []
+        route_failed_structural = False
         # Pass known validation findings to the next provider, but never pass the
         # previous provider's malformed translation as its starting draft.
         prompt = (
@@ -1045,7 +1046,7 @@ def translate_note(
                             _translation_retry_prompt(
                                 base,
                                 route_failed_issues,
-                                None if _is_structural_translation_failure(route_failed_issues) else route_failed_output,
+                                None if route_failed_structural else route_failed_output,
                                 structure_guidance=structure_guidance,
                             )
                             if route_failed_issues else base
@@ -1063,7 +1064,7 @@ def translate_note(
                     _translation_retry_prompt(
                         base,
                         route_failed_issues,
-                        None if _is_structural_translation_failure(route_failed_issues) else route_failed_output,
+                        None if route_failed_structural else route_failed_output,
                         structure_guidance=structure_guidance,
                     )
                     if route_failed_issues else base
@@ -1165,6 +1166,10 @@ def translate_note(
 
             route_failed_output = raw_for_retry
             route_failed_issues = list(issues)
+            route_failed_structural = _translation_requires_source_regeneration(
+                metrics,
+                inline_literal_issues,
+            )
             previous_failure_signature = failure_signature
             previous_route_issues = list(issues)
 
@@ -1190,12 +1195,8 @@ def translate_note(
                 )
                 break
 
-            structural_failure = _translation_requires_source_regeneration(
-                metrics,
-                inline_literal_issues,
-            )
-            previous_for_repair = None if structural_failure else route_failed_output
-            if structural_failure:
+            previous_for_repair = None if route_failed_structural else route_failed_output
+            if route_failed_structural:
                 diagnostics[-1]["repair_strategy"] = "regenerate_from_source"
             else:
                 diagnostics[-1]["repair_strategy"] = "repair_previous_draft"
