@@ -20,7 +20,7 @@ COMMON_GUARDRAILS = (
     "표준적인 정중한 '-습니다/-입니다' 문체로 통일한다. '-한다/-이다/-했다' 문장체와 반말, '-해요'체를 섞지 않는다. "
     "코드와 설명의 변수명·속성명·자료형·입력·출력을 서로 대조하고, 출처에 없는 경로·함수명·버전·실행 결과를 만들지 않는다. 섹션 사이 설명과 결론을 반복하지 않는다."
     " "
-    "일반적인 면책, 형식적인 당부, 독자에게 연락을 요청하는 문장, 감사 인사, 상투적인 맺음말을 추가하지 않는다. "
+    "작성자에게 원문·논문 전문·부록·추가 자료를 확인하라고 요구하는 메타 문장, 일반적인 면책, 형식적인 맺음말, 불필요한 연락 유도와 감사 인사를 추가하지 않는다. 외부 독자에게 필요한 구체적인 사용·설치·운영·보안 안내는 유지한다. "
     "기술적으로 필요한 보안·호환성·운영 경고는 삭제하지 말고, 실제 위험과 영향을 사실 중심으로 설명한다."
 )
 
@@ -64,7 +64,7 @@ def build_writer_agent(
         "같은 의미의 문장을 반복하거나 형식적인 서론을 길게 쓰지 않는다."
     )
     style_guardrails += (
-        "\n\n편집 문체 규칙: 글 끝에 일반적인 면책, 독자에게 참고·확인을 요청하는 당부, 연락 유도, 감사 인사, "
+        "\n\n편집 문체 규칙: 글 끝에 일반적인 면책, 작성자에게 논문 전문·원문·부록을 추가 확인하라고 요구하는 메타 문구, 연락 유도, 감사 인사, "
         "도움이 되길 바란다는 문구를 추가하지 않는다. 문단은 기술적 결론이나 확인된 결과로 마무리한다. "
         "구체적인 보안·호환성 위험은 발생 조건과 영향을 사실 중심으로 설명한다."
     )
@@ -90,7 +90,7 @@ def build_reviewer_agent(
         "변수명 변경이나 다른 API를 쓰는 대안은 의미와 데이터 흐름이 맞으면 허용한다. "
         "실질적인 차단 결함이 없으면 반드시 passed=true와 빈 issues 목록을 반환한다. "
         "지적은 최대 3개이며, 각 지적은 실제 결함·근거·수정 방향을 한 문장으로 제시한다. "
-        "면책성 문구, 일반적인 독자 당부, 상투적인 맺음말은 기술적 근거가 있는 경고와 구분해 제거 대상으로 판정한다."
+        "작성자에게 원문·논문 전문·부록을 더 확인하라고 요구하는 문구와 상투적 면책·맺음말은 제거 대상으로 판정한다. 외부 독자를 위한 구체적인 설치·운영·보안·호환성 안내는 유지한다."
     )
     return Agent(
         role=role,
@@ -132,7 +132,7 @@ def build_translator_agent(*, llm_override=None) -> Agent:
         backstory=(
             "Korean-to-English technical translator for developer documentation. Write concise, plain English. "
             "Do not add or remove facts. Preserve code, error messages, file names, identifiers, and library names; "
-            "translate prose and comments only. Do not add generic closings, disclaimers, contact invitations, or reader-directed admonitions that are absent from the source."
+            "translate prose and comments only. Do not add author-facing requests to inspect more source material, generic closings, disclaimers, or contact invitations. Preserve concrete instructions and technical warnings intended for external readers."
         ),
         llm=llm_override or llm_translator,
         verbose=CREW_VERBOSE,
