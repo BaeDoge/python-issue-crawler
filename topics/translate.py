@@ -1185,8 +1185,8 @@ def translate_note(
                 structure_guidance=structure_guidance,
             )
 
-    if route_failed_issues:
-        previous_route_feedback = list(route_failed_issues)
+        if route_failed_issues:
+            previous_route_feedback = list(route_failed_issues)
 
     circuit_open = [
         item for item in diagnostics
