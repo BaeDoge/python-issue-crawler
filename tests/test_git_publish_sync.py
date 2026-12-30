@@ -32,6 +32,7 @@ def git(path: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
 @unittest.skipUnless(shutil.which("git"), "Git executable is required")
 class SyncBranchTests(unittest.TestCase):
     def setUp(self):
+        git_publish._SYNC_FAILURE_CACHE.clear()
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.origin = self.root / "origin.git"
@@ -144,6 +145,16 @@ class SyncBranchTests(unittest.TestCase):
         self.assertEqual(git(self.local, "status", "--porcelain").stdout.strip(), "")
         self.assertFalse((self.local / ".git" / "MERGE_HEAD").exists())
         self.assertFalse((self.local / ".git" / "rebase-merge").exists())
+
+        with patch.object(git_publish, "_run_git", wraps=git_publish._run_git) as run_git:
+            with self.assertRaises(PublishError) as repeated:
+                _sync_branch(self.local, "main")
+        self.assertIn("중복 시도를 건너뜁니다", str(repeated.exception))
+        merge_calls = [
+            call for call in run_git.call_args_list
+            if len(call.args) >= 2 and call.args[1] == "merge"
+        ]
+        self.assertEqual(merge_calls, [])
 
     def test_aborts_rebase_and_preserves_local_commit_on_conflict(self):
         self._commit(self.local, "README.md", "local edit\n", "local edit")
