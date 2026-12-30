@@ -5,6 +5,8 @@ from unittest.mock import patch
 from topics.translate import (
     _fixed_translation_issues,
     _fixed_translation_prompt,
+    _is_structural_translation_failure,
+    _translation_issue_progress,
     extract_technical_anchors,
     missing_technical_anchors,
     extract_literal_anchors,
@@ -244,6 +246,31 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertIn("Preserve exactly the bold spans", prompt)
         self.assertNotIn("two or more separate short **English phrases**", prompt)
         self.assertIn("Repair the previous English draft", prompt)
+
+    def test_issue_progress_tracks_persistent_long_sentence_finding_across_positions(self):
+        previous = [
+            "'Problem' 섹션 5번째 문단의 1번째 영문 문장이 47단어로 너무 깁니다 "
+            "(문장 기준: 40단어). 검사 대상 문장: \"one long sentence\"."
+        ]
+        current = [
+            "'Problem' 섹션 4번째 문단의 1번째 영문 문장이 48단어로 너무 깁니다 "
+            "(문장 기준: 40단어). 검사 대상 문장: \"one long sentence\"."
+        ]
+        progress = _translation_issue_progress(previous, current)
+        self.assertEqual(progress["resolved"], [])
+        self.assertEqual(len(progress["persistent"]), 1)
+        self.assertEqual(progress["introduced"], [])
+
+    def test_structural_translation_failures_are_separated_from_readability_repairs(self):
+        self.assertTrue(_is_structural_translation_failure([
+            "'Approach' 섹션의 실제 MDX 컴포넌트 순서·중첩이 원문과 다름."
+        ]))
+        self.assertTrue(_is_structural_translation_failure([
+            "번역 과정에서 보호된 인라인 코드가 누락되었습니다."
+        ]))
+        self.assertFalse(_is_structural_translation_failure([
+            "'Problem' 섹션 5번째 문단의 1번째 영문 문장이 47단어로 너무 깁니다."
+        ]))
 
     def test_attempt_metrics_include_hash_and_bold_count(self):
         spec = SimpleNamespace(section_names_en=("Solution",))
