@@ -227,11 +227,11 @@ _EDITORIAL_BOILERPLATE_PATTERNS = {
 _AUTHOR_FACING_META_PATTERNS = {
     "ko": (
         ("논문 전문이나 원문을 추가 확인하라는 작성자 메타 문구", re.compile(
-            r"(?:논문\s*(?:전문|본문|원문)|논문\s*전체|본문과\s*부록|초록|요약\s*자료).{0,120}"
-            r"(?:확인해야|확인할\s*필요가|확인이\s*필요|추가로\s*확인|검토해야|살펴봐야|대조해야)"
-            r"|(?:재현하려면|구현하려면|성능\s*개선\s*폭을\s*재현하려면).{0,120}"
-            r"(?:논문\s*(?:전문|본문|원문)|본문과\s*부록|추가\s*자료).{0,100}"
-            r"(?:확인|검토|살펴)",
+            r"(?:현재\s*확인한|이\s*리뷰에서\s*확인한|본\s*분석은|본\s*리뷰는|이\s*리뷰는|"
+            r"현재\s*제공된\s*자료|제공된\s*참고\s*자료|요약\s*자료만으로|논문\s*초록만으로|초록만으로는|"
+            r"자료\s*범위.{0,20}).{0,400}"
+            r"(?:논문\s*(?:전문|본문|원문)|논문\s*전체|본문과\s*부록|추가\s*자료).{0,120}"
+            r"(?:확인해야|확인할\s*필요가|확인이\s*필요|추가로\s*확인|검토해야|살펴봐야|대조해야|확인|검토|살펴)",
             re.IGNORECASE,
         )),
         ("자료 부족을 말한 뒤 작성자에게 원문 확인을 요구하는 문구", re.compile(
@@ -243,9 +243,12 @@ _AUTHOR_FACING_META_PATTERNS = {
     ),
     "en": (
         ("instruction to check the full paper or source material", re.compile(
-            r"(?:the\s+)?(?:full\s+paper|full\s+text|main\s+text|original\s+paper|appendix).{0,120}"
+            r"(?:this\s+review|this\s+analysis|the\s+provided\s+materials|the\s+available\s+abstract|"
+            r"based\s+on\s+the\s+abstract|the\s+source\s+material\s+available).{0,350}"
+            r"(?:full\s+paper|full\s+text|main\s+text|original\s+paper|appendix).{0,120}"
             r"(?:must|need\s+to|needs\s+to|should).{0,70}(?:check|review|verify|consult|inspect)"
-            r"|(?:to\s+reproduce|for\s+reproducibility|to\s+assess).{0,120}"
+            r"|(?:this\s+review|this\s+analysis).{0,250}"
+            r"(?:to\s+reproduce|for\s+reproducibility|to\s+assess).{0,120}"
             r"(?:full\s+paper|full\s+text|appendix).{0,100}(?:check|review|verify|consult)",
             re.IGNORECASE,
         )),
