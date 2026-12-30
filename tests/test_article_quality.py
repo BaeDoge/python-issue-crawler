@@ -231,6 +231,15 @@ class EditorialBoilerplateTests(unittest.TestCase):
         self.assertTrue(any("작성자에게 원문·추가 자료 확인" in issue for issue in issues), issues)
         self.assertTrue(any("섹션 제목은 자료 수집·작성 과정" in issue for issue in issues), issues)
 
+    def test_rejects_abstract_gap_followed_by_reproduction_admonition(self):
+        issues = validate_editorial_readability({
+            "재현성 검증": (
+                "초록만으로는 실험 설정의 세부 사항이 부족하므로, "
+                "실제 코드와 데이터를 통해 재현 과정을 거쳐야 제안 기술의 유효성을 입증할 수 있습니다."
+            )
+        })
+        self.assertTrue(any("작성자에게 원문·추가 자료 확인" in issue for issue in issues), issues)
+
     def test_rejects_author_facing_reproduction_checklist_heading(self):
         issues = validate_editorial_readability({
             "재현을 위한 필요 정보(논문 전체에서 확인해야 할 항목)": (
