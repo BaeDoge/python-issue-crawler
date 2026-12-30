@@ -104,9 +104,9 @@ def _run_git(repo_path: Path, *args: str, stage: str = "Git 명령") -> str:
 def _sync_branch(repo_path: Path, branch: str) -> None:
     """Fetch and safely sync the local branch before publishing.
 
-    Fast-forward when possible. If local and remote both contain unique commits,
-    stop by default to avoid rewriting local commits. Rebase is permitted only when
-    ALLOW_REBASE_ON_DIVERGENCE is explicitly enabled.
+    Fast-forward when possible. If both sides contain unique commits, merge by
+    default so existing commit IDs are preserved. Rebase remains an explicit opt-in
+    through ALLOW_REBASE_ON_DIVERGENCE.
     """
     remote_ref = f"origin/{branch}"
     counts_text = _run_git(
