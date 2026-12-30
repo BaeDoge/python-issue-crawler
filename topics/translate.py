@@ -22,11 +22,20 @@ from verify.rich_mdx import (
     validate_rich_mdx_attributes,
 )
 from verify.article_quality import (
+    READABILITY,
     validate_editorial_readability,
     validate_algorithm_hints,
 )
 
 MAX_ATTEMPTS = 4
+
+
+def _english_readability_limits() -> tuple[int, int]:
+    """Use the same English limits as the article validator."""
+    rules = READABILITY["en"]
+    return int(rules["max_paragraph_words"]), int(rules["max_sentence_words"])
+
+
 _HANGUL = re.compile(r"[가-힣]")
 _COMMENT_STARTS = ("#", "//", "--", "/*", "*")
 _SECTION_MARKER = re.compile(r"^\[SECTION\s+(\d+)\]\s*(?:[-:—]\s*)?(.+?)\s*$", re.IGNORECASE)
@@ -474,6 +483,7 @@ def _flexible_translation_prompt(spec, ko: dict) -> str:
         "- Do not remove components, rename attributes, alter enum values, or replace a real Callout with a Markdown blockquote.\n"
         "- Translate the actual subject/problem name in the title. Never use generic placeholders such as Core Keywords, Core Keyword, Overview, or Key Concepts.\n"
         "- Do not add facts, examples, metrics, or claims. Translate only the supplied content.\n"
+        f"- Preserve paragraph breaks and keep prose paragraphs at {_english_readability_limits()[0]} words or fewer and sentences at {_english_readability_limits()[1]} words or fewer. Split long prose at natural boundaries without deleting information.\n"
         "- Use clear, natural English. No Korean characters outside code blocks.\n"
         f"- The title must start with '{spec.category_prefix_en}'.\n"
         "- Keep links, URLs, identifiers, filenames, model names, and technical terms accurate.\n\n"
@@ -509,7 +519,8 @@ def _fixed_translation_prompt(spec, ko: dict) -> str:
         "- Do not remove components, rename attributes, alter enum values, or replace a real Callout with a Markdown blockquote.\n"
         "- Translate the actual subject/problem name in the title. Never use generic placeholders such as Core Keywords, Core Keyword, Overview, or Key Concepts.\n"
         "- Do not add or remove information. Keep the same number of code blocks in every section.\n"
-        "- Preserve every existing paragraph break from the Korean source; never merge separate source paragraphs. If English wording makes one translated paragraph too long, split it at a natural sentence boundary into multiple paragraphs without omitting, summarizing, or adding content. Keep every English prose paragraph at 90 words or fewer and every sentence at 40 words or fewer. These are readability limits, not a reason to delete or summarize content.\n"
+        "- Preserve every existing paragraph break from the Korean source; never merge separate source paragraphs. If English wording makes one translated paragraph too long, split it at a natural sentence boundary into multiple paragraphs without omitting, summarizing, or adding content. "
+        f"Keep every English prose paragraph at {_english_readability_limits()[0]} words or fewer and every sentence at {_english_readability_limits()[1]} words or fewer. These are readability limits, not a reason to delete or summarize content.\n"
         f"- The title must start with '{spec.category_prefix_en}'.\n"
         "- Section headers must use this exact mapping:\n" + header_map + "\n"
         "- Write concise English. No Korean characters outside code.\n\n"
@@ -717,7 +728,7 @@ def _translation_retry_prompt(
         "aligned with the source. "
         "When a finding concerns sentence or paragraph length, repair only the affected sentence or paragraph: "
         "preserve every idea, fact, example, and technical detail in the same order, and split at natural boundaries. "
-        "Keep paragraphs at 90 words or fewer and sentences at 40 words or fewer. "
+        f"Keep paragraphs at {_english_readability_limits()[0]} words or fewer and sentences at {_english_readability_limits()[1]} words or fewer. "
         "Do not merge existing paragraphs or rewrite unrelated sections."
     )
     if structure_guidance and "--- REQUIRED MDX STRUCTURE CONTRACT ---" not in base:
