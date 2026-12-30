@@ -242,11 +242,19 @@ class EditorialBoilerplateTests(unittest.TestCase):
     def test_rejects_english_full_paper_verification_request(self):
         issues = validate_editorial_readability({
             "What the abstract does not tell us": (
-                "The abstract omits the detailed dataset configuration. To reproduce the implementation, "
-                "the full paper and its appendix should be reviewed."
+                "This review is based on the abstract, which omits the detailed dataset configuration. "
+                "To reproduce the implementation, the full paper and its appendix should be reviewed."
             )
         }, language="en")
         self.assertTrue(any("author-facing" in issue or "작성자에게 원문·추가 자료 확인" in issue for issue in issues), issues)
+
+    def test_keeps_reader_directed_full_paper_reference(self):
+        sections = {
+            "Reader notes": (
+                "Readers can consult the full paper and appendix for the exact experimental settings."
+            )
+        }
+        self.assertEqual(validate_editorial_readability(sections, language="en"), [])
 
     def test_keeps_external_reader_instructions_and_specific_technical_warning(self):
         sections = {
