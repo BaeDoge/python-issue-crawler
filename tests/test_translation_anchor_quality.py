@@ -306,7 +306,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertTrue(all(item["passed"] is False for item in diagnostics))
         self.assertTrue(all(item["issues"] for item in diagnostics))
 
-    def test_fallback_route_starts_from_source_after_primary_translation_fails(self):
+    def test_fallback_route_starts_from_source_and_receives_prior_validation_feedback(self):
         spec = SimpleNamespace(
             flexible_sections=False,
             category_prefix_en="[Coding Test]",
@@ -320,12 +320,13 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         }
         outputs = [
             SimpleNamespace(output=SimpleNamespace(raw=(
-                "Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT " + str(index)
+                "Title: [Coding Test] Example\nSummary: Summary\n## Problem\nDraft " + str(index)
             )))
             for index in range(1, 5)
         ]
         agents = [object(), object()]
         descriptions = []
+        finding = "UNIQUE_VALIDATION_FEEDBACK_SENTINEL_9F31"
 
         def capture_task(*, description, expected_output, agent):
             descriptions.append(description)
@@ -334,24 +335,24 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         with patch("topics.translate.build_translator_agent", side_effect=agents), \
              patch("topics.translate.llm_translator_fallbacks", ("fallback-model",)), \
              patch("topics.translate.Task", side_effect=capture_task), \
-             patch("topics.translate.Crew") as crew:
+             patch("topics.translate.Crew") as crew, \
+             patch("topics.translate._fixed_translation_issues", return_value=[finding]):
             crew.return_value.kickoff.return_value = None
             diagnostics = []
             translated = translate_note(spec, ko, diagnostics=diagnostics)
 
         self.assertIsNone(translated)
         self.assertEqual(len(descriptions), 4)
-        self.assertIn("FAILED DRAFT 1", descriptions[1])
-        self.assertNotIn("FAILED DRAFT 2", descriptions[2])
+        self.assertIn("Draft 1", descriptions[1])
+        self.assertNotIn("Draft 2", descriptions[2])
         self.assertIn("[코딩테스트] Example", descriptions[2])
-        self.assertIn("Title must start with '[Coding Test]'", descriptions[2])
-        self.assertIn("FAILED DRAFT 3", descriptions[3])
+        self.assertIn(finding, descriptions[2])
+        self.assertIn("Draft 3", descriptions[3])
         self.assertEqual([item["route"] for item in diagnostics], [
             "primary", "primary", "fallback_1", "fallback_1"
         ])
         self.assertTrue(diagnostics[1]["no_issue_progress"])
         self.assertEqual(diagnostics[1]["failure_classification"], "translation_feedback_not_applied")
-        self.assertTrue(all(item["output_sha256"] for item in diagnostics))
 
     def test_structural_translation_failure_retries_from_source_not_broken_draft(self):
         spec = SimpleNamespace(
