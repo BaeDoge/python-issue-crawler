@@ -140,6 +140,11 @@ def _sync_branch(repo_path: Path, branch: str) -> None:
     remote_head = _run_git(repo_path, "rev-parse", remote_ref, stage="원격 HEAD 확인")
     sync_mode = "rebase" if ALLOW_REBASE_ON_DIVERGENCE else "merge"
     failure_key = (str(repo_path.resolve()), branch, local_head, remote_head)
+    # Discard stale entries once either side advances; the key describes the
+    # exact repository/branch state, not a permanent ban on that branch.
+    for cached_key in tuple(_SYNC_FAILURE_CACHE):
+        if cached_key[:2] == failure_key[:2] and cached_key != failure_key:
+            _SYNC_FAILURE_CACHE.pop(cached_key, None)
     previous_failure = _SYNC_FAILURE_CACHE.get(failure_key)
     if previous_failure and sync_mode == "merge":
         raise PublishError(
@@ -213,6 +218,7 @@ def _sync_branch(repo_path: Path, branch: str) -> None:
             stage="분기된 브랜치 안전 merge",
         )
     except PublishError as exc:
+        abort_succeeded = False
         try:
             abort = subprocess.run(
                 ["git", "merge", "--abort"],
@@ -223,9 +229,10 @@ def _sync_branch(repo_path: Path, branch: str) -> None:
                 errors="replace",
                 timeout=90,
             )
+            abort_succeeded = abort.returncode == 0
             abort_detail = (
                 "충돌한 merge를 취소해 merge 전 HEAD와 작업 트리로 복구했습니다."
-                if abort.returncode == 0
+                if abort_succeeded
                 else "merge 취소가 완료되지 않았습니다. 추가 Git 명령을 실행하지 말고 git status로 상태를 확인하세요."
             )
         except (OSError, subprocess.SubprocessError) as abort_exc:
@@ -242,7 +249,7 @@ def _sync_branch(repo_path: Path, branch: str) -> None:
             if is_conflict
             else "자동 merge에 실패했습니다."
         )
-        if is_conflict and abort.returncode == 0:
+        if is_conflict and abort_succeeded:
             _SYNC_FAILURE_CACHE[failure_key] = str(exc)[:1200]
         raise PublishError(
             f"{branch}와 {remote_ref}의 {failure_message} {abort_detail}\n"
