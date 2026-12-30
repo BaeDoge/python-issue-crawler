@@ -19,7 +19,7 @@ class QuietCrewAndRetryProgressionTests(unittest.TestCase):
             ],
         )
         self.assertIn("검사 대상 문장", prompt)
-        self.assertIn("해당 문장만", prompt)
+        self.assertIn("그 문장만", prompt)
         self.assertIn("문단 전체나 '다른 풀이 방법' 섹션 전체를 다시 쓰지 말고", prompt)
 
     def test_review_json_deduplicates_repeated_findings(self):
