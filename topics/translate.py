@@ -710,39 +710,18 @@ def _translation_retry_prompt(
             "Do not copy or continue a malformed previous translation. Preserve all source sections, "
             "technical literals, code blocks, links, and the exact MDX component structure."
         )
-    if any(
-        "굵게 강조" in issue or "굵은 강조" in issue or "bold" in issue.casefold()
-        for issue in issues
-    ):
-        parts.append(
-            "The previous output changed the source's emphasis. Preserve exactly the bold spans "
-            "that exist in the Korean source, translated into English. Do not add bold spans when "
-            "the source has none and do not impose a minimum number of bold spans."
-        )
-    if any(
-        "시각 구조" in issue
-        or "시각 블록" in issue
-        or "컴포넌트 순서·중첩" in issue
-        or "MDX 컴포넌트" in issue
-        or "Callout" in issue
-        for issue in issues
-    ):
-        parts.append(
-            "The previous draft failed the visual-structure gate. Repair the previous draft in place. "
-            "Rebuild every missing wrapper and nested component from the exact source sequence below. "
-            "Do not replace a component with prose, a Markdown quote, a list, or a table."
-        )
-        if structure_guidance and "--- REQUIRED MDX STRUCTURE CONTRACT ---" not in base:
-            parts.append(structure_guidance)
-    if any("너무 깁니다" in issue for issue in issues):
-        parts.append(
-            "The English editorial-readability check rejected one or more long paragraphs. "
-            "Repair only the flagged paragraph(s): preserve every idea, fact, example, technical detail, and sentence in the same order; "
-            "do not delete, summarize, compress away, or invent information. Split each flagged paragraph at natural sentence boundaries "
-            "into multiple Markdown paragraphs, keeping every paragraph at 90 words or fewer, "
-            "and each sentence at 40 words or fewer. "
-            "Do not merge existing paragraphs. Keep all MDX component tags, nesting, code blocks, and links unchanged."
-        )
+    parts.append(
+        "Preserve exactly the bold spans and technical emphasis that exist in the Korean source. "
+        "Do not add emphasis where the source has none or impose a minimum number of bold spans. "
+        "Keep every MDX wrapper, nesting relationship, code block, link destination, and technical identifier "
+        "aligned with the source. "
+        "When a finding concerns sentence or paragraph length, repair only the affected sentence or paragraph: "
+        "preserve every idea, fact, example, and technical detail in the same order, and split at natural boundaries. "
+        "Keep paragraphs at 90 words or fewer and sentences at 40 words or fewer. "
+        "Do not merge existing paragraphs or rewrite unrelated sections."
+    )
+    if structure_guidance and "--- REQUIRED MDX STRUCTURE CONTRACT ---" not in base:
+        parts.append(structure_guidance)
     return "\n\n".join(parts)
 
 
@@ -761,9 +740,14 @@ def _translation_attempt_metrics(raw: str, spec, flexible: bool, ko: dict | None
     source_body = "\n\n".join(source_sections.values())
     component_sequence = _visual_component_sequence(body)
     source_component_sequence = _visual_component_sequence(source_body)
+    source_code_blocks = _blocks(source_body)
+    output_code_blocks = _blocks(body)
+    source_code_signatures = [_code_signature(block) for block in source_code_blocks]
+    output_code_signatures = [_code_signature(block) for block in output_code_blocks]
     return {
         "output_sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
         "output_chars": len(raw),
+        "parse_succeeded": parsed is not None,
         "bold_span_count": count_markdown_bold_spans(body),
         "source_bold_span_count": count_markdown_bold_spans(source_body),
         "bold_span_delta": (
@@ -775,9 +759,30 @@ def _translation_attempt_metrics(raw: str, spec, flexible: bool, ko: dict | None
         "component_sequence": component_sequence,
         "component_sequence_matches_source": (
             component_sequence == source_component_sequence
-            if source_component_sequence else None
+            if parsed is not None else False
         ),
+        "code_block_sequence_matches_source": (
+            source_code_signatures == output_code_signatures
+            if parsed is not None else False
+        ),
+        "missing_literal_anchors": missing_literal_anchors(source_body, body),
+        "missing_technical_anchors": missing_technical_anchors(source_body, body),
     }
+
+
+def _translation_requires_source_regeneration(
+    metrics: dict,
+    inline_literal_issues: list[str] | None = None,
+) -> bool:
+    """Choose source regeneration from measured structural loss, never validator wording."""
+    return bool(
+        inline_literal_issues
+        or not metrics.get("parse_succeeded")
+        or metrics.get("component_sequence_matches_source") is False
+        or metrics.get("code_block_sequence_matches_source") is False
+        or metrics.get("missing_literal_anchors")
+        or metrics.get("missing_technical_anchors")
+    )
 
 
 def _object_field(value, name: str):
@@ -1172,7 +1177,10 @@ def translate_note(
                 )
                 break
 
-            structural_failure = _is_structural_translation_failure(issues)
+            structural_failure = _translation_requires_source_regeneration(
+                metrics,
+                inline_literal_issues,
+            )
             previous_for_repair = None if structural_failure else route_failed_output
             if structural_failure:
                 diagnostics[-1]["repair_strategy"] = "regenerate_from_source"
