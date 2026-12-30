@@ -719,7 +719,14 @@ def _translation_retry_prompt(
             "that exist in the Korean source, translated into English. Do not add bold spans when "
             "the source has none and do not impose a minimum number of bold spans."
         )
-    if any("시각 구조" in issue or "시각 블록" in issue or "Callout" in issue for issue in issues):
+    if any(
+        "시각 구조" in issue
+        or "시각 블록" in issue
+        or "컴포넌트 순서·중첩" in issue
+        or "MDX 컴포넌트" in issue
+        or "Callout" in issue
+        for issue in issues
+    ):
         parts.append(
             "The previous draft failed the visual-structure gate. Repair the previous draft in place. "
             "Rebuild every missing wrapper and nested component from the exact source sequence below. "
