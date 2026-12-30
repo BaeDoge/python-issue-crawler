@@ -5,6 +5,7 @@ from unittest.mock import patch
 from topics.translate import (
     _fixed_translation_issues,
     _fixed_translation_prompt,
+    _english_readability_limits,
     _translation_requires_source_regeneration,
     _translation_issue_progress,
     extract_technical_anchors,
@@ -847,8 +848,34 @@ class TranslationEditorialReadabilityTests(unittest.TestCase):
 
         self.assertIn("Preserve every existing paragraph break", prompt)
         self.assertIn("without omitting, summarizing, or adding content", prompt)
-        self.assertIn("90 words or fewer", prompt)
-        self.assertIn("40 words or fewer", prompt)
+        paragraph_limit, sentence_limit = _english_readability_limits()
+        self.assertIn(f"{paragraph_limit} words or fewer", prompt)
+        self.assertIn(f"{sentence_limit} words or fewer", prompt)
+
+    def test_translation_prompts_follow_shared_readability_configuration(self):
+        spec = SimpleNamespace(
+            category_prefix_en="[Coding Test]",
+            section_names=("접근 방법",),
+            section_names_en=("Approach",),
+        )
+        ko = {
+            "title": "[코딩테스트] Example",
+            "summary": "요약입니다.",
+            "sections": {"접근 방법": "설명입니다."},
+        }
+        with patch(
+            "topics.translate.READABILITY",
+            {"en": {"max_paragraph_words": 73, "max_sentence_words": 31}},
+        ):
+            fixed_prompt = _fixed_translation_prompt(spec, ko)
+            retry_prompt = _translation_retry_prompt(
+                "base", ["long sentence"], "previous draft"
+            )
+        for prompt in (fixed_prompt, retry_prompt):
+            self.assertIn("73 words or fewer", prompt)
+            self.assertIn("31 words or fewer", prompt)
+            self.assertNotIn("90 words or fewer", prompt)
+            self.assertNotIn("40 words or fewer", prompt)
 
     def test_retry_prompt_targets_long_paragraphs_without_shortening_content(self):
         prompt = _translation_retry_prompt(
