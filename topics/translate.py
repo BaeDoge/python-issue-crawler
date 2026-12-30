@@ -613,31 +613,6 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
     }, []
 
 
-_TRANSLATION_STRUCTURAL_FAILURE_MARKERS = (
-    "형식 파싱 실패",
-    "섹션 수가 원문",
-    "섹션 제목을 모두 추출",
-    "영어 섹션에 [SECTION",
-    "섹션이 비어 있음",
-    "섹션 제목이 비어",
-    "컴포넌트 순서·중첩",
-    "인라인 코드/링크/MDX 컴포넌트",
-    "보호된 인라인 코드가 누락",
-    "코드블록 개수가 원문",
-    "닫히지 않은 코드 펜스",
-    "기술 식별자/버전/명령이 누락",
-)
-
-
-def _is_structural_translation_failure(issues: list[str]) -> bool:
-    """Structural corruption is repaired from source, not from a malformed translation."""
-    return any(
-        marker in str(issue)
-        for issue in (issues or [])
-        for marker in _TRANSLATION_STRUCTURAL_FAILURE_MARKERS
-    )
-
-
 def _normalize_translation_issue(issue: str) -> str:
     """Ignore changing paragraph positions/counts while retaining technical token identity."""
     value = str(issue or "").casefold()
