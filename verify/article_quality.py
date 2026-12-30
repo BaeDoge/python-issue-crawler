@@ -353,10 +353,13 @@ def _paragraph_readability_issues(
         for sentence_index, sentence in enumerate(sentences, 1):
             sentence_words = len(sentence.split())
             if sentence_words > max_sentence_words:
+                excerpt = sentence.strip()
+                if len(excerpt) > 180:
+                    excerpt = excerpt[:177].rstrip() + "..."
                 issues.append(
                     f"'{section}' 섹션 {index}번째 문단의 {sentence_index}번째 영문 문장이 "
                     f"{sentence_words}단어로 너무 깁니다(문장 기준: {max_sentence_words}단어). "
-                    "문장 의미를 유지하며 두 문장으로 나눌 것."
+                    f"검사 대상 문장: \"{excerpt}\". 문장 의미를 유지하며 자연스러운 경계에서 나눌 것."
                 )
                 if len(issues) >= 4:
                     break
@@ -374,10 +377,13 @@ def _paragraph_readability_issues(
     for sentence_index, sentence in enumerate(sentences, 1):
         sentence_chars = len(sentence)
         if sentence_chars > max_sentence_chars:
+            excerpt = sentence.strip()
+            if len(excerpt) > 180:
+                excerpt = excerpt[:177].rstrip() + "..."
             issues.append(
                 f"'{section}' 섹션 {index}번째 문단의 {sentence_index}번째 한국어 문장이 "
                 f"{sentence_chars}자로 너무 깁니다(문장 기준: {max_sentence_chars}자). "
-                "한 문장에 여러 논점을 넣지 말고 자연스럽게 나눌 것."
+                f"검사 대상 문장: \"{excerpt}\". 한 문장에 여러 논점을 넣지 말고 자연스럽게 나눌 것."
             )
             if len(issues) >= 4:
                 break
@@ -443,7 +449,9 @@ def validate_editorial_readability(
                     "목록을 줄이고 각 선택지·단계가 필요한 이유, 작동 원리, 결과를 문단으로 설명할 것."
                 )
 
-    return issues[:8]
+    # A single finding may be emitted by more than one deterministic rule.
+    # Preserve order and wording, but do not ask the writer to fix the same item twice.
+    return list(dict.fromkeys(issues))[:8]
 
 
 def validate_algorithm_hints(sections: dict[str, str], *, language: str = "ko") -> list[str]:
