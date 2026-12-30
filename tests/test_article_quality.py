@@ -367,6 +367,14 @@ class LanguageAwareReadabilityTests(unittest.TestCase):
         self.assertTrue(any("한국어 문단" in issue for issue in issues), issues)
         self.assertTrue(any("한국어 문장이" in issue for issue in issues), issues)
 
+    def test_overlong_sentence_finding_contains_the_exact_repair_target(self):
+        sentence = "가" * 120 + "."
+        issues = validate_editorial_readability({"다른 풀이 방법": sentence})
+        sentence_issue = next((issue for issue in issues if "한국어 문장이" in issue), "")
+        self.assertTrue(sentence_issue, issues)
+        self.assertIn("검사 대상 문장:", sentence_issue)
+        self.assertIn(sentence, sentence_issue)
+
     def test_legacy_readability_switch_preserves_620_character_rule(self):
         sentence = ("가" * 120) + "."
         sections = {"설명": " ".join([sentence] * 4)}

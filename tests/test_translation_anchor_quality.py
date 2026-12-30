@@ -5,6 +5,9 @@ from unittest.mock import patch
 from topics.translate import (
     _fixed_translation_issues,
     _fixed_translation_prompt,
+    _english_readability_limits,
+    _translation_requires_source_regeneration,
+    _translation_issue_progress,
     extract_technical_anchors,
     missing_technical_anchors,
     extract_literal_anchors,
@@ -152,7 +155,24 @@ class TranslationAnchorQualityTests(unittest.TestCase):
 
         self.assertEqual(restored, "The value is preserved.")
         self.assertEqual(len(issues), 1)
-        self.assertIn("누락되거나 중복", issues[0])
+        self.assertIn("누락", issues[0])
+
+    def test_duplicate_inline_code_markers_are_normalized_to_one_source_literal(self):
+        tick = chr(96)
+        source = {
+            "title": "Example",
+            "summary": "Keep " + tick + "merge(intervals)" + tick,
+            "sections": {},
+        }
+        protected, replacements = _protect_inline_literals_in_note(source)
+        marker = next(iter(replacements))
+        duplicated = protected["summary"] + " and again " + marker
+
+        restored, issues = _restore_inline_literal_markers(duplicated, replacements)
+
+        self.assertEqual(issues, [])
+        self.assertEqual(restored.count(tick + "merge(intervals)" + tick), 1)
+        self.assertNotIn(marker, restored)
 
     def test_all_fixed_topics_preserve_inline_code_and_links(self):
         tick = chr(96)
@@ -228,6 +248,53 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertNotIn("two or more separate short **English phrases**", prompt)
         self.assertIn("Repair the previous English draft", prompt)
 
+    def test_issue_progress_tracks_persistent_long_sentence_finding_across_positions(self):
+        previous = [
+            "'Problem' 섹션 5번째 문단의 1번째 영문 문장이 47단어로 너무 깁니다 "
+            "(문장 기준: 40단어). 검사 대상 문장: \"one long sentence\"."
+        ]
+        current = [
+            "'Problem' 섹션 4번째 문단의 1번째 영문 문장이 48단어로 너무 깁니다 "
+            "(문장 기준: 40단어). 검사 대상 문장: \"one long sentence\"."
+        ]
+        progress = _translation_issue_progress(previous, current)
+        self.assertEqual(progress["resolved"], [])
+        self.assertEqual(len(progress["persistent"]), 1)
+        self.assertEqual(progress["introduced"], [])
+
+    def test_structural_translation_failures_use_measured_source_differences(self):
+        healthy = {
+            "parse_succeeded": True,
+            "component_sequence_matches_source": True,
+            "code_block_sequence_matches_source": True,
+            "missing_literal_anchors": [],
+            "missing_technical_anchors": [],
+        }
+        self.assertFalse(_translation_requires_source_regeneration(healthy))
+
+        missing_component = {**healthy, "component_sequence_matches_source": False}
+        self.assertTrue(_translation_requires_source_regeneration(missing_component))
+
+        missing_section = {**healthy, "section_count_matches_source": False}
+        self.assertTrue(_translation_requires_source_regeneration(missing_section))
+
+        moved_component = {**healthy, "section_component_sequences_match_source": False}
+        self.assertTrue(_translation_requires_source_regeneration(moved_component))
+
+        missing_code = {**healthy, "code_block_sequence_matches_source": False}
+        self.assertTrue(_translation_requires_source_regeneration(missing_code))
+
+        missing_section_code = {**healthy, "section_code_blocks_match_source": False}
+        self.assertTrue(_translation_requires_source_regeneration(missing_section_code))
+
+        missing_anchor = {**healthy, "missing_literal_anchors": ["inline:current_end"]}
+        self.assertTrue(_translation_requires_source_regeneration(missing_anchor))
+
+        parse_failure = {**healthy, "parse_succeeded": False}
+        self.assertTrue(_translation_requires_source_regeneration(parse_failure))
+
+        self.assertTrue(_translation_requires_source_regeneration(healthy, ["missing protected literal"]))
+
     def test_attempt_metrics_include_hash_and_bold_count(self):
         spec = SimpleNamespace(section_names_en=("Solution",))
         raw = "Title: [Coding Test] Example\nSummary: Summary\n## Solution\n**minimum rounds** matter. **task groups** are counted."
@@ -236,6 +303,29 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertEqual(metrics["output_chars"], len(raw))
         self.assertEqual(metrics["output_sha256"], _translation_attempt_metrics(raw, spec, False)["output_sha256"])
         self.assertNotEqual(metrics["output_sha256"], _translation_attempt_metrics(raw + " ", spec, False)["output_sha256"])
+
+    def test_flow_diagram_labels_may_translate_when_connectors_are_preserved(self):
+        spec = SimpleNamespace(section_names_en=("Diagram",))
+        ko = {
+            "title": "[코딩테스트] Example",
+            "summary": "요약입니다.",
+            "sections": {"도식": "```flow\nA -- 원인 --> B\n```"},
+        }
+        translated = (
+            "Title: [Coding Test] Example\n"
+            "Summary: Summary\n"
+            "## Diagram\n"
+            "```flow\nA -- cause --> B\n```"
+        )
+        metrics = _translation_attempt_metrics(translated, spec, False, ko=ko)
+        self.assertTrue(metrics["parse_succeeded"])
+        self.assertTrue(metrics["code_block_sequence_matches_source"])
+        self.assertTrue(metrics["section_code_blocks_match_source"])
+
+        broken = translated.replace("A -- cause --> B", "A => B")
+        broken_metrics = _translation_attempt_metrics(broken, spec, False, ko=ko)
+        self.assertFalse(broken_metrics["code_block_sequence_matches_source"])
+        self.assertTrue(_translation_requires_source_regeneration(broken_metrics))
 
     def test_translation_collects_diagnostics_after_all_attempts_fail(self):
         spec = SimpleNamespace(
@@ -262,7 +352,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertTrue(all(item["passed"] is False for item in diagnostics))
         self.assertTrue(all(item["issues"] for item in diagnostics))
 
-    def test_retries_repair_previous_output_across_primary_and_fallback_routes(self):
+    def test_fallback_route_starts_from_source_and_receives_prior_validation_feedback(self):
         spec = SimpleNamespace(
             flexible_sections=False,
             category_prefix_en="[Coding Test]",
@@ -276,13 +366,14 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         }
         outputs = [
             SimpleNamespace(output=SimpleNamespace(raw=(
-                "Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT " + str(index)
-                + " " + " ".join(f"**phrase {phrase}**" for phrase in range(index))
+                "Title: [Coding Test] Example\nSummary: Summary\n## Problem\nDraft " + str(index)
             )))
-            for index in range(1, 9)
+            for index in range(1, 5)
         ]
         agents = [object(), object()]
         descriptions = []
+        finding = "UNIQUE_VALIDATION_FEEDBACK_SENTINEL_9F31"
+
         def capture_task(*, description, expected_output, agent):
             descriptions.append(description)
             return outputs[len(descriptions) - 1]
@@ -290,28 +381,65 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         with patch("topics.translate.build_translator_agent", side_effect=agents), \
              patch("topics.translate.llm_translator_fallbacks", ("fallback-model",)), \
              patch("topics.translate.Task", side_effect=capture_task), \
-             patch("topics.translate.Crew") as crew:
+             patch("topics.translate.Crew") as crew, \
+             patch("topics.translate._fixed_translation_issues", return_value=[finding]):
             crew.return_value.kickoff.return_value = None
             diagnostics = []
             translated = translate_note(spec, ko, diagnostics=diagnostics)
 
         self.assertIsNone(translated)
-        self.assertEqual(len(descriptions), 8)
-        self.assertIn("FAILED DRAFT 1", descriptions[1])
-        self.assertIn("FAILED DRAFT 2", descriptions[2])
-        self.assertIn("FAILED DRAFT 3", descriptions[3])
-        self.assertIn("FAILED DRAFT 4", descriptions[4])
-        self.assertIn("FAILED DRAFT 5", descriptions[5])
-        self.assertIn("FAILED DRAFT 6", descriptions[6])
-        self.assertIn("FAILED DRAFT 7", descriptions[7])
-        self.assertEqual([item["output_chars"] for item in diagnostics], [
-            len(
-                f"Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT {index} "
-                + " ".join(f"**phrase {phrase}**" for phrase in range(index))
-            )
-            for index in range(1, 9)
+        self.assertEqual(len(descriptions), 4)
+        self.assertIn("Draft 1", descriptions[1])
+        self.assertNotIn("Draft 2", descriptions[2])
+        self.assertIn("[코딩테스트] Example", descriptions[2])
+        self.assertIn(finding, descriptions[2])
+        self.assertIn("Draft 3", descriptions[3])
+        self.assertEqual([item["route"] for item in diagnostics], [
+            "primary", "primary", "fallback_1", "fallback_1"
         ])
-        self.assertTrue(all(item["output_sha256"] for item in diagnostics))
+        self.assertTrue(diagnostics[1]["no_issue_progress"])
+        self.assertEqual(diagnostics[1]["failure_classification"], "translation_feedback_not_applied")
+
+    def test_structural_translation_failure_retries_from_source_not_broken_draft(self):
+        spec = SimpleNamespace(
+            flexible_sections=False,
+            category_prefix_en="[Coding Test]",
+            section_names=("문제",),
+            section_names_en=("Problem",),
+        )
+        ko = {
+            "title": "[코딩테스트] Example",
+            "summary": "요약입니다.",
+            "sections": {"문제": "문제 설명입니다."},
+        }
+        outputs = [
+            SimpleNamespace(output=SimpleNamespace(raw=(
+                "Title: [Coding Test] Example\nSummary: Summary\n## Problem\n"
+                + ('<Spoiler title="Hint 1">Broken</Spoiler>' if index == 1 else "Rebuilt source text.")
+            )))
+            for index in (1, 2)
+        ]
+        descriptions = []
+
+        def capture_task(*, description, expected_output, agent):
+            descriptions.append(description)
+            return outputs[len(descriptions) - 1]
+
+        with patch("topics.translate.build_translator_agent", return_value=object()), \
+             patch("topics.translate.llm_translator_fallbacks", []), \
+             patch("topics.translate.Task", side_effect=capture_task), \
+             patch("topics.translate.Crew") as crew:
+            crew.return_value.kickoff.return_value = None
+            diagnostics = []
+            translated = translate_note(spec, ko, diagnostics=diagnostics)
+
+        self.assertIsNotNone(translated)
+        self.assertEqual(translated["sections"]["Problem"], "Rebuilt source text.")
+        self.assertEqual(len(descriptions), 2)
+        self.assertIn("REQUIRED MDX STRUCTURE CONTRACT", descriptions[1])
+        self.assertNotIn('<Spoiler title="Hint 1">Broken', descriptions[1])
+        self.assertEqual(diagnostics[0]["repair_strategy"], "regenerate_from_source")
+
 
     def test_fixed_translation_rejects_korean_component_title_attribute(self):
         spec = SimpleNamespace(
@@ -680,12 +808,13 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertIsNone(translated)
         self.assertEqual(len(descriptions), 2)
         self.assertEqual(len(diagnostics), 2)
-        self.assertTrue(diagnostics[1]["same_validation_state_repeat"])
+        self.assertTrue(diagnostics[1]["no_issue_progress"])
         self.assertTrue(diagnostics[1]["no_validation_progress"])
         self.assertEqual(
             diagnostics[1]["failure_classification"],
-            "translation_validation_not_improved",
+            "translation_feedback_not_applied",
         )
+        self.assertEqual(len(diagnostics[1]["persistent_issues"]), 1)
         self.assertFalse(any(item["identical_failure_repeat"] for item in diagnostics))
 
 
@@ -742,8 +871,34 @@ class TranslationEditorialReadabilityTests(unittest.TestCase):
 
         self.assertIn("Preserve every existing paragraph break", prompt)
         self.assertIn("without omitting, summarizing, or adding content", prompt)
-        self.assertIn("90 words or fewer", prompt)
-        self.assertIn("40 words or fewer", prompt)
+        paragraph_limit, sentence_limit = _english_readability_limits()
+        self.assertIn(f"{paragraph_limit} words or fewer", prompt)
+        self.assertIn(f"{sentence_limit} words or fewer", prompt)
+
+    def test_translation_prompts_follow_shared_readability_configuration(self):
+        spec = SimpleNamespace(
+            category_prefix_en="[Coding Test]",
+            section_names=("접근 방법",),
+            section_names_en=("Approach",),
+        )
+        ko = {
+            "title": "[코딩테스트] Example",
+            "summary": "요약입니다.",
+            "sections": {"접근 방법": "설명입니다."},
+        }
+        with patch(
+            "topics.translate.READABILITY",
+            {"en": {"max_paragraph_words": 73, "max_sentence_words": 31}},
+        ):
+            fixed_prompt = _fixed_translation_prompt(spec, ko)
+            retry_prompt = _translation_retry_prompt(
+                "base", ["long sentence"], "previous draft"
+            )
+        for prompt in (fixed_prompt, retry_prompt):
+            self.assertIn("73 words or fewer", prompt)
+            self.assertIn("31 words or fewer", prompt)
+            self.assertNotIn("90 words or fewer", prompt)
+            self.assertNotIn("40 words or fewer", prompt)
 
     def test_retry_prompt_targets_long_paragraphs_without_shortening_content(self):
         prompt = _translation_retry_prompt(
@@ -752,9 +907,10 @@ class TranslationEditorialReadabilityTests(unittest.TestCase):
             "Previous English translation.",
         )
 
-        self.assertIn("editorial-readability check", prompt)
-        self.assertIn("preserve every idea, fact, example, technical detail", prompt)
+        self.assertIn("When a finding concerns sentence or paragraph length", prompt)
+        self.assertIn("preserve every idea, fact, example, and technical detail", prompt)
         self.assertIn("Do not merge existing paragraphs", prompt)
+        self.assertNotIn("Alternative Approaches", prompt)
 
 
 if __name__ == "__main__":

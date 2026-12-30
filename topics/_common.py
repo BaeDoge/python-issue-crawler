@@ -411,7 +411,8 @@ def _deterministic_check(
         issues.extend(validate_korean_polite_style(all_text))
 
         issues += detect_foreign_language_mixing(all_text)
-        return {"passed": not issues, "issues": issues}
+        unique_issues = list(dict.fromkeys(str(issue).strip() for issue in issues if str(issue).strip()))
+        return {"passed": not unique_issues, "issues": unique_issues}
     return check
 
 def _pick_candidate_with_context(

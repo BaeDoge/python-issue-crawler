@@ -8,6 +8,7 @@ translate the headings actually written by the author, preserving their order an
 import hashlib
 import re
 import time
+from difflib import SequenceMatcher
 
 from crewai import Task, Crew, Process
 
@@ -21,11 +22,20 @@ from verify.rich_mdx import (
     validate_rich_mdx_attributes,
 )
 from verify.article_quality import (
+    READABILITY,
     validate_editorial_readability,
     validate_algorithm_hints,
 )
 
 MAX_ATTEMPTS = 4
+
+
+def _english_readability_limits() -> tuple[int, int]:
+    """Use the same English limits as the article validator."""
+    rules = READABILITY["en"]
+    return int(rules["max_paragraph_words"]), int(rules["max_sentence_words"])
+
+
 _HANGUL = re.compile(r"[가-힣]")
 _COMMENT_STARTS = ("#", "//", "--", "/*", "*")
 _SECTION_MARKER = re.compile(r"^\[SECTION\s+(\d+)\]\s*(?:[-:—]\s*)?(.+?)\s*$", re.IGNORECASE)
@@ -125,18 +135,22 @@ def _restore_inline_literal_markers(
     translated: str,
     replacements: dict[str, str],
 ) -> tuple[str, list[str]]:
-    """Restore protected code exactly and report missing/duplicated markers."""
+    """Restore each protected source literal once; normalize accidental duplicate tokens."""
     issues: list[str] = []
     value = str(translated or "")
     for marker, literal in replacements.items():
         occurrences = value.count(marker)
-        if occurrences != 1:
+        if occurrences == 0:
             issues.append(
-                "번역 과정에서 보호된 인라인 코드가 누락되거나 중복되었습니다 "
-                f"({marker}, 횟수 {occurrences}). 원문 코드를 그대로 한 번 보존할 것."
+                "번역 과정에서 보호된 인라인 코드가 누락되었습니다 "
+                f"({marker}). 원문 코드를 해당 문맥에 보존할 것."
             )
-        if occurrences:
-            value = value.replace(marker, literal)
+            continue
+        if occurrences > 1:
+            first = value.find(marker)
+            after_first = first + len(marker)
+            value = value[:after_first] + value[after_first:].replace(marker, "")
+        value = value.replace(marker, literal, 1)
     return value, issues
 
 
@@ -225,6 +239,14 @@ def _flow_structure(block: str) -> tuple:
     lines = parsed[0].body.splitlines()
     connectors = re.compile(r"(?:→|->|-->|⇒|⇢)")
     return len(lines), tuple(tuple(connectors.findall(line)) for line in lines)
+
+
+def _code_block_signature(block: str) -> tuple:
+    """Compare executable code exactly and flow diagrams by their structural connectors."""
+    language = _block_language(block)
+    if language == "flow":
+        return language, _flow_structure(block)
+    return language, tuple(_code_signature(block))
 
 def restore_code_blocks(en_text: str, ko_text: str) -> str:
     """Preserve executable code; allow flow labels to be translated without changing diagram structure."""
@@ -469,6 +491,7 @@ def _flexible_translation_prompt(spec, ko: dict) -> str:
         "- Do not remove components, rename attributes, alter enum values, or replace a real Callout with a Markdown blockquote.\n"
         "- Translate the actual subject/problem name in the title. Never use generic placeholders such as Core Keywords, Core Keyword, Overview, or Key Concepts.\n"
         "- Do not add facts, examples, metrics, or claims. Translate only the supplied content.\n"
+        f"- Preserve paragraph breaks and keep prose paragraphs at {_english_readability_limits()[0]} words or fewer and sentences at {_english_readability_limits()[1]} words or fewer. Split long prose at natural boundaries without deleting information.\n"
         "- Use clear, natural English. No Korean characters outside code blocks.\n"
         f"- The title must start with '{spec.category_prefix_en}'.\n"
         "- Keep links, URLs, identifiers, filenames, model names, and technical terms accurate.\n\n"
@@ -504,7 +527,8 @@ def _fixed_translation_prompt(spec, ko: dict) -> str:
         "- Do not remove components, rename attributes, alter enum values, or replace a real Callout with a Markdown blockquote.\n"
         "- Translate the actual subject/problem name in the title. Never use generic placeholders such as Core Keywords, Core Keyword, Overview, or Key Concepts.\n"
         "- Do not add or remove information. Keep the same number of code blocks in every section.\n"
-        "- Preserve every existing paragraph break from the Korean source; never merge separate source paragraphs. If English wording makes one translated paragraph too long, split it at a natural sentence boundary into multiple paragraphs without omitting, summarizing, or adding content. Keep every English prose paragraph at 90 words or fewer and every sentence at 40 words or fewer. These are readability limits, not a reason to delete or summarize content.\n"
+        "- Preserve every existing paragraph break from the Korean source; never merge separate source paragraphs. If English wording makes one translated paragraph too long, split it at a natural sentence boundary into multiple paragraphs without omitting, summarizing, or adding content. "
+        f"Keep every English prose paragraph at {_english_readability_limits()[0]} words or fewer and every sentence at {_english_readability_limits()[1]} words or fewer. These are readability limits, not a reason to delete or summarize content.\n"
         f"- The title must start with '{spec.category_prefix_en}'.\n"
         "- Section headers must use this exact mapping:\n" + header_map + "\n"
         "- Write concise English. No Korean characters outside code.\n\n"
@@ -597,6 +621,64 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
     }, []
 
 
+def _normalize_translation_issue(issue: str) -> str:
+    """Ignore changing paragraph positions/counts while retaining technical token identity."""
+    value = str(issue or "").casefold()
+    value = re.sub(r"\d+(?=(?:번째|자|단어|개|회|문단|문장|라운드))", "<n>", value)
+    value = re.sub(r"[^0-9a-z가-힣<>]+", " ", value)
+    return " ".join(value.split())
+
+
+def _translation_issue_progress(previous: list[str], current: list[str]) -> dict:
+    """Track persistent findings independently of unrelated structure/format metrics."""
+    previous_values = [
+        (str(issue), _normalize_translation_issue(issue))
+        for issue in (previous or [])
+        if _normalize_translation_issue(issue)
+    ]
+    current_values = [
+        (str(issue), _normalize_translation_issue(issue))
+        for issue in (current or [])
+        if _normalize_translation_issue(issue)
+    ]
+    unmatched_previous = set(range(len(previous_values)))
+    unmatched_current = set(range(len(current_values)))
+    pairs: list[tuple[int, int]] = []
+
+    current_by_key: dict[str, list[int]] = {}
+    for index, (_original, key) in enumerate(current_values):
+        current_by_key.setdefault(key, []).append(index)
+    for previous_index, (_original, key) in enumerate(previous_values):
+        candidate = next(
+            (index for index in current_by_key.get(key, []) if index in unmatched_current),
+            None,
+        )
+        if candidate is not None:
+            pairs.append((previous_index, candidate))
+            unmatched_previous.discard(previous_index)
+            unmatched_current.discard(candidate)
+
+    fuzzy = []
+    for previous_index in unmatched_previous:
+        old_key = previous_values[previous_index][1]
+        for current_index in unmatched_current:
+            new_key = current_values[current_index][1]
+            score = SequenceMatcher(None, old_key, new_key).ratio()
+            if score >= 0.90:
+                fuzzy.append((score, previous_index, current_index))
+    for _score, previous_index, current_index in sorted(fuzzy, reverse=True):
+        if previous_index in unmatched_previous and current_index in unmatched_current:
+            pairs.append((previous_index, current_index))
+            unmatched_previous.discard(previous_index)
+            unmatched_current.discard(current_index)
+
+    return {
+        "resolved": [previous_values[index][0] for index in sorted(unmatched_previous)],
+        "persistent": [current_values[current][0] for _old, current in pairs],
+        "introduced": [current_values[index][0] for index in sorted(unmatched_current)],
+    }
+
+
 def _translation_retry_prompt(
     base: str,
     issues: list[str],
@@ -617,33 +699,23 @@ def _translation_retry_prompt(
             "Change only what is needed to resolve the listed validation issues.",
         ])
     else:
-        parts.append("Retry the translation while preserving the original meaning and structure.")
-    if any(
-        "굵게 강조" in issue or "굵은 강조" in issue or "bold" in issue.casefold()
-        for issue in issues
-    ):
         parts.append(
-            "The previous output changed the source's emphasis. Preserve exactly the bold spans "
-            "that exist in the Korean source, translated into English. Do not add bold spans when "
-            "the source has none and do not impose a minimum number of bold spans."
+            "Regenerate from the original Korean source in the base prompt. "
+            "Do not copy or continue a malformed previous translation. Preserve all source sections, "
+            "technical literals, code blocks, links, and the exact MDX component structure."
         )
-    if any("시각 구조" in issue or "시각 블록" in issue or "Callout" in issue for issue in issues):
-        parts.append(
-            "The previous draft failed the visual-structure gate. Repair the previous draft in place. "
-            "Rebuild every missing wrapper and nested component from the exact source sequence below. "
-            "Do not replace a component with prose, a Markdown quote, a list, or a table."
-        )
-        if structure_guidance:
-            parts.append(structure_guidance)
-    if any("너무 깁니다" in issue for issue in issues):
-        parts.append(
-            "The English editorial-readability check rejected one or more long paragraphs. "
-            "Repair only the flagged paragraph(s): preserve every idea, fact, example, technical detail, and sentence in the same order; "
-            "do not delete, summarize, compress away, or invent information. Split each flagged paragraph at natural sentence boundaries "
-            "into multiple Markdown paragraphs, keeping every paragraph at 90 words or fewer, "
-            "and each sentence at 40 words or fewer. "
-            "Do not merge existing paragraphs. Keep all MDX component tags, nesting, code blocks, and links unchanged."
-        )
+    parts.append(
+        "Preserve exactly the bold spans and technical emphasis that exist in the Korean source. "
+        "Do not add emphasis where the source has none or impose a minimum number of bold spans. "
+        "Keep every MDX wrapper, nesting relationship, code block, link destination, and technical identifier "
+        "aligned with the source. "
+        "When a finding concerns sentence or paragraph length, repair only the affected sentence or paragraph: "
+        "preserve every idea, fact, example, and technical detail in the same order, and split at natural boundaries. "
+        f"Keep paragraphs at {_english_readability_limits()[0]} words or fewer and sentences at {_english_readability_limits()[1]} words or fewer. "
+        "Do not merge existing paragraphs or rewrite unrelated sections."
+    )
+    if structure_guidance and "--- REQUIRED MDX STRUCTURE CONTRACT ---" not in base:
+        parts.append(structure_guidance)
     return "\n\n".join(parts)
 
 
@@ -659,12 +731,41 @@ def _translation_attempt_metrics(raw: str, spec, flexible: bool, ko: dict | None
         if parsed else raw
     )
     source_sections = (ko or {}).get("sections") or {}
-    source_body = "\n\n".join(source_sections.values())
+    translated_sections = (parsed.get("sections") or {}) if parsed else {}
+    source_section_values = list(source_sections.values())
+    translated_section_values = list(translated_sections.values())
+    source_body = "\n\n".join(source_section_values)
     component_sequence = _visual_component_sequence(body)
     source_component_sequence = _visual_component_sequence(source_body)
+    source_code_blocks = _blocks(source_body)
+    output_code_blocks = _blocks(body)
+    source_code_signatures = [_code_block_signature(block) for block in source_code_blocks]
+    output_code_signatures = [_code_block_signature(block) for block in output_code_blocks]
+    section_component_sequences_match = (
+        len(source_section_values) == len(translated_section_values)
+        and all(
+            _visual_component_sequence(source_section) == _visual_component_sequence(translated_section)
+            for source_section, translated_section in zip(source_section_values, translated_section_values)
+        )
+    ) if parsed is not None else False
+    section_code_blocks_match = (
+        len(source_section_values) == len(translated_section_values)
+        and all(
+            [_code_block_signature(block) for block in _blocks(source_section)]
+            == [_code_block_signature(block) for block in _blocks(translated_section)]
+            for source_section, translated_section in zip(source_section_values, translated_section_values)
+        )
+    ) if parsed is not None else False
     return {
         "output_sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
         "output_chars": len(raw),
+        "parse_succeeded": parsed is not None,
+        "section_count_matches_source": (
+            len(source_section_values) == len(translated_section_values)
+            if parsed is not None else False
+        ),
+        "section_component_sequences_match_source": section_component_sequences_match,
+        "section_code_blocks_match_source": section_code_blocks_match,
         "bold_span_count": count_markdown_bold_spans(body),
         "source_bold_span_count": count_markdown_bold_spans(source_body),
         "bold_span_delta": (
@@ -676,9 +777,33 @@ def _translation_attempt_metrics(raw: str, spec, flexible: bool, ko: dict | None
         "component_sequence": component_sequence,
         "component_sequence_matches_source": (
             component_sequence == source_component_sequence
-            if source_component_sequence else None
+            if parsed is not None else False
         ),
+        "code_block_sequence_matches_source": (
+            source_code_signatures == output_code_signatures
+            if parsed is not None else False
+        ),
+        "missing_literal_anchors": missing_literal_anchors(source_body, body),
+        "missing_technical_anchors": missing_technical_anchors(source_body, body),
     }
+
+
+def _translation_requires_source_regeneration(
+    metrics: dict,
+    inline_literal_issues: list[str] | None = None,
+) -> bool:
+    """Choose source regeneration from measured structural loss, never validator wording."""
+    return bool(
+        inline_literal_issues
+        or not metrics.get("parse_succeeded")
+        or metrics.get("section_count_matches_source") is False
+        or metrics.get("component_sequence_matches_source") is False
+        or metrics.get("section_component_sequences_match_source") is False
+        or metrics.get("code_block_sequence_matches_source") is False
+        or metrics.get("section_code_blocks_match_source") is False
+        or metrics.get("missing_literal_anchors")
+        or metrics.get("missing_technical_anchors")
+    )
 
 
 def _object_field(value, name: str):
@@ -836,23 +961,26 @@ def translate_note(
         for index, llm in enumerate(llm_translator_fallbacks, 1)
     )
 
-    last_failed_output = None
-    last_failed_issues: list[str] = []
-
+    previous_route_feedback: list[str] = []
     for route_index, (route_name, agent) in enumerate(routes):
         model_name = getattr(getattr(agent, "llm", None), "model", None)
         if not isinstance(model_name, str) or not model_name.strip():
             model_name = None
-        # Each model route gets an independent retry history. A fallback's first
-        # output must not be mistaken for a repeated failure from the primary.
+        # Every provider route starts cleanly from the Korean source. A damaged
+        # primary draft is never fed to a fallback model as its first instruction.
         previous_failure_signature = None
-        previous_validation_signature = None
+        previous_route_issues: list[str] = []
+        route_failed_output: str | None = None
+        route_failed_issues: list[str] = []
+        route_failed_structural = False
+        # Pass known validation findings to the next provider, but never pass the
+        # previous provider's malformed translation as its starting draft.
         prompt = (
             _translation_retry_prompt(
-                base, last_failed_issues, last_failed_output,
+                base, previous_route_feedback, None,
                 structure_guidance=structure_guidance,
             )
-            if last_failed_issues else base
+            if previous_route_feedback else base
         )
         waited_for_circuit = False
         for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -924,10 +1052,12 @@ def translate_note(
                         waited_for_circuit = True
                         prompt = (
                             _translation_retry_prompt(
-                                base, last_failed_issues, last_failed_output,
+                                base,
+                                route_failed_issues,
+                                None if route_failed_structural else route_failed_output,
                                 structure_guidance=structure_guidance,
                             )
-                            if last_failed_issues else base
+                            if route_failed_issues else base
                         )
                         continue
                     print(
@@ -940,10 +1070,12 @@ def translate_note(
                 # Retry with the same repair instructions rather than accumulating duplicate errors.
                 prompt = (
                     _translation_retry_prompt(
-                        base, last_failed_issues, last_failed_output,
+                        base,
+                        route_failed_issues,
+                        None if route_failed_structural else route_failed_output,
                         structure_guidance=structure_guidance,
                     )
-                    if last_failed_issues else base
+                    if route_failed_issues else base
                 )
                 continue
 
@@ -1018,15 +1150,15 @@ def translate_note(
                 tuple(sorted(issues)),
             )
             identical_failure = failure_signature == previous_failure_signature
-            validation_signature = (
-                tuple(sorted(issues)),
-                tuple(sorted(metrics.get("component_counts", {}).items())),
-                metrics.get("bold_span_count", 0),
-                metrics.get("component_sequence_matches_source"),
+            progress = _translation_issue_progress(previous_route_issues, issues)
+            no_issue_progress = bool(
+                previous_route_issues
+                and progress["persistent"]
+                and not progress["resolved"]
             )
-            same_validation_state = validation_signature == previous_validation_signature
             metrics["identical_failure_repeat"] = identical_failure
-            metrics["same_validation_state_repeat"] = same_validation_state
+            metrics["issue_progress"] = progress
+            metrics["no_issue_progress"] = no_issue_progress
             diagnostics.append({
                 "route": route_name,
                 "attempt": attempt,
@@ -1040,35 +1172,51 @@ def translate_note(
             _log_translation_attempt(route_name, attempt, metrics, passed=False)
             print(f"[번역 {route_name} {attempt}/{MAX_ATTEMPTS}] 지적: {issues}")
 
-            last_failed_output = raw_for_retry
-            last_failed_issues = list(issues)
+            route_failed_output = raw_for_retry
+            route_failed_issues = list(issues)
+            route_failed_structural = _translation_requires_source_regeneration(
+                metrics,
+                inline_literal_issues,
+            )
             previous_failure_signature = failure_signature
-            previous_validation_signature = validation_signature
-            if identical_failure:
+            previous_route_issues = list(issues)
+
+            if identical_failure or no_issue_progress:
+                if identical_failure:
+                    classification = "model_repeated_output"
+                    stop_reason = "동일한 출력과 검수 지적이 반복됨"
+                else:
+                    classification = "translation_feedback_not_applied"
+                    stop_reason = (
+                        f"이전 지적 {len(progress['persistent'])}건이 남았고 "
+                        f"해결된 지적은 {len(progress['resolved'])}건입니다."
+                    )
                 diagnostics[-1]["no_validation_progress"] = True
-                diagnostics[-1]["failure_classification"] = "model_repeated_output"
-                diagnostics[-1]["retry_stopped_reason"] = "동일한 출력과 검수 지적이 반복됨"
+                diagnostics[-1]["failure_classification"] = classification
+                diagnostics[-1]["retry_stopped_reason"] = stop_reason
+                diagnostics[-1]["resolved_issues"] = progress["resolved"]
+                diagnostics[-1]["persistent_issues"] = progress["persistent"]
+                diagnostics[-1]["introduced_issues"] = progress["introduced"]
                 print(
-                    f"[번역 {route_name}] 출력 SHA-256과 지적 사항이 동일하여 "
-                    "동일 모델의 추가 재시도를 중단하고 다음 경로로 전환합니다."
+                    f"[번역 {route_name}] {stop_reason} — 같은 모델의 재작성을 멈추고 "
+                    "다음 번역 경로로 전환합니다."
                 )
-                break
-            if same_validation_state:
-                print(
-                    f"[번역 {route_name}] 수정 후에도 검증 지표가 개선되지 않았습니다. "
-                    "같은 모델의 추가 재작성을 중단하고 다음 모델 경로 또는 진단 단계로 전환합니다."
-                )
-                diagnostics[-1]["no_validation_progress"] = True
-                diagnostics[-1]["failure_classification"] = "translation_validation_not_improved"
-                diagnostics[-1]["retry_stopped_reason"] = "번역 문장은 변경됐으나 검증 지표가 동일함"
                 break
 
+            previous_for_repair = None if route_failed_structural else route_failed_output
+            if route_failed_structural:
+                diagnostics[-1]["repair_strategy"] = "regenerate_from_source"
+            else:
+                diagnostics[-1]["repair_strategy"] = "repair_previous_draft"
             prompt = _translation_retry_prompt(
                 base,
-                last_failed_issues,
-                last_failed_output,
+                route_failed_issues,
+                previous_for_repair,
                 structure_guidance=structure_guidance,
             )
+
+        if route_failed_issues:
+            previous_route_feedback = list(route_failed_issues)
 
     circuit_open = [
         item for item in diagnostics

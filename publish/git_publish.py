@@ -14,6 +14,11 @@ from config import AUTO_PUSH, PUBLISH_TARGETS, ALLOW_REBASE_ON_DIVERGENCE
 from verify.mdx import normalize_mdx_text
 
 
+# Avoid repeating the same known merge conflict for every article in one batch.
+# A changed local or remote commit produces a new key and permits a fresh attempt.
+_SYNC_FAILURE_CACHE: dict[tuple[str, str, str, str], str] = {}
+
+
 class PublishError(Exception):
     """A publishing error with machine-readable command diagnostics."""
 
@@ -104,9 +109,9 @@ def _run_git(repo_path: Path, *args: str, stage: str = "Git 명령") -> str:
 def _sync_branch(repo_path: Path, branch: str) -> None:
     """Fetch and safely sync the local branch before publishing.
 
-    Fast-forward when possible. If local and remote both contain unique commits,
-    stop by default to avoid rewriting local commits. Rebase is permitted only when
-    ALLOW_REBASE_ON_DIVERGENCE is explicitly enabled.
+    Fast-forward when possible. If both sides contain unique commits, merge by
+    default so existing commit IDs are preserved. Rebase remains an explicit opt-in
+    through ALLOW_REBASE_ON_DIVERGENCE.
     """
     remote_ref = f"origin/{branch}"
     counts_text = _run_git(
@@ -131,27 +136,92 @@ def _sync_branch(repo_path: Path, branch: str) -> None:
         )
         return
 
-    if not ALLOW_REBASE_ON_DIVERGENCE:
+    local_head = _run_git(repo_path, "rev-parse", "HEAD", stage="로컬 HEAD 확인")
+    remote_head = _run_git(repo_path, "rev-parse", remote_ref, stage="원격 HEAD 확인")
+    sync_mode = "rebase" if ALLOW_REBASE_ON_DIVERGENCE else "merge"
+    failure_key = (str(repo_path.resolve()), branch, local_head, remote_head)
+    # Discard stale entries once either side advances; the key describes the
+    # exact repository/branch state, not a permanent ban on that branch.
+    for cached_key in tuple(_SYNC_FAILURE_CACHE):
+        if cached_key[:2] == failure_key[:2] and cached_key != failure_key:
+            _SYNC_FAILURE_CACHE.pop(cached_key, None)
+    previous_failure = _SYNC_FAILURE_CACHE.get(failure_key)
+    if previous_failure and sync_mode == "merge":
         raise PublishError(
-            f"{repo_path.name}: 로컬 {branch}와 {remote_ref}가 분기되어 있습니다 "
-            f"(로컬 전용 {local_only}개, 원격 전용 {remote_only}개). "
-            "자동 rebase는 커밋 해시와 순서를 변경할 수 있어 중단했습니다. "
-            "수동으로 상태를 확인한 뒤 동기화하거나, 명시적으로 "
-            "ALLOW_REBASE_ON_DIVERGENCE=true를 설정하세요.",
-            stage="분기된 브랜치 동기화 확인",
+            f"{repo_path.name}: 동일한 로컬/원격 커밋 조합에서 앞선 발행 작업이 merge 충돌을 만났습니다. "
+            "중복 시도를 건너뜁니다. 충돌을 해결하고 새 커밋을 만든 뒤 다시 발행하세요.\n"
+            f"이전 충돌: {previous_failure}",
+            stage="분기된 브랜치 안전 merge",
         )
 
+    if ALLOW_REBASE_ON_DIVERGENCE:
+        print(
+            f"{repo_path.name}: 로컬 {branch}와 {remote_ref}가 분기되어 있습니다 "
+            f"(로컬 전용 {local_only}개, 원격 전용 {remote_only}개). "
+            "명시적 설정에 따라 로컬 커밋을 rebase합니다."
+        )
+        try:
+            _run_git(repo_path, "rebase", remote_ref, stage="분기된 브랜치 rebase")
+        except PublishError as exc:
+            try:
+                abort = subprocess.run(
+                    ["git", "rebase", "--abort"],
+                    cwd=str(repo_path),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=90,
+                )
+                abort_detail = (
+                    "자동 rebase를 취소해 원래 로컬 커밋 상태로 복구했습니다."
+                    if abort.returncode == 0
+                    else "자동 rebase 취소도 완료되지 않았습니다. git status로 상태를 확인하세요."
+                )
+            except (OSError, subprocess.SubprocessError) as abort_exc:
+                abort_detail = f"자동 rebase 취소 중 추가 오류가 발생했습니다: {abort_exc}"
+
+            git_output = "\n".join(part for part in (exc.stdout, exc.stderr) if part)
+            is_conflict = (
+                "conflict" in git_output.casefold()
+                or "could not apply" in git_output.casefold()
+            )
+            failure_message = (
+                "자동 rebase에 충돌이 발생했습니다."
+                if is_conflict
+                else "자동 rebase에 실패했습니다."
+            )
+            raise PublishError(
+                f"{branch}와 {remote_ref}의 {failure_message} {abort_detail}\n"
+                f"원인:\n{exc}\n"
+                "확인 명령: git log --oneline --left-right --graph "
+                f"HEAD...{remote_ref}",
+                stage="분기된 브랜치 rebase",
+                command=exc.command,
+                returncode=exc.returncode,
+                stdout=exc.stdout,
+                stderr=exc.stderr,
+            ) from exc
+        return
+
+    # Merge is the safe default for divergent histories: it preserves both
+    # local and remote commit IDs instead of rewriting local history.
     print(
         f"{repo_path.name}: 로컬 {branch}와 {remote_ref}가 분기되어 있습니다 "
         f"(로컬 전용 {local_only}개, 원격 전용 {remote_only}개). "
-        "로컬 커밋을 원격 최신 커밋 위로 rebase합니다."
+        "커밋을 재작성하지 않는 merge 방식으로 양쪽 이력을 통합합니다."
     )
     try:
-        _run_git(repo_path, "rebase", remote_ref, stage="분기된 브랜치 rebase")
+        _run_git(
+            repo_path,
+            "merge", "--no-edit", "--no-ff", remote_ref,
+            stage="분기된 브랜치 안전 merge",
+        )
     except PublishError as exc:
+        abort_succeeded = False
         try:
             abort = subprocess.run(
-                ["git", "rebase", "--abort"],
+                ["git", "merge", "--abort"],
                 cwd=str(repo_path),
                 capture_output=True,
                 text=True,
@@ -159,37 +229,44 @@ def _sync_branch(repo_path: Path, branch: str) -> None:
                 errors="replace",
                 timeout=90,
             )
+            abort_succeeded = abort.returncode == 0
             abort_detail = (
-                "자동 rebase를 취소해 원래 로컬 커밋 상태로 복구했습니다."
-                if abort.returncode == 0
-                else "자동 rebase 취소도 완료되지 않았습니다. 추가 Git 명령을 실행하지 말고 git status로 상태를 확인하세요."
+                "충돌한 merge를 취소해 merge 전 HEAD와 작업 트리로 복구했습니다."
+                if abort_succeeded
+                else "merge 취소가 완료되지 않았습니다. 추가 Git 명령을 실행하지 말고 git status로 상태를 확인하세요."
             )
         except (OSError, subprocess.SubprocessError) as abort_exc:
-            abort_detail = f"자동 rebase 취소 중 추가 오류가 발생했습니다: {abort_exc}"
+            abort_detail = f"merge 취소 중 추가 오류가 발생했습니다: {abort_exc}"
 
         git_output = "\n".join(part for part in (exc.stdout, exc.stderr) if part)
         is_conflict = (
             "conflict" in git_output.casefold()
-            or "could not apply" in git_output.casefold()
+            or "automatic merge failed" in git_output.casefold()
+            or "fix conflicts" in git_output.casefold()
         )
         failure_message = (
-            "자동 rebase에 충돌이 발생했습니다."
+            "자동 merge에 충돌이 발생했습니다."
             if is_conflict
-            else "자동 rebase에 실패했습니다."
+            else "자동 merge에 실패했습니다."
         )
+        if is_conflict and abort_succeeded:
+            _SYNC_FAILURE_CACHE[failure_key] = str(exc)[:1200]
         raise PublishError(
             f"{branch}와 {remote_ref}의 {failure_message} {abort_detail}\n"
             f"원인:\n{exc}\n"
             "확인 명령: git log --oneline --left-right --graph "
             f"HEAD...{remote_ref}",
-            stage="분기된 브랜치 rebase",
+            stage="분기된 브랜치 안전 merge",
             command=exc.command,
             returncode=exc.returncode,
             stdout=exc.stdout,
             stderr=exc.stderr,
         ) from exc
 
-
+    print(
+        f"{repo_path.name}: 로컬 전용 {local_only}개와 원격 전용 {remote_only}개 커밋을 "
+        "기존 커밋 해시를 유지한 채 통합했습니다."
+    )
 
 
 def _run_project_build(repo_path: Path) -> dict:
