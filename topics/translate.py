@@ -928,24 +928,17 @@ def translate_note(
         for index, llm in enumerate(llm_translator_fallbacks, 1)
     )
 
-    last_failed_output = None
-    last_failed_issues: list[str] = []
-
     for route_index, (route_name, agent) in enumerate(routes):
         model_name = getattr(getattr(agent, "llm", None), "model", None)
         if not isinstance(model_name, str) or not model_name.strip():
             model_name = None
-        # Each model route gets an independent retry history. A fallback's first
-        # output must not be mistaken for a repeated failure from the primary.
+        # Every provider route starts cleanly from the Korean source. A damaged
+        # primary draft is never fed to a fallback model as its first instruction.
         previous_failure_signature = None
-        previous_validation_signature = None
-        prompt = (
-            _translation_retry_prompt(
-                base, last_failed_issues, last_failed_output,
-                structure_guidance=structure_guidance,
-            )
-            if last_failed_issues else base
-        )
+        previous_route_issues: list[str] = []
+        route_failed_output: str | None = None
+        route_failed_issues: list[str] = []
+        prompt = base
         waited_for_circuit = False
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
@@ -1016,10 +1009,12 @@ def translate_note(
                         waited_for_circuit = True
                         prompt = (
                             _translation_retry_prompt(
-                                base, last_failed_issues, last_failed_output,
+                                base,
+                                route_failed_issues,
+                                None if _is_structural_translation_failure(route_failed_issues) else route_failed_output,
                                 structure_guidance=structure_guidance,
                             )
-                            if last_failed_issues else base
+                            if route_failed_issues else base
                         )
                         continue
                     print(
@@ -1032,10 +1027,12 @@ def translate_note(
                 # Retry with the same repair instructions rather than accumulating duplicate errors.
                 prompt = (
                     _translation_retry_prompt(
-                        base, last_failed_issues, last_failed_output,
+                        base,
+                        route_failed_issues,
+                        None if _is_structural_translation_failure(route_failed_issues) else route_failed_output,
                         structure_guidance=structure_guidance,
                     )
-                    if last_failed_issues else base
+                    if route_failed_issues else base
                 )
                 continue
 
@@ -1110,15 +1107,15 @@ def translate_note(
                 tuple(sorted(issues)),
             )
             identical_failure = failure_signature == previous_failure_signature
-            validation_signature = (
-                tuple(sorted(issues)),
-                tuple(sorted(metrics.get("component_counts", {}).items())),
-                metrics.get("bold_span_count", 0),
-                metrics.get("component_sequence_matches_source"),
+            progress = _translation_issue_progress(previous_route_issues, issues)
+            no_issue_progress = bool(
+                previous_route_issues
+                and progress["persistent"]
+                and not progress["resolved"]
             )
-            same_validation_state = validation_signature == previous_validation_signature
             metrics["identical_failure_repeat"] = identical_failure
-            metrics["same_validation_state_repeat"] = same_validation_state
+            metrics["issue_progress"] = progress
+            metrics["no_issue_progress"] = no_issue_progress
             diagnostics.append({
                 "route": route_name,
                 "attempt": attempt,
@@ -1132,33 +1129,43 @@ def translate_note(
             _log_translation_attempt(route_name, attempt, metrics, passed=False)
             print(f"[번역 {route_name} {attempt}/{MAX_ATTEMPTS}] 지적: {issues}")
 
-            last_failed_output = raw_for_retry
-            last_failed_issues = list(issues)
+            route_failed_output = raw_for_retry
+            route_failed_issues = list(issues)
             previous_failure_signature = failure_signature
-            previous_validation_signature = validation_signature
-            if identical_failure:
+            previous_route_issues = list(issues)
+
+            if identical_failure or no_issue_progress:
+                if identical_failure:
+                    classification = "model_repeated_output"
+                    stop_reason = "동일한 출력과 검수 지적이 반복됨"
+                else:
+                    classification = "translation_feedback_not_applied"
+                    stop_reason = (
+                        f"이전 지적 {len(progress['persistent'])}건이 남았고 "
+                        f"해결된 지적은 {len(progress['resolved'])}건입니다."
+                    )
                 diagnostics[-1]["no_validation_progress"] = True
-                diagnostics[-1]["failure_classification"] = "model_repeated_output"
-                diagnostics[-1]["retry_stopped_reason"] = "동일한 출력과 검수 지적이 반복됨"
+                diagnostics[-1]["failure_classification"] = classification
+                diagnostics[-1]["retry_stopped_reason"] = stop_reason
+                diagnostics[-1]["resolved_issues"] = progress["resolved"]
+                diagnostics[-1]["persistent_issues"] = progress["persistent"]
+                diagnostics[-1]["introduced_issues"] = progress["introduced"]
                 print(
-                    f"[번역 {route_name}] 출력 SHA-256과 지적 사항이 동일하여 "
-                    "동일 모델의 추가 재시도를 중단하고 다음 경로로 전환합니다."
+                    f"[번역 {route_name}] {stop_reason} — 같은 모델의 재작성을 멈추고 "
+                    "다음 번역 경로로 전환합니다."
                 )
-                break
-            if same_validation_state:
-                print(
-                    f"[번역 {route_name}] 수정 후에도 검증 지표가 개선되지 않았습니다. "
-                    "같은 모델의 추가 재작성을 중단하고 다음 모델 경로 또는 진단 단계로 전환합니다."
-                )
-                diagnostics[-1]["no_validation_progress"] = True
-                diagnostics[-1]["failure_classification"] = "translation_validation_not_improved"
-                diagnostics[-1]["retry_stopped_reason"] = "번역 문장은 변경됐으나 검증 지표가 동일함"
                 break
 
+            structural_failure = _is_structural_translation_failure(issues)
+            previous_for_repair = None if structural_failure else route_failed_output
+            if structural_failure:
+                diagnostics[-1]["repair_strategy"] = "regenerate_from_source"
+            else:
+                diagnostics[-1]["repair_strategy"] = "repair_previous_draft"
             prompt = _translation_retry_prompt(
                 base,
-                last_failed_issues,
-                last_failed_output,
+                route_failed_issues,
+                previous_for_repair,
                 structure_guidance=structure_guidance,
             )
 
