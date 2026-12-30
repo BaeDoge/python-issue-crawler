@@ -5,7 +5,7 @@ from unittest.mock import patch
 from topics.translate import (
     _fixed_translation_issues,
     _fixed_translation_prompt,
-    _is_structural_translation_failure,
+    _translation_requires_source_regeneration,
     _translation_issue_progress,
     extract_technical_anchors,
     missing_technical_anchors,
@@ -261,16 +261,29 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertEqual(len(progress["persistent"]), 1)
         self.assertEqual(progress["introduced"], [])
 
-    def test_structural_translation_failures_are_separated_from_readability_repairs(self):
-        self.assertTrue(_is_structural_translation_failure([
-            "'Approach' 섹션의 실제 MDX 컴포넌트 순서·중첩이 원문과 다름."
-        ]))
-        self.assertTrue(_is_structural_translation_failure([
-            "번역 과정에서 보호된 인라인 코드가 누락되었습니다."
-        ]))
-        self.assertFalse(_is_structural_translation_failure([
-            "'Problem' 섹션 5번째 문단의 1번째 영문 문장이 47단어로 너무 깁니다."
-        ]))
+    def test_structural_translation_failures_use_measured_source_differences(self):
+        healthy = {
+            "parse_succeeded": True,
+            "component_sequence_matches_source": True,
+            "code_block_sequence_matches_source": True,
+            "missing_literal_anchors": [],
+            "missing_technical_anchors": [],
+        }
+        self.assertFalse(_translation_requires_source_regeneration(healthy))
+
+        missing_component = {**healthy, "component_sequence_matches_source": False}
+        self.assertTrue(_translation_requires_source_regeneration(missing_component))
+
+        missing_code = {**healthy, "code_block_sequence_matches_source": False}
+        self.assertTrue(_translation_requires_source_regeneration(missing_code))
+
+        missing_anchor = {**healthy, "missing_literal_anchors": ["inline:current_end"]}
+        self.assertTrue(_translation_requires_source_regeneration(missing_anchor))
+
+        parse_failure = {**healthy, "parse_succeeded": False}
+        self.assertTrue(_translation_requires_source_regeneration(parse_failure))
+
+        self.assertTrue(_translation_requires_source_regeneration(healthy, ["missing protected literal"]))
 
     def test_attempt_metrics_include_hash_and_bold_count(self):
         spec = SimpleNamespace(section_names_en=("Solution",))
