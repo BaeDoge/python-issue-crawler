@@ -14,6 +14,11 @@ from config import AUTO_PUSH, PUBLISH_TARGETS, ALLOW_REBASE_ON_DIVERGENCE
 from verify.mdx import normalize_mdx_text
 
 
+# Avoid repeating the same known merge conflict for every article in one batch.
+# A changed local or remote commit produces a new key and permits a fresh attempt.
+_SYNC_FAILURE_CACHE: dict[tuple[str, str, str, str], str] = {}
+
+
 class PublishError(Exception):
     """A publishing error with machine-readable command diagnostics."""
 
@@ -131,6 +136,19 @@ def _sync_branch(repo_path: Path, branch: str) -> None:
         )
         return
 
+    local_head = _run_git(repo_path, "rev-parse", "HEAD", stage="로컬 HEAD 확인")
+    remote_head = _run_git(repo_path, "rev-parse", remote_ref, stage="원격 HEAD 확인")
+    sync_mode = "rebase" if ALLOW_REBASE_ON_DIVERGENCE else "merge"
+    failure_key = (str(repo_path.resolve()), branch, local_head, remote_head)
+    previous_failure = _SYNC_FAILURE_CACHE.get(failure_key)
+    if previous_failure and sync_mode == "merge":
+        raise PublishError(
+            f"{repo_path.name}: 동일한 로컬/원격 커밋 조합에서 앞선 발행 작업이 merge 충돌을 만났습니다. "
+            "중복 시도를 건너뜁니다. 충돌을 해결하고 새 커밋을 만든 뒤 다시 발행하세요.\n"
+            f"이전 충돌: {previous_failure}",
+            stage="분기된 브랜치 안전 merge",
+        )
+
     if ALLOW_REBASE_ON_DIVERGENCE:
         print(
             f"{repo_path.name}: 로컬 {branch}와 {remote_ref}가 분기되어 있습니다 "
@@ -224,6 +242,8 @@ def _sync_branch(repo_path: Path, branch: str) -> None:
             if is_conflict
             else "자동 merge에 실패했습니다."
         )
+        if is_conflict and abort.returncode == 0:
+            _SYNC_FAILURE_CACHE[failure_key] = str(exc)[:1200]
         raise PublishError(
             f"{branch}와 {remote_ref}의 {failure_message} {abort_detail}\n"
             f"원인:\n{exc}\n"
