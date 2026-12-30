@@ -8,6 +8,28 @@ from topics._common import _refine_with_retries
 
 
 class QuietCrewAndRetryProgressionTests(unittest.TestCase):
+    def test_sentence_length_feedback_repairs_only_the_quoted_sentence(self):
+        sentence = "The implementation uses one pass over the input and updates the active interval."
+        prompt = quality.build_revision_prompt(
+            initial_prompt="Write the article.",
+            previous_draft=f"## Alternative Approaches\n{sentence}\nAnother paragraph stays unchanged.",
+            issues=[
+                "'Alternative Approaches' 섹션의 4번째 문단의 1번째 한국어 문장이 "
+                "124자로 너무 깁니다. 검사 대상 문장: \"가\". 문장 의미를 유지하며 나눌 것."
+            ],
+        )
+        self.assertIn("검사 대상 문장", prompt)
+        self.assertIn("해당 문장만", prompt)
+        self.assertIn("문단 전체나 '다른 풀이 방법' 섹션 전체를 다시 쓰지 말고", prompt)
+
+    def test_review_json_deduplicates_repeated_findings(self):
+        raw = '{"passed": false, "issues": ["same finding", "same   finding", "different finding"]}'
+        verdict = quality.extract_json(raw)
+        self.assertEqual(verdict, {
+            "passed": False,
+            "issues": ["same finding", "different finding"],
+        })
+
     def test_deterministic_revision_prompt_requires_concrete_machine_check_repairs(self):
         prompt = quality.build_revision_prompt(
             initial_prompt="original instructions",
