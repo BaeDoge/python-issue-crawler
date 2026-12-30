@@ -274,8 +274,17 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         missing_component = {**healthy, "component_sequence_matches_source": False}
         self.assertTrue(_translation_requires_source_regeneration(missing_component))
 
+        missing_section = {**healthy, "section_count_matches_source": False}
+        self.assertTrue(_translation_requires_source_regeneration(missing_section))
+
+        moved_component = {**healthy, "section_component_sequences_match_source": False}
+        self.assertTrue(_translation_requires_source_regeneration(moved_component))
+
         missing_code = {**healthy, "code_block_sequence_matches_source": False}
         self.assertTrue(_translation_requires_source_regeneration(missing_code))
+
+        missing_section_code = {**healthy, "section_code_blocks_match_source": False}
+        self.assertTrue(_translation_requires_source_regeneration(missing_section_code))
 
         missing_anchor = {**healthy, "missing_literal_anchors": ["inline:current_end"]}
         self.assertTrue(_translation_requires_source_regeneration(missing_anchor))
