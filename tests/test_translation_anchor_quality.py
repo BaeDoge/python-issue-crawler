@@ -152,7 +152,24 @@ class TranslationAnchorQualityTests(unittest.TestCase):
 
         self.assertEqual(restored, "The value is preserved.")
         self.assertEqual(len(issues), 1)
-        self.assertIn("누락되거나 중복", issues[0])
+        self.assertIn("누락", issues[0])
+
+    def test_duplicate_inline_code_markers_are_normalized_to_one_source_literal(self):
+        tick = chr(96)
+        source = {
+            "title": "Example",
+            "summary": "Keep " + tick + "merge(intervals)" + tick,
+            "sections": {},
+        }
+        protected, replacements = _protect_inline_literals_in_note(source)
+        marker = next(iter(replacements))
+        duplicated = protected["summary"] + " and again " + marker
+
+        restored, issues = _restore_inline_literal_markers(duplicated, replacements)
+
+        self.assertEqual(issues, [])
+        self.assertEqual(restored.count(tick + "merge(intervals)" + tick), 1)
+        self.assertNotIn(marker, restored)
 
     def test_all_fixed_topics_preserve_inline_code_and_links(self):
         tick = chr(96)
@@ -262,7 +279,7 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertTrue(all(item["passed"] is False for item in diagnostics))
         self.assertTrue(all(item["issues"] for item in diagnostics))
 
-    def test_retries_repair_previous_output_across_primary_and_fallback_routes(self):
+    def test_fallback_route_starts_from_source_after_primary_translation_fails(self):
         spec = SimpleNamespace(
             flexible_sections=False,
             category_prefix_en="[Coding Test]",
@@ -277,12 +294,12 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         outputs = [
             SimpleNamespace(output=SimpleNamespace(raw=(
                 "Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT " + str(index)
-                + " " + " ".join(f"**phrase {phrase}**" for phrase in range(index))
             )))
-            for index in range(1, 9)
+            for index in range(1, 5)
         ]
         agents = [object(), object()]
         descriptions = []
+
         def capture_task(*, description, expected_output, agent):
             descriptions.append(description)
             return outputs[len(descriptions) - 1]
@@ -296,22 +313,57 @@ class TranslationAnchorQualityTests(unittest.TestCase):
             translated = translate_note(spec, ko, diagnostics=diagnostics)
 
         self.assertIsNone(translated)
-        self.assertEqual(len(descriptions), 8)
+        self.assertEqual(len(descriptions), 4)
         self.assertIn("FAILED DRAFT 1", descriptions[1])
-        self.assertIn("FAILED DRAFT 2", descriptions[2])
+        self.assertNotIn("FAILED DRAFT 2", descriptions[2])
+        self.assertIn("[코딩테스트] Example", descriptions[2])
         self.assertIn("FAILED DRAFT 3", descriptions[3])
-        self.assertIn("FAILED DRAFT 4", descriptions[4])
-        self.assertIn("FAILED DRAFT 5", descriptions[5])
-        self.assertIn("FAILED DRAFT 6", descriptions[6])
-        self.assertIn("FAILED DRAFT 7", descriptions[7])
-        self.assertEqual([item["output_chars"] for item in diagnostics], [
-            len(
-                f"Title: wrong prefix\nSummary: summary\n## Problem\nFAILED DRAFT {index} "
-                + " ".join(f"**phrase {phrase}**" for phrase in range(index))
-            )
-            for index in range(1, 9)
+        self.assertEqual([item["route"] for item in diagnostics], [
+            "primary", "primary", "fallback_1", "fallback_1"
         ])
+        self.assertTrue(diagnostics[1]["no_issue_progress"])
+        self.assertEqual(diagnostics[1]["failure_classification"], "translation_feedback_not_applied")
         self.assertTrue(all(item["output_sha256"] for item in diagnostics))
+
+    def test_structural_translation_failure_retries_from_source_not_broken_draft(self):
+        spec = SimpleNamespace(
+            flexible_sections=False,
+            category_prefix_en="[Coding Test]",
+            section_names=("문제",),
+            section_names_en=("Problem",),
+        )
+        ko = {
+            "title": "[코딩테스트] Example",
+            "summary": "요약입니다.",
+            "sections": {"문제": "문제 설명입니다."},
+        }
+        outputs = [
+            SimpleNamespace(output=SimpleNamespace(raw=(
+                "Title: [Coding Test] Example\nSummary: Summary\n## Problem\n"
+                + ('<Spoiler title="Hint 1">Broken</Spoiler>' if index == 1 else "Rebuilt source text.")
+            )))
+            for index in (1, 2)
+        ]
+        descriptions = []
+
+        def capture_task(*, description, expected_output, agent):
+            descriptions.append(description)
+            return outputs[len(descriptions) - 1]
+
+        with patch("topics.translate.build_translator_agent", return_value=object()), \
+             patch("topics.translate.llm_translator_fallbacks", []), \
+             patch("topics.translate.Task", side_effect=capture_task), \
+             patch("topics.translate.Crew") as crew:
+            crew.return_value.kickoff.return_value = None
+            diagnostics = []
+            translated = translate_note(spec, ko, diagnostics=diagnostics)
+
+        self.assertIsNone(translated)
+        self.assertEqual(len(descriptions), 2)
+        self.assertIn("REQUIRED MDX STRUCTURE CONTRACT", descriptions[1])
+        self.assertNotIn('<Spoiler title="Hint 1">Broken', descriptions[1])
+        self.assertEqual(diagnostics[0]["repair_strategy"], "regenerate_from_source")
+
 
     def test_fixed_translation_rejects_korean_component_title_attribute(self):
         spec = SimpleNamespace(
