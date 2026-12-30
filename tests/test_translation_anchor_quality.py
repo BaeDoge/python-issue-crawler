@@ -304,6 +304,29 @@ class TranslationAnchorQualityTests(unittest.TestCase):
         self.assertEqual(metrics["output_sha256"], _translation_attempt_metrics(raw, spec, False)["output_sha256"])
         self.assertNotEqual(metrics["output_sha256"], _translation_attempt_metrics(raw + " ", spec, False)["output_sha256"])
 
+    def test_flow_diagram_labels_may_translate_when_connectors_are_preserved(self):
+        spec = SimpleNamespace(section_names_en=("Diagram",))
+        ko = {
+            "title": "[코딩테스트] Example",
+            "summary": "요약입니다.",
+            "sections": {"도식": "A -- 원인 --> B"},
+        }
+        translated = (
+            "Title: [Coding Test] Example\n"
+            "Summary: Summary\n"
+            "## Diagram\n"
+            "```flow\nA -- cause --> B\n```"
+        )
+        metrics = _translation_attempt_metrics(translated, spec, False, ko=ko)
+        self.assertTrue(metrics["parse_succeeded"])
+        self.assertTrue(metrics["code_block_sequence_matches_source"])
+        self.assertTrue(metrics["section_code_blocks_match_source"])
+
+        broken = translated.replace("A -- cause --> B", "A => B")
+        broken_metrics = _translation_attempt_metrics(broken, spec, False, ko=ko)
+        self.assertFalse(broken_metrics["code_block_sequence_matches_source"])
+        self.assertTrue(_translation_requires_source_regeneration(broken_metrics))
+
     def test_translation_collects_diagnostics_after_all_attempts_fail(self):
         spec = SimpleNamespace(
             flexible_sections=False,
