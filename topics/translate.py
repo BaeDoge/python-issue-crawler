@@ -8,6 +8,7 @@ translate the headings actually written by the author, preserving their order an
 import hashlib
 import re
 import time
+from difflib import SequenceMatcher
 
 from crewai import Task, Crew, Process
 
@@ -125,18 +126,22 @@ def _restore_inline_literal_markers(
     translated: str,
     replacements: dict[str, str],
 ) -> tuple[str, list[str]]:
-    """Restore protected code exactly and report missing/duplicated markers."""
+    """Restore each protected source literal once; normalize accidental duplicate tokens."""
     issues: list[str] = []
     value = str(translated or "")
     for marker, literal in replacements.items():
         occurrences = value.count(marker)
-        if occurrences != 1:
+        if occurrences == 0:
             issues.append(
-                "번역 과정에서 보호된 인라인 코드가 누락되거나 중복되었습니다 "
-                f"({marker}, 횟수 {occurrences}). 원문 코드를 그대로 한 번 보존할 것."
+                "번역 과정에서 보호된 인라인 코드가 누락되었습니다 "
+                f"({marker}). 원문 코드를 해당 문맥에 보존할 것."
             )
-        if occurrences:
-            value = value.replace(marker, literal)
+            continue
+        if occurrences > 1:
+            first = value.find(marker)
+            after_first = first + len(marker)
+            value = value[:after_first] + value[after_first:].replace(marker, "")
+        value = value.replace(marker, literal, 1)
     return value, issues
 
 
@@ -597,6 +602,89 @@ def _translate_flexible_result(spec, ko: dict, raw: str) -> tuple[dict | None, l
     }, []
 
 
+_TRANSLATION_STRUCTURAL_FAILURE_MARKERS = (
+    "형식 파싱 실패",
+    "섹션 수가 원문",
+    "섹션 제목을 모두 추출",
+    "영어 섹션에 [SECTION",
+    "섹션이 비어 있음",
+    "섹션 제목이 비어",
+    "컴포넌트 순서·중첩",
+    "인라인 코드/링크/MDX 컴포넌트",
+    "보호된 인라인 코드가 누락",
+    "코드블록 개수가 원문",
+    "닫히지 않은 코드 펜스",
+    "기술 식별자/버전/명령이 누락",
+)
+
+
+def _is_structural_translation_failure(issues: list[str]) -> bool:
+    """Structural corruption is repaired from source, not from a malformed translation."""
+    return any(
+        marker in str(issue)
+        for issue in (issues or [])
+        for marker in _TRANSLATION_STRUCTURAL_FAILURE_MARKERS
+    )
+
+
+def _normalize_translation_issue(issue: str) -> str:
+    """Ignore changing paragraph positions/counts while retaining technical token identity."""
+    value = str(issue or "").casefold()
+    value = re.sub(r"\d+(?=(?:번째|자|단어|개|회|문단|문장|라운드))", "<n>", value)
+    value = re.sub(r"[^0-9a-z가-힣<>]+", " ", value)
+    return " ".join(value.split())
+
+
+def _translation_issue_progress(previous: list[str], current: list[str]) -> dict:
+    """Track persistent findings independently of unrelated structure/format metrics."""
+    previous_values = [
+        (str(issue), _normalize_translation_issue(issue))
+        for issue in (previous or [])
+        if _normalize_translation_issue(issue)
+    ]
+    current_values = [
+        (str(issue), _normalize_translation_issue(issue))
+        for issue in (current or [])
+        if _normalize_translation_issue(issue)
+    ]
+    unmatched_previous = set(range(len(previous_values)))
+    unmatched_current = set(range(len(current_values)))
+    pairs: list[tuple[int, int]] = []
+
+    current_by_key: dict[str, list[int]] = {}
+    for index, (_original, key) in enumerate(current_values):
+        current_by_key.setdefault(key, []).append(index)
+    for previous_index, (_original, key) in enumerate(previous_values):
+        candidate = next(
+            (index for index in current_by_key.get(key, []) if index in unmatched_current),
+            None,
+        )
+        if candidate is not None:
+            pairs.append((previous_index, candidate))
+            unmatched_previous.discard(previous_index)
+            unmatched_current.discard(candidate)
+
+    fuzzy = []
+    for previous_index in unmatched_previous:
+        old_key = previous_values[previous_index][1]
+        for current_index in unmatched_current:
+            new_key = current_values[current_index][1]
+            score = SequenceMatcher(None, old_key, new_key).ratio()
+            if score >= 0.90:
+                fuzzy.append((score, previous_index, current_index))
+    for _score, previous_index, current_index in sorted(fuzzy, reverse=True):
+        if previous_index in unmatched_previous and current_index in unmatched_current:
+            pairs.append((previous_index, current_index))
+            unmatched_previous.discard(previous_index)
+            unmatched_current.discard(current_index)
+
+    return {
+        "resolved": [previous_values[index][0] for index in sorted(unmatched_previous)],
+        "persistent": [current_values[current][0] for _old, current in pairs],
+        "introduced": [current_values[index][0] for index in sorted(unmatched_current)],
+    }
+
+
 def _translation_retry_prompt(
     base: str,
     issues: list[str],
@@ -617,7 +705,11 @@ def _translation_retry_prompt(
             "Change only what is needed to resolve the listed validation issues.",
         ])
     else:
-        parts.append("Retry the translation while preserving the original meaning and structure.")
+        parts.append(
+            "Regenerate from the original Korean source in the base prompt. "
+            "Do not copy or continue a malformed previous translation. Preserve all source sections, "
+            "technical literals, code blocks, links, and the exact MDX component structure."
+        )
     if any(
         "굵게 강조" in issue or "굵은 강조" in issue or "bold" in issue.casefold()
         for issue in issues
@@ -633,7 +725,7 @@ def _translation_retry_prompt(
             "Rebuild every missing wrapper and nested component from the exact source sequence below. "
             "Do not replace a component with prose, a Markdown quote, a list, or a table."
         )
-        if structure_guidance:
+        if structure_guidance and "--- REQUIRED MDX STRUCTURE CONTRACT ---" not in base:
             parts.append(structure_guidance)
     if any("너무 깁니다" in issue for issue in issues):
         parts.append(
