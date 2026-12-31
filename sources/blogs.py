@@ -394,14 +394,14 @@ def blog_references(
     )
     details = [
         f"검색 {len(search_queries)}회 / 결과 {len(hits)}건",
-        f"본문 수집 {body_collected}건",
+        f"본문 읽기 성공 {body_collected}건",
         f"참고 채택 {len(articles)}건",
         f"관련성 제외 {sum(rejected.values())}건",
     ]
     if rejected_text:
         details.append(f"제외 이유: {rejected_text}")
     if unavailable:
-        details.append(f"본문 수집 실패 {unavailable}건")
+        details.append(f"본문 읽기 실패 {unavailable}건")
     not_checked = max(0, len(hits) - processed)
     if not_checked:
         details.append(f"미확인 {not_checked}건")
