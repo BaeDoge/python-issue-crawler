@@ -21,7 +21,6 @@ import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from collections import Counter
 import unicodedata
 import urllib.parse
 
