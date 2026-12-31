@@ -104,7 +104,7 @@ class BlogRelevanceTests(unittest.TestCase):
         self, search, fetch
     ):
         search.side_effect = lambda query, limit: [
-            {"title": f"Unrelated guide {index}", "url": f"https://example.com/{query[:5]}/{index}"}
+            {"title": f"Unrelated guide {index}", "url": f"https://example.com/{len(query)}/{index}"}
             for index in range(limit)
         ]
         fetch.return_value = {
