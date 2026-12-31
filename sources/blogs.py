@@ -174,6 +174,26 @@ _ERROR_ALIASES = {
         "copy-on-write", "copy on write", "view versus copy", "views versus copies",
         "슬라이스 복사본", "슬라이스 할당", "뷰와 복사본", "체이닝 할당", "연쇄 할당",
     ),
+    "elasticsearchsecurityexception": (
+        "elasticsearchsecurityexception", "x-pack security", "security exception",
+        "authentication failed", "failed authentication", "unauthorized", "forbidden",
+    ),
+    "circuitbreakingexception": (
+        "circuitbreakingexception", "circuit breaker", "parent data too large",
+        "data too large", "memory circuit breaker",
+    ),
+    "modulenotfounderror": (
+        "modulenotfounderror", "no module named", "module not found",
+        "cannot find module", "failed to import",
+    ),
+    "sslerror": (
+        "sslerror", "ssl certificate", "tls certificate",
+        "certificate verify failed", "ssl handshake",
+    ),
+    "connecttimeouterror": (
+        "connecttimeouterror", "connect timeout", "connection timeout",
+        "timed out connecting", "request timeout",
+    ),
 }
 
 
