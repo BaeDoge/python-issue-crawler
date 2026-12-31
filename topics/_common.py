@@ -981,9 +981,9 @@ def run_topic(
                     result["cloud_repair_passed"] = False
                     result["cloud_repair_issues"] = repair_issues
                     print(f"[{_topic_log_name(spec.key)}] 외부 모델 최종 교정도 미통과 — 자동 발행하지 않습니다.")
-                    for issue_index, issue in enumerate(repair_issues, 1):
-                        if DETAILED_LOGS:
-                        print(f"  외부 교정 지적 {issue_index}: {issue}")
+                    if DETAILED_LOGS:
+                        for issue_index, issue in enumerate(repair_issues, 1):
+                            print(f"  외부 교정 지적 {issue_index}: {issue}")
             except Exception as exc:
                 result["cloud_repair_attempted"] = True
                 result["cloud_repair_passed"] = False
@@ -1047,8 +1047,7 @@ def run_topic(
                 print(f"  {issue_index}. {issue}")
 
     if not data or not any(data["sections"].values()):
-        print(f"⚠️ [{spec.label}] Writer가 형식에 맞는 글을 끝내 만들지 못해서 파일을 저장하지 않았습니다 "
-              "(이 소재는 이력에 기록하지 않아 다음에 다시 시도할 수 있습니다). 위 로그 파일을 확인해주세요.")
+        print(f"[{_topic_log_name(spec.key)}] 초안 생성 실패. 파일을 저장하지 않았습니다.")
         history.update_attempt_status(spec.key, chosen.get("link"), chosen["title"], "writer_failed")
         return {"ok": False, "reason": "writer_failed", "chosen": chosen["title"]}
 
