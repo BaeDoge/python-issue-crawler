@@ -79,6 +79,14 @@ _ADVERSE_BEHAVIOR_RE = re.compile(
     r"not changed|remains the same|keeps running)\b",
     re.IGNORECASE,
 )
+_API_CAPABILITY_RE = re.compile(
+    r"\b(?:does not (?:support|provide|implement)\s+.{1,60}\b(?:method|api|predict|feature)|"
+    r"doesn't (?:support|provide|implement)\s+.{1,60}\b(?:method|api|predict|feature)|"
+    r"has no\s+.{1,60}\bmethod|no\s+.{1,40}\bmethod|"
+    r"predicting new points with|no predict method|"
+    r"is not available in the api|not part of the api)\b",
+    re.IGNORECASE,
+)
 _GENERIC_HOWTO_RE = re.compile(
     r"^\s*(?:how\s+(?:do|can|to|would)\b|"
     r"what\s+is\b|how\s+does\b|"
@@ -132,6 +140,20 @@ def evaluate_troubleshooting_topic(
         signals.append("unexpected_behavior_question")
 
     signals = list(dict.fromkeys(signals))
+    # API capability questions are not incidents unless the source also reports
+    # an observed runtime error, failed operation, wrong result, or resource symptom.
+    has_runtime_failure = any(
+        signal in signals
+        for signal in ("explicit_error", "explicit_failure", "unexpected_or_incorrect_behavior", "measured_performance_or_resource_symptom")
+    )
+    if _API_CAPABILITY_RE.search(combined) and not has_runtime_failure:
+        return {
+            "eligible": False,
+            "reason": "api_capability_question_without_runtime_failure",
+            "signals": signals,
+            "source_type": str(source_type or ""),
+            "evidence_excerpt": "",
+        }
     if signals:
         reason = "source_contains_observable_problem"
         eligible = True
