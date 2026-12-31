@@ -115,7 +115,7 @@ class EngineStatusMenuTests(unittest.TestCase):
             selected = engine._resolve_via_inquirer()
 
         self.assertEqual(selected, "cleanup")
-        self.assertIn("로컬 초안 정리/복구", choose.call_args.kwargs["choices"])
+        self.assertIn("초안 정리", choose.call_args.kwargs["choices"])
 
     def test_backlog_menu_separates_translation_publish_and_full_maintenance(self):
         options = [
@@ -252,7 +252,7 @@ class EngineStatusMenuTests(unittest.TestCase):
             "list_input",
             side_effect=[
                 "기존 초안 번역/발행 관리",
-                "이전 실패/보류 초안만 재시도",
+                "실패·보류 초안 재시도",
             ],
         ) as choose:
             selected = engine._resolve_via_inquirer()
