@@ -771,7 +771,6 @@ def run_topic(
     selection_started = time.perf_counter()
     if selected_candidate is not None:
         chosen = candidates[0]
-        print(f"[{spec.label}] 사용자가 승인한 후보를 그대로 사용합니다: {chosen.get('title', '')}")
     else:
         scout = build_scout_agent(judging_criteria=spec.scout_criteria)
         from verify.topic_dedup import find_related_topics
