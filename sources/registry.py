@@ -130,7 +130,9 @@ TROUBLESHOOTING_MAX_AGE_YEARS = 4   # GitHub 후보의 검색 기간
 # 한국어 블로그(티스토리/velog) 참고 — 선택한 에러에 대한 한국어 설명·스크린샷을 보조로 가져옴
 # ---------------------------------------------------------------------
 BLOG_DOMAINS = ["tistory.com", "velog.io"]
-BLOG_MAX_ARTICLES = 2
+# 한 주제당 최대 참고 문서 수와 검색 결과 확인 범위
+BLOG_MAX_ARTICLES = 3
+BLOG_SEARCH_RESULTS = 18
 
 # ---------------------------------------------------------------------
 # 알고리즘 — LeetCode. 난이도는 "EASY","MEDIUM","HARD" 중 골라서 리스트로.

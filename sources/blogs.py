@@ -174,6 +174,26 @@ _ERROR_ALIASES = {
         "copy-on-write", "copy on write", "view versus copy", "views versus copies",
         "슬라이스 복사본", "슬라이스 할당", "뷰와 복사본", "체이닝 할당", "연쇄 할당",
     ),
+    "elasticsearchsecurityexception": (
+        "elasticsearchsecurityexception", "x-pack security", "security exception",
+        "authentication failed", "failed authentication", "unauthorized", "forbidden",
+    ),
+    "circuitbreakingexception": (
+        "circuitbreakingexception", "circuit breaker", "parent data too large",
+        "data too large", "memory circuit breaker",
+    ),
+    "modulenotfounderror": (
+        "modulenotfounderror", "no module named", "module not found",
+        "cannot find module", "failed to import",
+    ),
+    "sslerror": (
+        "sslerror", "ssl certificate", "tls certificate",
+        "certificate verify failed", "ssl handshake",
+    ),
+    "connecttimeouterror": (
+        "connecttimeouterror", "connect timeout", "connection timeout",
+        "timed out connecting", "request timeout",
+    ),
 }
 
 
@@ -199,6 +219,71 @@ def _issue_aliases(source_context: str) -> list[tuple[str, ...]]:
     return aliases
 
 
+def _ordered_topic_tokens(value: str) -> list[str]:
+    normalized = unicodedata.normalize("NFKC", value or "").casefold()
+    out = []
+    for token in _TOKEN_RE.findall(normalized):
+        if token not in _TOPIC_STOP_WORDS and token not in out:
+            out.append(token)
+    return out
+
+
+def evaluate_blog_relevance(
+    *,
+    query: str,
+    relevance_context: str = "",
+    topic_title: str = "",
+    title: str = "",
+    text: str = "",
+) -> dict:
+    """Return an auditable lexical relevance decision for one Korean blog article."""
+    source_context = relevance_context.strip() or query
+    anchor_text = topic_title.strip() or query
+    topic_tokens = set(_tokens(anchor_text))
+    candidate_title = _tokens(title)
+    candidate_body = _tokens((text or "")[:5000])
+
+    if len(topic_tokens) < 2:
+        topic_tokens = _tokens(source_context)
+    if len(topic_tokens) < 2:
+        return {
+            "relevant": False, "reason": "topic_terms_insufficient",
+            "title_overlap": [], "body_overlap": [], "coverage": 0.0,
+        }
+
+    title_overlap = topic_tokens & candidate_title
+    body_overlap = topic_tokens & candidate_body
+    required_title_overlap = 2 if len(topic_tokens) >= 4 else 1
+    title_matches = sorted(title_overlap)
+    body_matches = sorted(body_overlap)
+    coverage = len(title_overlap | body_overlap) / max(1, min(len(topic_tokens), 8))
+
+    if len(title_overlap) < required_title_overlap:
+        reason = "title_topic_terms_missing"
+    elif len(body_overlap) < 2:
+        reason = "body_topic_evidence_missing"
+    else:
+        candidate_opening = _normalized_match_text(f"{title}\n{(text or '')[:1800]}")
+        missing_markers = []
+        for alternatives in _issue_aliases(source_context):
+            if not any(_normalized_match_text(item) in candidate_opening for item in alternatives):
+                missing_markers.append(alternatives[0])
+        if missing_markers:
+            reason = "error_marker_missing"
+        elif coverage < 0.30:
+            reason = "topic_coverage_low"
+        else:
+            reason = "accepted"
+
+    return {
+        "relevant": reason == "accepted",
+        "reason": reason,
+        "title_overlap": title_matches,
+        "body_overlap": body_matches,
+        "coverage": round(coverage, 3),
+    }
+
+
 def is_relevant_blog_article(
     *,
     query: str,
@@ -207,56 +292,55 @@ def is_relevant_blog_article(
     title: str = "",
     text: str = "",
 ) -> bool:
-    """
-    Require a match to the selected topic in both the candidate title and body.
-    A shared generic word or an error class appearing somewhere in a long page is
-    not enough to accept a supplementary article.
-    """
-    source_context = relevance_context.strip() or query
-    anchor_text = topic_title.strip() or query
-    topic_tokens = _tokens(anchor_text)
-    candidate_title = _tokens(title)
-    candidate_body = _tokens((text or "")[:5000])
-    title_overlap = topic_tokens & candidate_title
-    body_overlap = topic_tokens & candidate_body
-
-    if len(topic_tokens) < 2:
-        topic_tokens = _tokens(source_context)
-        title_overlap = topic_tokens & candidate_title
-        body_overlap = topic_tokens & candidate_body
-
-    required_title_overlap = 2 if len(topic_tokens) >= 4 else 1
-    if len(title_overlap) < required_title_overlap:
-        return False
-    if len(body_overlap) < 2:
-        return False
-
-    # When the primary source names a concrete exception, require that same
-    # exception (or a documented alias) in the candidate title or opening text.
-    candidate_opening = _normalized_match_text(f"{title}\n{(text or '')[:1800]}")
-    for alternatives in _issue_aliases(source_context):
-        if not any(_normalized_match_text(item) in candidate_opening for item in alternatives):
-            return False
-
-    matched = title_overlap | body_overlap
-    coverage = len(matched) / max(1, min(len(topic_tokens), 8))
-    return coverage >= 0.30
+    """Compatibility wrapper for callers that need a simple boolean decision."""
+    return evaluate_blog_relevance(
+        query=query,
+        relevance_context=relevance_context,
+        topic_title=topic_title,
+        title=title,
+        text=text,
+    )["relevant"]
 
 
 def blog_references(
     query: str,
-    max_articles: int = 2,
+    max_articles: int = 3,
     *,
+    search_limit: int = 18,
     relevance_context: str = "",
     topic_title: str = "",
 ) -> list:
-    """Search a small result set and fetch pages concurrently without changing result order."""
-    started = time.perf_counter()
+    """Search a wider result pool, then keep only articles that pass topic checks."""
     articles = []
-    hits = search_blog_posts(query, limit=max_articles * 3)
+    search_queries = [query.strip()]
+    keyword_terms = _ordered_topic_tokens(topic_title or query)
+    keyword_query = " ".join(keyword_terms[:6]) + " 오류 해결"
+    if keyword_query.casefold() != search_queries[0].casefold():
+        search_queries.append(keyword_query)
+
+    total_limit = max(1, int(search_limit))
+    per_query_limit = max(1, (total_limit + len(search_queries) - 1) // len(search_queries))
+    started = time.perf_counter()
+    hits = []
+    seen_urls = set()
+    for search_query in search_queries:
+        for hit in search_blog_posts(search_query, limit=per_query_limit):
+            url = str(hit.get("url") or "").strip()
+            canonical = url.rstrip("/").casefold()
+            if not canonical or canonical in seen_urls:
+                continue
+            seen_urls.add(canonical)
+            hits.append(hit)
+            if len(hits) >= total_limit:
+                break
+        if len(hits) >= total_limit:
+            break
     search_seconds = time.perf_counter() - started
-    rejected = 0
+
+    rejected = {}
     unavailable = 0
+    body_collected = 0
+    processed = 0
 
     def _fetch(hit: dict) -> dict | None:
         try:
@@ -266,37 +350,62 @@ def blog_references(
 
     fetch_started = time.perf_counter()
     workers = min(4, len(hits)) if hits else 1
-    # Fetch in small ordered batches: stop as soon as enough relevant references
-    # are found, instead of downloading every search hit up front.
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="blog-reference") as executor:
         for start in range(0, len(hits), workers):
             batch = hits[start:start + workers]
             fetched = list(executor.map(_fetch, batch))
-            for hit, art in zip(batch, fetched):
-                if not art:
+            for hit, article in zip(batch, fetched):
+                processed += 1
+                if not article:
                     unavailable += 1
                     continue
-                if not art["title"]:
-                    art["title"] = hit["title"]
-                if not is_relevant_blog_article(
+                body_collected += 1
+                if not article["title"]:
+                    article["title"] = hit["title"]
+                decision = evaluate_blog_relevance(
                     query=query,
                     relevance_context=relevance_context,
                     topic_title=topic_title,
-                    title=art["title"],
-                    text=art["text"],
-                ):
-                    rejected += 1
-                    print(f"[한국어 블로그 제외] 주제/오류 불일치: {art['title'][:100]} ({art['url']})")
+                    title=article["title"],
+                    text=article["text"],
+                )
+                if not decision["relevant"]:
+                    reason = decision["reason"]
+                    rejected[reason] = rejected.get(reason, 0) + 1
                     continue
-                articles.append(art)
+                article["relevance"] = decision
+                articles.append(article)
                 if len(articles) >= max_articles:
                     break
             if len(articles) >= max_articles:
                 break
     fetch_seconds = time.perf_counter() - fetch_started
-    print(
-        f"[한국어 블로그] 검색 {len(hits)}건 / 본문 확보 {len(hits) - unavailable}건 / "
-        f"채택 {len(articles)}건 / 관련성 제외 {rejected}건 / 수집 실패 {unavailable}건 "
-        f"(검색 {search_seconds:.1f}초, 병렬 본문 수집 {fetch_seconds:.1f}초)"
+
+    reason_labels = {
+        "title_topic_terms_missing": "제목 주제어 부족",
+        "body_topic_evidence_missing": "본문 근거 부족",
+        "error_marker_missing": "오류 단서 불일치",
+        "topic_coverage_low": "주제 일치 범위 부족",
+        "topic_terms_insufficient": "비교할 주제어 부족",
+    }
+    rejected_text = " · ".join(
+        f"{reason_labels.get(reason, reason)} {count}건"
+        for reason, count in sorted(rejected.items(), key=lambda item: (-item[1], item[0]))
     )
+    details = [
+        f"검색 {len(search_queries)}회 / 결과 {len(hits)}건",
+        f"본문 읽기 성공 {body_collected}건",
+        f"참고 채택 {len(articles)}건",
+        f"관련성 제외 {sum(rejected.values())}건",
+    ]
+    if rejected_text:
+        details.append(f"제외 이유: {rejected_text}")
+    if unavailable:
+        details.append(f"본문 읽기 실패 {unavailable}건")
+    not_checked = max(0, len(hits) - processed)
+    if not_checked:
+        details.append(f"미확인 {not_checked}건")
+    details.append(f"검색 {search_seconds:.1f}초 / 본문 확인 {fetch_seconds:.1f}초")
+    print("[한국어 참고] " + " · ".join(details))
     return articles
+

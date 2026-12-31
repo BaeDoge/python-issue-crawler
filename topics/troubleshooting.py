@@ -14,7 +14,7 @@ from config import OUTPUT_DIR
 import history
 from sources.registry import (
     TROUBLESHOOTING_USE_GITHUB, TROUBLESHOOTING_GITHUB_MAX_CANDIDATES,
-    BLOG_MAX_ARTICLES,
+    BLOG_MAX_ARTICLES, BLOG_SEARCH_RESULTS,
 )
 from sources.web import (
     stackoverflow_seed_candidates, stackoverflow_common_errors,
@@ -130,13 +130,10 @@ def _build_context(chosen: dict) -> dict:
         "source_type": eligibility_result["source_type"],
     }
     if not topic_eligibility["eligible"]:
-        print(
-            f"[트러블슈팅 주제 부적합] '{str(chosen.get('title', ''))[:80]}': "
-            f"{topic_eligibility['reason']}"
-        )
         return {
             **empty,
             "topic_eligibility": topic_eligibility,
+            "failure_reason": topic_eligibility["reason"],
         }
 
     if is_so:
@@ -146,9 +143,11 @@ def _build_context(chosen: dict) -> dict:
     else:
         return empty
 
-    answer_text = detail["text"]
+    answer_text = str(detail.get("text") or "").strip()
+    if not answer_text:
+        return {**empty, "failure_reason": "solution_detail_unavailable"}
     if len(answer_text) < MIN_ANSWER_CHARS:
-        return empty   # 해결 단서가 없는 후보는 쓰지 않음
+        return {**empty, "failure_reason": "solution_evidence_too_short"}
 
     official_reference = _load_official_reference(chosen)
     parts = [f"제목: {chosen['title']}", f"출처: {link}"]
@@ -245,11 +244,12 @@ def _build_context(chosen: dict) -> dict:
         articles = blog_references(
             f"{chosen['title']} 오류 해결",
             max_articles=BLOG_MAX_ARTICLES,
+            search_limit=BLOG_SEARCH_RESULTS,
             relevance_context=blog_relevance_context,
             topic_title=chosen.get("title", ""),
         )
     except Exception as e:  # 네트워크/파싱 어떤 이유든 블로그 때문에 전체가 멈추면 안 됨
-        print(f"[블로그 참고 자료 수집 실패, 건너뜀] {e}")
+        print(f"[한국어 참고] 자료 검색에 실패했습니다: {type(e).__name__}")
         articles = []
     for n, art in enumerate(articles, 1):
         parts += ["", f"[한국어 블로그 참고 {n}: {art['platform']} - {art['title']}] (문장을 베끼지 말고 참고만)",
