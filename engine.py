@@ -301,7 +301,7 @@ def run_one(
             result.get("meta_path"), "skipped_no_publish",
             reason="발행 대상 선택 또는 실행 옵션에 따라 발행 단계를 건너뛰었습니다.",
         )
-        print(f"[{topic_key}] 발행 설정에 따라 발행은 건너뜀. 파일: {result['path']}")
+        print(f"[{_topic_display(topic_key)}] 발행 생략 · 초안: {result['path']}")
         return result
 
     if not result.get("passed"):
@@ -321,8 +321,7 @@ def run_one(
         return result
 
     if HOLD_THIRD_PARTY and result.get("has_third_party"):
-        print(f"[{topic_key}] 다른 사람의 이미지/블로그 글을 참고한 글이라 자동 발행을 보류합니다. "
-              "원저작자 허가를 받으신 뒤 아래 명령으로 발행해주세요:")
+        print(f"[{_topic_display(topic_key)}] 자료 사용 확인이 필요해 발행을 보류합니다.")
         print(f"  uv run pipeline/engine.py --publish-draft \"{result['path']}\"")
         result["held_for_permission"] = True
         _save_publication_state(
