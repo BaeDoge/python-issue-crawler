@@ -29,6 +29,15 @@ class TroubleshootingEligibilityTests(unittest.TestCase):
         self.assertTrue(result["eligible"])
         self.assertIn("explicit_error", result["signals"])
 
+    def test_accepts_error_while_loading_rule_as_an_observed_failure(self):
+        result = evaluate_troubleshooting_topic(
+            "Bug: Error while loading rule '@typescript-eslint/no-unused-expressions'",
+            "The ESLint CLI reports an error while loading this rule and stops linting.",
+            source_type="StackOverflow",
+        )
+        self.assertTrue(result["eligible"])
+        self.assertIn("explicit_error", result["signals"])
+
     def test_accepts_observed_failure_without_named_exception(self):
         result = evaluate_troubleshooting_topic(
             "Why does request.json return None?",
