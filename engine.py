@@ -303,7 +303,7 @@ def run_one(
             result.get("meta_path"), "skipped_no_publish",
             reason="발행 대상 선택 또는 실행 옵션에 따라 발행 단계를 건너뛰었습니다.",
         )
-        print(f"[{_topic_display(topic_key)}] 발행 생략 · 초안: {result['path']}")
+        print(f"[{_topic_display(topic_key)}] 발행 생략")
         return result
 
     if not result.get("passed"):
@@ -313,18 +313,18 @@ def run_one(
             for issue_index, issue in enumerate(review_issues, 1):
                 print(f"  {issue_index}. {issue}")
         if result.get("review_diagnostic_path"):
-            print(f"[상세 진단] {result['review_diagnostic_path']}")
+            print(f"[검수 기록] {Path(result['review_diagnostic_path']).name}")
         _save_publication_state(
             result.get("meta_path"), "blocked_review",
             reason="한국어 검수 또는 최종 MDX 검증을 통과하지 못했습니다.",
         )
-        print(f"[{_topic_display(topic_key)}] 검수 미통과. 자동 발행하지 않고 초안을 보관했습니다.")
-        print(f"파일: {result['path']}")
+        print(f"[{_topic_display(topic_key)}] 검수 미통과. 초안을 보관했습니다.")
         return result
 
     if HOLD_THIRD_PARTY and result.get("has_third_party"):
         print(f"[{_topic_display(topic_key)}] 자료 사용 확인이 필요해 발행을 보류합니다.")
-        print(f"  uv run engine.py --publish-draft \"{result['path']}\"")
+        if DETAILED_LOGS:
+            print(f"  uv run engine.py --publish-draft \"{result['path']}\"")
         result["held_for_permission"] = True
         _save_publication_state(
             result.get("meta_path"), "held_for_permission",
@@ -938,8 +938,8 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
             print(f"  검수 기록: {item['review_diagnostic_path']}")
         if item.get("english_translation_diagnostic_path"):
             print(f"  번역 기록: {item['english_translation_diagnostic_path']}")
-        if item.get("path"):
-            print(f"  초안: {item['path']}")
+        if item.get("path") and DETAILED_LOGS:
+            print(f"  초안: {Path(item['path']).name}")
         if DETAILED_LOGS:
             for issue_index, issue in enumerate(item.get("review_issues") or [], 1):
                 print(f"  검수 지적 {issue_index}: {issue}")
