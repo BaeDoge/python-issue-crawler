@@ -426,6 +426,24 @@ def _deterministic_check(
         return {"passed": not unique_issues, "issues": unique_issues}
     return check
 
+def _context_failure_label(candidate: dict, context: dict, *, has_context: bool) -> str:
+    """Map internal failure codes to short, actionable console labels."""
+    eligibility = context.get("topic_eligibility") or {}
+    code = context.get("failure_reason") or eligibility.get("reason")
+    labels = {
+        "no_observable_problem_evidence": "실제 오류 증상 없음",
+        "generic_howto_without_observed_problem": "일반 사용법 질문",
+        "missing_title": "제목 정보 부족",
+        "solution_detail_unavailable": "해결 답변 수집 실패",
+        "solution_evidence_too_short": "해결 내용 부족",
+    }
+    if code:
+        return labels.get(code, "자료 조건 미충족")
+    if has_context:
+        return "원문 근거 부족"
+    return "상세 자료 수집 실패"
+
+
 def _pick_candidate_with_context(
     spec: TopicSpec,
     candidates: list,
@@ -434,24 +452,48 @@ def _pick_candidate_with_context(
     allow_fallback: bool = True,
     return_attempts: bool = False,
 ):
-    """Fetch context for a candidate; approved candidates never silently switch topics."""
-    order = [chosen] + [c for c in candidates if c is not chosen] if allow_fallback else [chosen]
+    """Try the chosen candidate, then report why any fallback candidates were skipped."""
+    order = [chosen] + [candidate for candidate in candidates if candidate is not chosen] if allow_fallback else [chosen]
     attempted = []
-    for cand in order[:MAX_CONTEXT_ATTEMPTS]:
-        attempted.append(cand)
-        ctx = spec.build_context(cand)
-        has_context = bool(ctx.get("context_text"))
+    failure_counts: dict[str, int] = {}
+    failure_examples: dict[str, str] = {}
+    for candidate in order[:MAX_CONTEXT_ATTEMPTS]:
+        attempted.append(candidate)
+        context = spec.build_context(candidate)
+        has_context = bool(context.get("context_text"))
         has_source_evidence = (
             not spec.long_form_guidance
-            or int(ctx.get("analysis_source_count", 0)) >= 1
+            or int(context.get("analysis_source_count", 0)) >= 1
         )
         if has_context and has_source_evidence:
-            return (cand, ctx, attempted) if return_attempts else (cand, ctx)
+            if failure_counts:
+                summary = " · ".join(
+                    f"{label} {count}개 ({failure_examples[label][:65]})"
+                    for label, count in failure_counts.items()
+                )
+                print(
+                    f"[{_topic_log_name(spec.key)}] 후보 확인 {len(attempted)}개 · "
+                    f"건너뜀: {summary}"
+                )
+            print(f"[{_topic_log_name(spec.key)}] 작성 주제: {candidate.get('title', '(제목 없음)')}")
+            return (candidate, context, attempted) if return_attempts else (candidate, context)
+
         if has_context and spec.long_form_guidance and not has_source_evidence:
-            reason = "실제 파일 원문을 가져오지 못함"
+            failure_label = "실제 파일 원문 부족"
         else:
-            reason = "상세 자료를 가져오지 못함"
-        print(f"[{_topic_log_name(spec.key)}] '{cand['title'][:50]}' {reason}. 다음 후보로 넘어갑니다.")
+            failure_label = _context_failure_label(candidate, context, has_context=has_context)
+        failure_counts[failure_label] = failure_counts.get(failure_label, 0) + 1
+        failure_examples.setdefault(failure_label, str(candidate.get("title") or "(제목 없음)"))
+
+    if failure_counts:
+        summary = " · ".join(
+            f"{label} {count}개 ({failure_examples[label][:65]})"
+            for label, count in failure_counts.items()
+        )
+        print(
+            f"[{_topic_log_name(spec.key)}] 후보 확인 {len(attempted)}개 · "
+            f"모두 제외: {summary}"
+        )
     return (None, None, attempted) if return_attempts else (None, None)
 
 
@@ -697,22 +739,22 @@ def run_topic(
         discovered_candidates = spec.gather_candidates()
     discovery_seconds = time.perf_counter() - discovery_started
     existing_topics = history.known_topics(spec.key)
+    discovered_count = len(discovered_candidates)
     candidates, duplicate_skips = history.filter_candidates(
         spec.key, discovered_candidates, existing_records=existing_topics
     )
     if candidate_pool is not None:
         candidate_pool[:] = candidates
-    if duplicate_skips:
-        print(
-            f"[{_topic_log_name(spec.key)}] 중복 후보 {len(duplicate_skips)}개를 제외했습니다. "
-            "기존 발행 글, 보류 초안, 이전 실행 이력을 함께 비교했습니다."
-        )
-        if DETAILED_LOGS:
-            for item in duplicate_skips[:8]:
-                title = (item.get("candidate") or {}).get("title", "")
-                matched = item.get("matched_title")
-                suffix = f" (기존 주제: {matched})" if matched else ""
-                print(f"  - {title}: {item['reason']}{suffix}")
+    print(
+        f"[{_topic_log_name(spec.key)}] 후보 {discovered_count}개 · "
+        f"기존 주제 중복 {len(duplicate_skips)}개 제외 · 검토 가능 {len(candidates)}개"
+    )
+    if duplicate_skips and DETAILED_LOGS:
+        for item in duplicate_skips[:8]:
+            title = (item.get("candidate") or {}).get("title", "")
+            matched = item.get("matched_title")
+            suffix = f" (기존 주제: {matched})" if matched else ""
+            print(f"  - {title}: {item['reason']}{suffix}")
     if selected_candidate is not None and not candidates:
         print(f"⚠️ [{spec.label}] 승인한 후보가 검토 이후 중복/사용 이력에 걸려 생성하지 않습니다.")
         return {"ok": False, "reason": "selected_candidate_no_longer_eligible", "duplicate_skips": len(duplicate_skips)}
@@ -729,7 +771,6 @@ def run_topic(
     selection_started = time.perf_counter()
     if selected_candidate is not None:
         chosen = candidates[0]
-        print(f"[{spec.label}] 사용자가 승인한 후보를 그대로 사용합니다: {chosen.get('title', '')}")
     else:
         scout = build_scout_agent(judging_criteria=spec.scout_criteria)
         from verify.topic_dedup import find_related_topics
@@ -754,6 +795,7 @@ def run_topic(
                 "tags": candidate.get("tags", []),
                 "related_existing_topics": related,
             })
+        print(f"[{_topic_log_name(spec.key)}] AI 주제 비교: {len(scout_candidates)}개 후보")
         candidates_text = json.dumps(scout_candidates, ensure_ascii=False)
         scout_task = Task(
             description=(
@@ -816,10 +858,7 @@ def run_topic(
                     candidate.get("title", ""),
                     status="context_unavailable",
                 )
-        print(
-            f"⚠️ [{spec.label}] {len(context_attempts)}개 후보에서 상세 자료를 확보하지 못했습니다. "
-            "실패 후보는 임시 제외하고 다음 실행에서 다시 시도할 수 있습니다."
-        )
+        print(f"[{_topic_log_name(spec.key)}] 이번 후보 묶음에서 작성할 주제를 찾지 못했습니다.")
         return {
             "ok": False,
             "reason": "no_context",
@@ -828,13 +867,12 @@ def run_topic(
                 for item in context_attempts
             ],
         }
-    if DETAILED_LOGS:
-        print(
-            f"[{_topic_log_name(spec.key)}] 후보 수집: {discovery_seconds:.1f}초 / "
-            f"주제 선정 {selection_seconds:.1f}초 / 원문 수집 {context_seconds:.1f}초"
-        )
-    else:
-        print(f"[{_topic_log_name(spec.key)}] 자료 수집 완료")
+    print(
+        f"[{_topic_log_name(spec.key)}] 자료 준비 시간: "
+        f"후보 수집 {discovery_seconds:.1f}초 · "
+        f"주제 선택 {selection_seconds:.1f}초 · "
+        f"원문 확인 {context_seconds:.1f}초"
+    )
     history.mark_attempted(spec.key, chosen.get("link"), chosen["title"], status="drafting")
     bundle_context = dict(ctx)
     if not bundle_context.get("sources") and bundle_context.get("source_url"):
@@ -1028,7 +1066,7 @@ def run_topic(
         result["review_diagnostic_path"] = str(log_path)
         result["final_issues"] = review_issues
         print(f"[{_topic_log_name(spec.key)}] 검수 미통과 ({len(review_issues)}건)")
-        print(f"[검수 기록] {log_path}")
+        print(f"[검수 기록] {Path(log_path).name}")
         if DETAILED_LOGS:
             if result.get("failure_analysis"):
                 diagnosis = result["failure_analysis"]
@@ -1159,7 +1197,7 @@ def run_topic(
                     if DETAILED_LOGS:
                         print(f"  지적: {english_issues}")
                 else:
-                    print(f"영문 MDX 저장됨: {en_path}")
+                    print(f"영문 파일: {Path(en_path).name}")
             else:
                 result["english_translation_failed"] = True
     elif wants_english:
@@ -1208,7 +1246,7 @@ def run_topic(
             result["english_translation_diagnostic_path"] = str(diagnostic_path)
             if result["passed"]:
                 print(f"[{_topic_log_name(spec.key)}] 영문 번역 검수에 실패했습니다.")
-                print(f"[번역 기록] {diagnostic_path}")
+                print(f"[번역 기록] {Path(diagnostic_path).name}")
                 if DETAILED_LOGS:
                     for item in translation_diagnostics:
                         if not item.get("passed"):
@@ -1231,15 +1269,14 @@ def run_topic(
     history.update_attempt_status(spec.key, chosen.get("link"), chosen["title"], status)
     if DETAILED_LOGS:
         print(f"이력: {status}")
-        print(
-            f"[{_topic_log_name(spec.key)}] 후보/선정 {discovery_seconds + selection_seconds:.1f}초, "
-            f"원문 {context_seconds:.1f}초, 작성·검수 {quality_seconds:.1f}초, "
-            f"번역 {translation_seconds:.1f}초, 전체 {time.perf_counter() - pipeline_started:.1f}초"
-        )
-    else:
-        print(f"[{_topic_log_name(spec.key)}] 전체 처리 {time.perf_counter() - pipeline_started:.0f}초")
+    print(
+        f"[{_topic_log_name(spec.key)}] 단계 시간: "
+        f"후보 {discovery_seconds:.1f}초 · 선택 {selection_seconds:.1f}초 · "
+        f"자료 확인 {context_seconds:.1f}초 · 작성/검수 {quality_seconds:.1f}초 · "
+        f"번역 {translation_seconds:.1f}초 · 전체 {time.perf_counter() - pipeline_started:.1f}초"
+    )
 
-    print(f"저장: {rendered['path']}")
+    print(f"생성 파일: {Path(rendered['path']).name}")
     if DETAILED_LOGS:
         review_summary = (
             f"{result.get('attempts', 1)}회 시도 · {result['rounds']}라운드 · "
