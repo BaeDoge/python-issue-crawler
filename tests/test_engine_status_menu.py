@@ -76,7 +76,7 @@ class EngineStatusMenuTests(unittest.TestCase):
             selected = engine._resolve_via_inquirer()
 
         self.assertEqual(selected, "deploy")
-        self.assertIn("누적 작성분 빌드 검사 후 배포", choose.call_args.kwargs["choices"])
+        self.assertIn("배포하기", choose.call_args.kwargs["choices"])
 
     def test_status_audit_is_available_under_status_menu(self):
         with patch.object(
