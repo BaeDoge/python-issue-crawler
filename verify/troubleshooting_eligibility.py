@@ -15,7 +15,9 @@ _ERROR_CLASS_RE = re.compile(
 )
 _EXPLICIT_ERROR_RE = re.compile(
     r"\b(?:traceback|stack trace|exception raised|raises an exception|"
-    r"throws an exception|error message|error when|error occurs|"
+    r"throws an exception|error message|error when|error occurs|error while|"
+    r"error during|error loading|error installing|error importing|error running|"
+    r"error starting|error building|error compiling|error connecting|"
     r"raises an error|throws an error|got an error|"
     r"no module named|permission denied|connection refused|"
     r"list index out of range|maximum recursion depth exceeded|"
