@@ -260,7 +260,9 @@ def _save_publication_state(meta_path, status: str, *,
         }
         path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     except (OSError, ValueError, json.JSONDecodeError) as exc:
-        print(f"발행 상태를 메타데이터에 기록하지 못했습니다: {path} ({exc})")
+        print("발행 상태를 기록하지 못했습니다.")
+        if DETAILED_LOGS:
+            print(f"  경로: {path} / 원인: {exc}")
 
 
 def run_one(
@@ -322,7 +324,7 @@ def run_one(
 
     if HOLD_THIRD_PARTY and result.get("has_third_party"):
         print(f"[{_topic_display(topic_key)}] 자료 사용 확인이 필요해 발행을 보류합니다.")
-        print(f"  uv run pipeline/engine.py --publish-draft \"{result['path']}\"")
+        print(f"  uv run engine.py --publish-draft \"{result['path']}\"")
         result["held_for_permission"] = True
         _save_publication_state(
             result.get("meta_path"), "held_for_permission",
@@ -334,7 +336,10 @@ def run_one(
         result["path"], title=result.get("title", ""), content_type=topic_key,
         image_files=result.get("image_files"), target_names=target_names,
     )
-    print(f"[{_topic_display(topic_key)}] 저장 결과: {pub['message']}")
+    publish_message = str(pub.get("message") or "완료")
+    print(f"[{_topic_display(topic_key)}] 저장 결과: {publish_message.splitlines()[0]}")
+    if DETAILED_LOGS and len(publish_message.splitlines()) > 1:
+        print("\n".join(publish_message.splitlines()[1:]))
     result["publish"] = pub
     _save_publication_state(
         result.get("meta_path"), _publication_status(pub), publish_result=pub,
