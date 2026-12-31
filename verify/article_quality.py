@@ -309,11 +309,11 @@ def validate_opensource_introduction(sections: dict[str, str], *, language: str 
         return ["오픈소스 소개 첫 문장이 비어 있습니다. 프로젝트의 목적과 종류를 먼저 설명할 것."]
     if normalized_language == "ko":
         type_pattern = re.compile(r"(도구|플랫폼|서비스|애플리케이션|웹\s*앱|라이브러리|프레임워크|컬렉션|아카이브|런타임|엔진|빌더|제작기|모노레포|프로젝트)")
-        purpose_pattern = re.compile(r"(만들|제작|생성|관리|검색|수집|변환|실행|분석|시각화|학습|배포|구축|자동화|렌더링|패킹|편집|처리|제공|지원|돕)")
+        purpose_pattern = re.compile(r"(만들|제작|생성|관리|검색|수집|변환|실행|분석|시각화|학습|배포|구축|자동화|렌더링|패킹|편집|처리|제공|지원|돕|묶|포장|구성)")
         negative_start = re.search(r"(?:아닙니다|아니며|아니라|아닌\s)", first_sentence)
     else:
         type_pattern = re.compile(r"\b(tool|platform|service|application|app|library|framework|collection|archive|runtime|engine|builder|monorepo|project)\b", re.IGNORECASE)
-        purpose_pattern = re.compile(r"\b(build|create|generate|manage|search|collect|convert|run|analy[sz]e|visuali[sz]e|learn|deploy|automate|render|pack|edit|process|provide|support|help)\b", re.IGNORECASE)
+        purpose_pattern = re.compile(r"\b(build|create|generate|manage|search|collect|convert|run|analy[sz]e|visuali[sz]e|learn|deploy|automate|render|pack|package|bundle|edit|process|provide|support|help|index)\b", re.IGNORECASE)
         negative_start = re.search(r"\b(?:is|are) not\b|\bnot a\b", first_sentence, re.IGNORECASE)
     if negative_start or not type_pattern.search(first_sentence) or not purpose_pattern.search(first_sentence):
         return [
