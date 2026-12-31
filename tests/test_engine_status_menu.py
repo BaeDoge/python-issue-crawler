@@ -60,7 +60,7 @@ class EngineStatusMenuTests(unittest.TestCase):
                 "게시 상태 확인",
                 "초안 정리",
                 "연결 점검",
-                "검수 완료 글 발행",
+                "검수 통과 글 발행",
                 "배포하기",
                 "종료",
             ],
@@ -91,7 +91,7 @@ class EngineStatusMenuTests(unittest.TestCase):
 
         self.assertEqual(selected, "status")
         status_choices = choose.call_args_list[1].kwargs["choices"]
-        self.assertIn("마지막으로 가져온 원격 정보로 빠르게 확인", status_choices)
+        self.assertIn("저장된 정보로 빠르게 확인", status_choices)
         self.assertIn(
             "원격에서 최신 정보 받아 확인",
             status_choices,
