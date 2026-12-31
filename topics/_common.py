@@ -982,6 +982,7 @@ def run_topic(
                     result["cloud_repair_issues"] = repair_issues
                     print(f"[{_topic_log_name(spec.key)}] 외부 모델 최종 교정도 미통과 — 자동 발행하지 않습니다.")
                     for issue_index, issue in enumerate(repair_issues, 1):
+                        if DETAILED_LOGS:
                         print(f"  외부 교정 지적 {issue_index}: {issue}")
             except Exception as exc:
                 result["cloud_repair_attempted"] = True
@@ -990,7 +991,9 @@ def run_topic(
                     f"외부 교정 호출 오류: {type(exc).__name__}: {str(exc)[:500]}"
                 ]
                 result["cloud_repair_error"] = f"{type(exc).__name__}: {str(exc)[:500]}"
-                print(f"[{_topic_log_name(spec.key)}] 외부 모델 최종 교정 실패: {type(exc).__name__}: {str(exc)[:240]}")
+                print(f"[{_topic_log_name(spec.key)}] 외부 교정에 실패했습니다.")
+                if DETAILED_LOGS:
+                    print(f"  원인: {type(exc).__name__}: {str(exc)[:240]}")
 
     data = parse_note_text(
         result["raw"], spec.section_names,
@@ -1024,7 +1027,7 @@ def run_topic(
         }, ensure_ascii=False, indent=2), encoding="utf-8")
         result["review_diagnostic_path"] = str(log_path)
         result["final_issues"] = review_issues
-        print(f"[{_topic_log_name(spec.key)}] 검수 미통과 ({len(review_issues)}건)") 
+        print(f"[{_topic_log_name(spec.key)}] 검수 미통과 ({len(review_issues)}건)")
         print(f"[검수 기록] {log_path}")
         if DETAILED_LOGS:
             if result.get("failure_analysis"):
@@ -1104,7 +1107,10 @@ def run_topic(
             meta["review_passed"] = False
             meta["render_validation_issues"] = rendered_issues
             meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"[{_topic_log_name(spec.key)}] 최종 MDX 렌더링 검사에 실패했습니다. 발행을 보류합니다: {rendered_issues}")
+        print(f"[{_topic_log_name(spec.key)}] 최종 글 형식 검사 실패 ({len(rendered_issues)}건). 발행을 보류합니다.")
+        if DETAILED_LOGS:
+            for issue_index, issue in enumerate(rendered_issues, 1):
+                print(f"  {issue_index}. {issue}")
 
     en_path = None
     translation_diagnostics: list[dict] = []
@@ -1151,8 +1157,8 @@ def run_topic(
                         "issues": list(english_issues),
                     })
                     print(f"[{_topic_log_name(spec.key)}] 영문 글 형식 검사에 실패했습니다. 발행을 보류합니다.")
-                if DETAILED_LOGS:
-                    print(f"  지적: {english_issues}")
+                    if DETAILED_LOGS:
+                        print(f"  지적: {english_issues}")
                 else:
                     print(f"영문 MDX 저장됨: {en_path}")
             else:
@@ -1215,10 +1221,7 @@ def run_topic(
             meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
     if wants_english and not en_path:
-        print(
-            f"[{_topic_log_name(spec.key)}] 영문판이 준비되지 않아 '{chosen['title']}'의 발행을 보류합니다. "
-            "같은 소재가 다음 자동 실행에서 반복 선택되지 않도록 시도 이력에 보존합니다."
-        )
+        print(f"[{_topic_log_name(spec.key)}] 영문판을 만들지 못해 발행을 보류합니다.")
         status = "review_failed" if not result["passed"] else "english_translation_failed"
     elif result["passed"]:
         history.mark_used(spec.key, chosen.get("link"), chosen["title"])
