@@ -935,9 +935,9 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
             message = str(item.get("publish_message") or "상세 메시지가 없습니다.")
             print(f"  원인: {message.splitlines()[0]}")
         if item.get("review_diagnostic_path"):
-            print(f"  검수 기록: {item['review_diagnostic_path']}")
+            print(f"  검수 기록: {Path(item['review_diagnostic_path']).name}")
         if item.get("english_translation_diagnostic_path"):
-            print(f"  번역 기록: {item['english_translation_diagnostic_path']}")
+            print(f"  번역 기록: {Path(item['english_translation_diagnostic_path']).name}")
         if item.get("path") and DETAILED_LOGS:
             print(f"  초안: {Path(item['path']).name}")
         if DETAILED_LOGS:
