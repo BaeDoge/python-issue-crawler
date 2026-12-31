@@ -154,9 +154,12 @@ class EngineStatusMenuTests(unittest.TestCase):
                 "새 글 만들기",
                 "트러블슈팅 + 알고리즘",
             ],
-        ):
+        ) as choose:
             selected = engine._resolve_via_inquirer()
         self.assertEqual(selected, "both")
+        topic_choices = choose.call_args_list[1].kwargs["choices"]
+        for label in ("트러블슈팅", "알고리즘", "오픈소스", "논문"):
+            self.assertIn(label, topic_choices)
 
     def test_interactive_engine_returns_to_menu_after_each_action(self):
         fake_stdin = type("FakeStdin", (), {"isatty": lambda self: True})()
@@ -251,7 +254,7 @@ class EngineStatusMenuTests(unittest.TestCase):
             inquirer,
             "list_input",
             side_effect=[
-                "기존 초안 번역/발행 관리",
+                "기존 글 관리",
                 "실패·보류 초안 재시도",
             ],
         ) as choose:
