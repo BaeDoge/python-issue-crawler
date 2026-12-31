@@ -1,6 +1,13 @@
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest.mock import patch
 
-from sources.blogs import is_relevant_blog_article
+from sources.blogs import (
+    blog_references,
+    evaluate_blog_relevance,
+    is_relevant_blog_article,
+)
 
 
 class BlogRelevanceTests(unittest.TestCase):
@@ -55,6 +62,51 @@ class BlogRelevanceTests(unittest.TestCase):
             title="UnicodeDecodeError invalid start byte in Python CSV",
             text="Python CSV encoding errors can be fixed by choosing UTF-8 or cp949.",
         ))
+
+    def test_relevance_result_explains_why_a_candidate_was_rejected(self):
+        result = evaluate_blog_relevance(
+            query="Elasticsearch X-Pack Security activation error solution",
+            relevance_context="Elasticsearch X-Pack Security authentication failed",
+            topic_title="Elasticsearch X-Pack Security activation error",
+            title="Elasticsearch Nori analyzer setup",
+            text="This article explains Nori Korean text analysis and tokenization in Elasticsearch.",
+        )
+        self.assertFalse(result["relevant"])
+        self.assertEqual(result["reason"], "title_topic_terms_missing")
+
+    @patch("sources.blogs.fetch_blog_article")
+    @patch("sources.blogs.search_blog_posts")
+    def test_searches_a_wider_pool_and_reports_rejection_reasons_without_urls(
+        self, search, fetch
+    ):
+        search.side_effect = lambda query, limit: [
+            {"title": f"Unrelated guide {index}", "url": f"https://example.com/{query[:5]}/{index}"}
+            for index in range(limit)
+        ]
+        fetch.return_value = {
+            "title": "Unrelated Python installation guide",
+            "url": "https://example.com/article",
+            "text": "This guide explains installing Python packages in a virtual environment.",
+            "platform": "Tistory",
+            "author": None,
+        }
+        output = StringIO()
+        with redirect_stdout(output):
+            articles = blog_references(
+                "Elasticsearch X-Pack Security activation error solution",
+                max_articles=3,
+                search_limit=18,
+                relevance_context="Elasticsearch X-Pack Security authentication failed",
+                topic_title="Elasticsearch X-Pack Security activation error",
+            )
+
+        self.assertEqual(articles, [])
+        self.assertEqual(search.call_count, 2)
+        self.assertEqual([call.kwargs["limit"] for call in search.call_args_list], [9, 9])
+        self.assertEqual(fetch.call_count, 18)
+        self.assertIn("검색 2회 / 결과 18건", output.getvalue())
+        self.assertIn("제목 주제어 부족 18건", output.getvalue())
+        self.assertNotIn("https://example.com", output.getvalue())
 
     def test_accepts_exact_topic_when_title_and_body_both_match(self):
         self.assertTrue(is_relevant_blog_article(
