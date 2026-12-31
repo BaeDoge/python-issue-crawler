@@ -268,6 +268,18 @@ _AUTHOR_FACING_META_PATTERNS = {
     ),
 }
 
+_SOURCE_NARRATION_PATTERNS = {
+    "ko": re.compile(
+        r"(?:원문|질문|답변|이슈)\s*(?:에서|에)\s*(?:보고된|언급된|기록된|제시된)|"
+        r"원문에서\s*(?:보고한|언급한|기록한)|질문에서는|답변에서는",
+        re.IGNORECASE,
+    ),
+    "en": re.compile(
+        r"(?:the original (?:post|question|issue)|the question|the answer)\s+(?:reports?|mentions?|records?|shows?)",
+        re.IGNORECASE,
+    ),
+}
+
 _AUTHOR_FACING_SECTION_PATTERNS = {
     "ko": re.compile(
         r"^(?:초록만으로는\s*알\s*수\s*없는\s*점|"
@@ -283,6 +295,34 @@ _AUTHOR_FACING_SECTION_PATTERNS = {
 }
 
 
+def validate_opensource_introduction(sections: dict[str, str], *, language: str = "ko") -> list[str]:
+    """Require the first sentence to state both project type and purpose."""
+    normalized_language = "en" if str(language).casefold().startswith("en") else "ko"
+    intro = (
+        (sections or {}).get("한눈에 보는 프로젝트와 해결하려는 문제")
+        or (sections or {}).get("Project at a Glance and the Problem It Solves")
+        or ""
+    )
+    prose = _visible_editorial_text(intro)
+    first_sentence = re.split(r"(?<=[.!?。])\s+", prose, maxsplit=1)[0].strip()
+    if not first_sentence:
+        return ["오픈소스 소개 첫 문장이 비어 있습니다. 프로젝트의 목적과 종류를 먼저 설명할 것."]
+    if normalized_language == "ko":
+        type_pattern = re.compile(r"(도구|플랫폼|서비스|애플리케이션|웹\s*앱|라이브러리|프레임워크|컬렉션|아카이브|런타임|엔진|빌더|제작기|모노레포|프로젝트)")
+        purpose_pattern = re.compile(r"(만들|제작|생성|관리|검색|수집|변환|실행|분석|시각화|학습|배포|구축|자동화|렌더링|패킹|편집|처리|제공|지원|돕)")
+        negative_start = re.search(r"(?:아닙니다|아니며|아니라|아닌\s)", first_sentence)
+    else:
+        type_pattern = re.compile(r"\b(tool|platform|service|application|app|library|framework|collection|archive|runtime|engine|builder|monorepo|project)\b", re.IGNORECASE)
+        purpose_pattern = re.compile(r"\b(build|create|generate|manage|search|collect|convert|run|analy[sz]e|visuali[sz]e|learn|deploy|automate|render|pack|edit|process|provide|support|help)\b", re.IGNORECASE)
+        negative_start = re.search(r"\b(?:is|are) not\b|\bnot a\b", first_sentence, re.IGNORECASE)
+    if negative_start or not type_pattern.search(first_sentence) or not purpose_pattern.search(first_sentence):
+        return [
+            "오픈소스 소개 첫 문장에서 프로젝트 종류와 목적을 함께 파악하기 어렵습니다. "
+            "'무엇을 위해 만든 어떤 도구/서비스/라이브러리인지'를 긍정적인 문장으로 먼저 설명할 것."
+        ]
+    return []
+
+
 def _editorial_boilerplate_issues(section: str, content: str, *, language: str) -> list[str]:
     """Reject formulaic filler and author-facing source-check instructions while preserving reader guidance."""
     visible = _visible_editorial_text(content or "")
@@ -293,6 +333,13 @@ def _editorial_boilerplate_issues(section: str, content: str, *, language: str) 
             f"'{section}' 섹션 제목은 자료 수집·작성 과정에 대한 내부 메모입니다. "
             "해당 섹션을 삭제하고 독자가 읽을 수 있는 분석 내용만 남길 것."
         )
+    if section.strip() in {"현상", "Symptom"}:
+        narration = _SOURCE_NARRATION_PATTERNS.get(language)
+        if narration and narration.search(visible):
+            issues.append(
+                f"'{section}' 섹션에 출처를 제3자 시점으로 중계하는 문구가 있습니다. "
+                "'원문에서 보고된 로그' 대신 'nginx 로그에는 ...가 기록됩니다'처럼 문제 상황을 직접 설명할 것."
+            )
     for label, pattern in _AUTHOR_FACING_META_PATTERNS.get(language, ()):
         match = pattern.search(combined)
         if match:

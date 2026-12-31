@@ -4,7 +4,7 @@ from unittest.mock import patch
 from verify.article_quality import (
     validate_article_prose, validate_unreviewed_images, validate_korean_polite_style,
     validate_editorial_readability, validate_algorithm_hints,
-    build_plain_text_for_style,
+    build_plain_text_for_style, validate_opensource_introduction,
 )
 from verify.quality import detect_foreign_language_mixing
 
@@ -203,6 +203,29 @@ class ArticleProseQualityTests(unittest.TestCase):
         self.assertTrue(any("Spoiler" in issue for issue in issues))
 
 class EditorialBoilerplateTests(unittest.TestCase):
+    def test_rejects_third_person_source_narration_in_troubleshooting_symptom(self):
+        issues = validate_editorial_readability({
+            "현상": "브라우저에서 502 Bad Gateway가 반환됩니다. 원문에서 보고된 로그는 다음과 같습니다."
+        })
+        self.assertTrue(any("제3자 시점" in issue for issue in issues), issues)
+
+    def test_accepts_direct_description_of_log_and_error(self):
+        issues = validate_editorial_readability({
+            "현상": "브라우저에서 502 Bad Gateway가 반환됩니다. nginx error log에는 connect() failed (111: Connection refused)가 기록됩니다."
+        })
+        self.assertFalse(any("제3자 시점" in issue for issue in issues), issues)
+
+    def test_requires_project_type_and_purpose_in_opensource_first_sentence(self):
+        valid = {
+            "한눈에 보는 프로젝트와 해결하려는 문제": "luban-h5는 비개발자도 모바일 페이지를 만들 수 있도록 개발된 시각적 페이지 빌더입니다."
+        }
+        invalid = {
+            "한눈에 보는 프로젝트와 해결하려는 문제": "이 저장소는 실행 가능한 라이브러리나 프레임워크가 아닙니다. 주제별 코드가 들어 있습니다."
+        }
+        self.assertEqual(validate_opensource_introduction(valid), [])
+        self.assertTrue(validate_opensource_introduction(invalid))
+
+
     def test_rejects_formulaic_korean_closing_but_keeps_reader_guidance(self):
         issues = validate_editorial_readability({
             "추가 참고사항": (

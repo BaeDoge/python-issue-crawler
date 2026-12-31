@@ -109,6 +109,36 @@ class TroubleshootingConsistencyTests(unittest.TestCase):
 
         self.assertEqual(issues, [])
 
+    def test_manifest_requires_the_original_nginx_error_text_in_symptom(self):
+        context = (
+            "원문 질문/이슈 본문:\n"
+            "The browser returns 502 Bad Gateway. nginx error log: connect() failed (111: Connection refused) while connecting to upstream.\n"
+            "upstream: fastcgi://127.0.0.1:9000"
+        )
+        draft = (
+            "제목: [트러블슈팅] nginx 업스트림 연결 거부 오류\n"
+            "요약: nginx가 PHP-FPM 업스트림에 연결하지 못할 때 발생하는 502 오류를 해결합니다.\n\n"
+            "## 현상\n브라우저에서 502 Bad Gateway가 반환됩니다.\n\n"
+            "```nginx\nfastcgi_pass 127.0.0.1:9000;\n```\n\n"
+            "## 원인\nPHP-FPM이 해당 포트에서 대기하지 않습니다.\n\n"
+            "## 해결 방법\n```bash\nsudo systemctl restart php-fpm\n```\n\n"
+            "## 다른 해결 방법\nUnix socket을 사용합니다.\n\n"
+            "## 추가 참고사항\nNginx 설정과 PHP-FPM 리스너를 일치시킵니다."
+        )
+        prepared = prepare_troubleshooting_manifest(draft, context)
+        payload = prepared.split("TROUBLESHOOTING_CHECKS ", 1)[1].split(" */", 1)[0]
+        manifest = json.loads(payload)
+        self.assertIn("connect() failed (111: Connection refused)", manifest["required_error_signatures"])
+        sections = {
+            "현상": "브라우저에서 502 Bad Gateway가 반환됩니다.\n\n```nginx\nfastcgi_pass 127.0.0.1:9000;\n```",
+            "원인": "PHP-FPM이 해당 포트에서 대기하지 않습니다.",
+            "해결 방법": "```bash\nsudo systemctl restart php-fpm\n```",
+            "다른 해결 방법": "Unix socket을 사용합니다.",
+            "추가 참고사항": "Nginx 설정과 PHP-FPM 리스너를 일치시킵니다.",
+        }
+        issues = validate_troubleshooting_consistency(prepared, sections, review_context=context)
+        self.assertTrue(any("실제 오류 문구가 빠졌습니다" in issue for issue in issues), issues)
+
     def test_rejects_error_signature_missing_from_symptom(self):
         raw, sections, context = make_draft(error_signature="IndexError")
         issues = validate_troubleshooting_consistency(raw, sections, review_context=context)

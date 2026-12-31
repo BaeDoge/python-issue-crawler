@@ -58,6 +58,33 @@ _EVIDENCE_LABELS = (
 _ERROR_SIGNATURE_RE = re.compile(
     r"\b([A-Za-z_][A-Za-z0-9_]*(?:Error|Exception|Warning))\b"
 )
+_SOURCE_ERROR_PATTERNS = (
+    _ERROR_SIGNATURE_RE,
+    re.compile(r"connect\(\)\s+failed\s+\(\d+:\s*[^)]+\)", re.IGNORECASE),
+    re.compile(r"\b(?:HTTP\s*)?(?:400|401|403|404|408|409|422|429|500|502|503|504)\s+(?:Bad Request|Unauthorized|Forbidden|Not Found|Request Timeout|Conflict|Unprocessable Entity|Too Many Requests|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout)\b", re.IGNORECASE),
+    re.compile(r"\b(?:ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EADDRINUSE|EACCES)\b", re.IGNORECASE),
+    re.compile(r"\b(?:invalid continuation byte|permission denied|connection refused|no space left on device|address already in use)\b", re.IGNORECASE),
+    re.compile(r"Cannot apply unknown utility class\s+[^\n.]{1,100}", re.IGNORECASE),
+)
+
+
+def _extract_source_error_signatures(review_context: str) -> list[str]:
+    """Return exact error text from the original question/issue, not from our draft."""
+    passages = _source_passages(review_context)
+    if not passages:
+        return []
+    # The first passage is the original question/issue body. Do not collect
+    # unrelated exceptions mentioned only in answers or documentation.
+    source = passages[0]
+    found: list[str] = []
+    for pattern in _SOURCE_ERROR_PATTERNS:
+        for match in pattern.finditer(source):
+            value = " ".join(match.group(0).split()).strip("`\"'")
+            if value and all(value.casefold() != item.casefold() for item in found):
+                found.append(value)
+            if len(found) >= 3:
+                return found
+    return found
 
 
 def _source_passages(review_context: str) -> list[str]:
@@ -132,6 +159,9 @@ def prepare_troubleshooting_manifest(raw: str, review_context: str) -> str:
     if not quote:
         return text.lstrip()
     manifest = {"source_quote": quote}
+    required_errors = _extract_source_error_signatures(review_context)
+    if required_errors:
+        manifest["required_error_signatures"] = required_errors
     error_signature = _extract_error_signature(review_context, text)
     if error_signature:
         manifest["error_signature"] = error_signature
@@ -292,11 +322,28 @@ def validate_troubleshooting_consistency(
     symptom = sections.get("현상", "") or ""
     solution = sections.get("해결 방법", "") or ""
     error_signature = manifest.get("error_signature")
+    required_errors = manifest.get("required_error_signatures", [])
+    if not isinstance(required_errors, list):
+        issues.append("required_error_signatures는 문자열 배열이어야 합니다.")
+        required_errors = []
+    normalized_symptom = _normalize_evidence(symptom)
+    for signature in required_errors:
+        if not isinstance(signature, str) or not signature.strip():
+            issues.append("필수 오류 문구는 비어 있지 않은 문자열이어야 합니다.")
+            continue
+        normalized_error = _normalize_evidence(signature)
+        if normalized_error and normalized_error not in normalized_context:
+            issues.append("필수 오류 문구가 수집된 원문 근거에서 확인되지 않습니다.")
+        elif normalized_error and normalized_error not in normalized_symptom:
+            issues.append(
+                f"현상 섹션에 실제 오류 문구가 빠졌습니다: '{signature}'. "
+                "원문에 나온 오류명·상태 코드·로그 문구를 그대로 표시할 것."
+            )
     if isinstance(error_signature, str) and error_signature.strip():
         normalized_error = _normalize_evidence(error_signature)
         if normalized_error and normalized_error not in normalized_context:
             issues.append("오류 서명이 수집된 원문 근거에서 확인되지 않습니다.")
-        elif normalized_error and normalized_error not in _normalize_evidence(symptom):
+        elif normalized_error and normalized_error not in normalized_symptom:
             issues.append("현상 섹션에 원문에서 확인된 오류명이나 오류 서명이 나타나지 않습니다.")
 
     # Legacy indexes are hints only. Select the first supported code, command, or config block.

@@ -83,6 +83,24 @@ class TroubleshootingEligibilityTests(unittest.TestCase):
         )
         self.assertFalse(result["eligible"])
 
+    def test_rejects_dbscan_predict_capability_question_as_non_incident(self):
+        result = evaluate_troubleshooting_topic(
+            "scikit-learn: Predicting new points with DBSCAN",
+            "DBSCAN does not provide a predict method for assigning new samples. How can I assign new points to existing clusters?",
+            source_type="StackOverflow",
+        )
+        self.assertFalse(result["eligible"])
+        self.assertEqual(result["reason"], "api_capability_question_without_runtime_failure")
+
+    def test_runtime_attribute_error_is_still_eligible_for_missing_api(self):
+        result = evaluate_troubleshooting_topic(
+            "AttributeError: 'DBSCAN' object has no attribute 'predict'",
+            "Calling dbscan.predict(Y) raises AttributeError and stops the job.",
+            source_type="StackOverflow",
+        )
+        self.assertTrue(result["eligible"])
+        self.assertIn("explicit_error", result["signals"])
+
     def test_records_the_exact_source_excerpt_that_triggered_eligibility(self):
         question = "I get a ValueError when converting an empty string to an integer."
         result = evaluate_troubleshooting_topic(
