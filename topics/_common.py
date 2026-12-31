@@ -1065,7 +1065,7 @@ def run_topic(
         result["review_diagnostic_path"] = str(log_path)
         result["final_issues"] = review_issues
         print(f"[{_topic_log_name(spec.key)}] 검수 미통과 ({len(review_issues)}건)")
-        print(f"[검수 기록] {log_path}")
+        print(f"[검수 기록] {Path(log_path).name}")
         if DETAILED_LOGS:
             if result.get("failure_analysis"):
                 diagnosis = result["failure_analysis"]
@@ -1245,7 +1245,7 @@ def run_topic(
             result["english_translation_diagnostic_path"] = str(diagnostic_path)
             if result["passed"]:
                 print(f"[{_topic_log_name(spec.key)}] 영문 번역 검수에 실패했습니다.")
-                print(f"[번역 기록] {diagnostic_path}")
+                print(f"[번역 기록] {Path(diagnostic_path).name}")
                 if DETAILED_LOGS:
                     for item in translation_diagnostics:
                         if not item.get("passed"):
