@@ -45,6 +45,7 @@ from verify.rich_mdx import validate_rich_mdx_components
 from verify.article_quality import (
     validate_article_prose, validate_unreviewed_images, validate_korean_polite_style,
     validate_editorial_readability, validate_algorithm_hints, build_plain_text_for_style,
+    validate_opensource_introduction,
 )
 from sources.evidence import EvidenceBundle
 from topics.note_format import parse_note_text
@@ -155,7 +156,9 @@ def _writer_prompt(spec: TopicSpec, chosen_title: str, context_text: str) -> str
             "처리 흐름/모델 구조, 구현에서 중요한 선택, 실험·벤치마크, 개발자가 적용할 때의 조건, "
             "공식 코드 저장소에서 확인한 내용, 연구의 한계.\n"
             "초록만 확보했다면 짧고 정확하게 쓰고, 전문을 읽은 것처럼 실험 설정이나 구현 세부사항을 "
-            "추정하지 마라. 근거가 부족한 권장 소재는 섹션을 만들지 말고 생략해라.\n\n"
+            "추정하지 마라. 근거가 부족한 권장 소재는 섹션을 만들지 말고 생략해라.\n"
+            "첫 섹션은 반드시 연구 배경 → 기존 접근의 한계 → 이 논문이 해결하려는 문제 순서로 쓴다. "
+            "독자가 첫 두 문단을 읽고 왜 이 연구가 필요했는지 이해할 수 있어야 한다.\n\n"
             f"{spec.long_form_guidance}\n\n"
         )
         evidence_rules = (
@@ -209,7 +212,7 @@ def _writer_prompt(spec: TopicSpec, chosen_title: str, context_text: str) -> str
         "- 일반론으로 문단을 늘이지 말고, 한 문단에는 핵심 주장 하나를 설명할 것\n"
         "- 목록만 길게 나열하는 글을 쓰지 말 것. 목록은 동질적인 항목을 간결하게 비교·열거할 때만 사용하고, 각 항목의 이유·작동 원리·결과는 설명 문단으로 풀어 쓸 것\n"
         "- 중요한 개념은 근거와 작동 과정을 연결해 설명할 것. 용어 정의나 기능 이름을 한 줄씩 나열하고 끝내지 말 것\n"
-        "- 독자에게 직접 설명하는 문체를 사용한다. '답변자는', '원문에서는', '보조 자료에서는'처럼 자료 수집 과정을 중계하는 표현을 반복하지 말 것. 꼭 필요한 사실 귀속은 해당 주장에 한 번만 붙이고, 출처 링크는 Sources 섹션에 둔다.\n"
+        "- 독자에게 직접 설명하는 문체를 사용한다. '답변자는', '원문에서는', '보조 자료에서는'처럼 자료 수집 과정을 중계하는 표현을 반복하지 말 것. 특히 '원문에서 보고된 로그/오류/증상' 같은 작성 과정의 제3자 보고 문구를 사용하지 말고, 문제 상황 자체를 직접 설명한다. 꼭 필요한 사실 귀속은 해당 주장에 한 번만 붙이고, 출처 링크는 Sources 섹션에 둔다.\n"
         "- 원문에 없는 오류 메시지, 환경, 재현 결과, 실행 경험을 만들어 내지 않는다. 자료에 정보가 없다는 제작 과정 설명을 본문에 공개하지 말고, 확인된 조건만 설명하거나 근거 없는 세부사항을 생략한다.\n"
         "- 불필요한 완곡어와 메타 문장을 줄이고, 확인된 동작과 선택 기준을 구체적으로 단정해 설명한다. 다만 근거가 없는 단정은 하지 않는다.\n"
         "- 대안 풀이는 실제로 다른 접근이며 제약 조건에서 정확해야 한다. 코드 실행 테스트를 통과하는 것만으로 복잡도가 검증된 것은 아니다. 반복 횟수와 각 반복의 작업량을 코드에서 도출할 수 없으면 대안 풀이를 만들지 말고 생략한다.\n"
@@ -390,6 +393,8 @@ def _deterministic_check(
         issues.extend(validate_rich_mdx_components(draft_raw))
         issues.extend(validate_article_prose(sections))
         issues.extend(validate_editorial_readability(sections))
+        if spec.key == "opensource":
+            issues.extend(validate_opensource_introduction(sections, language="ko"))
         if spec.key == "algorithm":
             issues.extend(validate_algorithm_hints(sections, language="ko"))
         issues.extend(validate_unreviewed_images(draft_raw))
