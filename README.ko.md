@@ -70,7 +70,7 @@ OMNIROUTE_API_KEY=발급받은_API_키
 
 Scout, Writer, Verifier, Translator, Repairer의 모델 ID를 각각 지정할 수 있습니다. 전체 설정은 .env.example을 참고하세요.
 
-기존 초안 관리 작업 단위는 `BACKLOG_MAX_PER_RUN`으로 조정합니다(기본 1편). `CREW_VERBOSE=false`는 긴 프롬프트와 중간 에이전트 출력을 숨기고 파이프라인 단계 메시지를 중심으로 표시합니다. 상세 로그가 필요할 때만 `true`로 변경하세요.
+기존 초안 관리 작업 단위는 `BACKLOG_MAX_PER_RUN`으로 조정합니다(기본 1편). `CREW_VERBOSE=false`는 긴 프롬프트와 중간 에이전트 출력을 숨깁니다. `DETAILED_LOGS=false`는 실행 화면에 진행 상황과 결과 요약만 표시하며, 검수 지적과 모델 정보 같은 세부 내용은 JSON 로그에 보관합니다. 원인을 자세히 확인할 때만 `DETAILED_LOGS=true`로 변경하세요. GitHub HTTPS 인증서 검증은 `GITHUB_SSL_VERIFY=true`가 기본입니다. 사내 인증서는 `REQUESTS_CA_BUNDLE` 또는 `SSL_CERT_FILE`에 등록하고, 검증을 끄는 설정은 임시 우회에만 사용하세요.
 
 ## 발행 대상 설정
 

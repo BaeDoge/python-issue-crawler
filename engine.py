@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 from datetime import datetime
 
-from config import AUTO_PUSH, HOLD_THIRD_PARTY, LOG_DIR, OUTPUT_DIR, PUBLISH_TARGETS, BACKLOG_MAX_PER_RUN
+from config import AUTO_PUSH, HOLD_THIRD_PARTY, LOG_DIR, OUTPUT_DIR, PUBLISH_TARGETS, BACKLOG_MAX_PER_RUN, DETAILED_LOGS
 from topics import TOPICS, topic_choices
 from publish.git_publish import publish_note
 
@@ -94,24 +94,40 @@ def _parse_args():
     return parser.parse_args()
 
 
+_TOPIC_MENU_LABELS = {
+    "troubleshooting": "트러블슈팅",
+    "algorithm": "알고리즘",
+    "opensource": "오픈소스",
+    "paper-review": "논문",
+}
+
+
+def _topic_display(topic_key: str) -> str:
+    """Return a short Korean label for console output."""
+    return _TOPIC_MENU_LABELS.get(topic_key, topic_key)
+
+
 def _resolve_via_inquirer() -> str:
-    """Show a small task-oriented menu, then reveal details only within a category."""
+    """Show a short task menu and keep technical details out of the choices."""
     import inquirer
 
-    topic_labels = {f"{label} ({key})": key for key, label in topic_choices()}
+    topic_labels = {
+        _TOPIC_MENU_LABELS.get(key, label): key
+        for key, label in topic_choices()
+    }
 
     while True:
         category = inquirer.list_input(
-            "어떤 작업을 할까요?",
+            "무엇을 할까요?",
             choices=[
-                "신규 게시글 작성",
-                "신규 주제 후보 검토",
-                "기존 초안 번역/발행 관리",
-                "게시 현황 확인",
-                "로컬 초안 정리/복구",
-                "연결 및 모델 진단",
-                "검수 완료 초안 직접 발행",
-                "누적 작성분 빌드 검사 후 배포",
+                "새 글 만들기",
+                "새 주제 찾기",
+                "기존 글 관리",
+                "게시 상태 확인",
+                "초안 정리",
+                "연결 점검",
+                "검수 통과 글 발행",
+                "배포하기",
                 "종료",
             ],
         )
@@ -119,83 +135,82 @@ def _resolve_via_inquirer() -> str:
         if category == "종료":
             return "exit"
 
-        if category == "신규 게시글 작성":
+        if category == "새 글 만들기":
             choice = inquirer.list_input(
-                "작성할 게시글 유형을 선택하세요.",
+                "어떤 글을 만들까요?",
                 choices=[
                     *topic_labels.keys(),
-                    "트러블슈팅 + 알고리즘 (both)",
-                    "전체 주제 한 편씩 (all)",
-                    "이전 메뉴",
+                    "트러블슈팅 + 알고리즘",
+                    "전체 주제",
+                    "이전",
                 ],
             )
-            if choice == "이전 메뉴":
+            if choice == "이전":
                 continue
-            if choice.startswith("트러블슈팅 + 알고리즘"):
+            if choice == "트러블슈팅 + 알고리즘":
                 return "both"
-            if choice.startswith("전체 주제"):
+            if choice == "전체 주제":
                 return "all"
             return topic_labels[choice]
 
-        if category == "신규 주제 후보 검토":
+        if category == "새 주제 찾기":
             return "candidate-review"
 
-        if category == "기존 초안 번역/발행 관리":
+        if category == "기존 글 관리":
             choice = inquirer.list_input(
-                "기존에 생성된 로컬 초안에 어떤 작업을 할까요?",
+                "어떤 작업을 할까요?",
                 choices=[
-                    f"영문 번역만 처리 (발행하지 않음, 기본 최대 {BACKLOG_MAX_PER_RUN}편/회)",
-                    f"번역 완료 + 한국어 검수 통과 글만 발행 (재검수 없음, 기본 최대 {BACKLOG_MAX_PER_RUN}편/회)",
-                    f"누적 미발행 초안 전체 정비 (재검수 + 필요한 번역 + 발행, 기본 최대 {BACKLOG_MAX_PER_RUN}편/회)",
-                    "이전 실패/보류 초안만 재시도",
-                    "이전 메뉴",
+                    "영문 번역만",
+                    "검수 통과 글 발행",
+                    "미발행 초안 정비",
+                    "실패·보류 초안 재시도",
+                    "이전",
                 ],
             )
-            if choice == "이전 메뉴":
+            if choice == "이전":
                 continue
-            if choice.startswith("영문 번역만"):
+            if choice == "영문 번역만":
                 return "translate-pending"
-            if choice.startswith("번역 완료"):
+            if choice == "검수 통과 글 발행":
                 return "publish-ready"
-            if choice.startswith("이전 실패/보류"):
+            if choice == "실패·보류 초안 재시도":
                 return "retry-failed"
             return "maintenance"
 
-        if category == "게시 현황 확인":
+        if category == "게시 상태 확인":
             choice = inquirer.list_input(
-                "원격 저장소 기준으로 게시 상태를 어떻게 확인할까요?",
+                "게시 상태를 어떻게 확인할까요?",
                 choices=[
-                    "마지막으로 가져온 원격 정보로 빠르게 확인",
-                    "원격 최신 정보 fetch 후 확인 (변경이 없으면 결과 동일)",
-                    "이전 메뉴",
+                    "저장된 정보로 빠르게 확인",
+                    "원격에서 최신 정보 받아 확인",
+                    "이전",
                 ],
             )
-            if choice == "이전 메뉴":
+            if choice == "이전":
                 continue
-            return "status-refresh" if choice.startswith("원격 최신 정보") else "status"
+            return "status-refresh" if choice == "원격에서 최신 정보 받아 확인" else "status"
 
-        if category == "로컬 초안 정리/복구":
+        if category == "초안 정리":
             return "cleanup"
 
-        if category == "연결 및 모델 진단":
+        if category == "연결 점검":
             choice = inquirer.list_input(
-                "어떤 진단을 실행할까요?",
+                "어떤 연결을 확인할까요?",
                 choices=[
-                    "자료 수집 소스 + LLM 연결 전체 진단",
-                    "LLM 모델 호출만 테스트",
-                    "이전 메뉴",
+                    "자료 수집과 AI 모델 전체",
+                    "AI 모델 호출만",
+                    "이전",
                 ],
             )
-            if choice == "이전 메뉴":
+            if choice == "이전":
                 continue
-            return "llm-diagnose" if choice.startswith("LLM 모델") else "diagnose"
+            return "llm-diagnose" if choice == "AI 모델 호출만" else "diagnose"
 
-        if category == "검수 완료 초안 직접 발행":
+        if category == "검수 완료 글 발행":
             return "manual-publish"
 
-        if category == "누적 작성분 빌드 검사 후 배포":
+        if category == "배포하기":
             return "deploy"
-
 
 
 def _publication_status(publish_result: dict) -> str:
@@ -245,7 +260,9 @@ def _save_publication_state(meta_path, status: str, *,
         }
         path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     except (OSError, ValueError, json.JSONDecodeError) as exc:
-        print(f"발행 상태를 메타데이터에 기록하지 못했습니다: {path} ({exc})")
+        print("발행 상태를 기록하지 못했습니다.")
+        if DETAILED_LOGS:
+            print(f"  경로: {path} / 원인: {exc}")
 
 
 def run_one(
@@ -256,7 +273,7 @@ def run_one(
     selected_candidate: dict | None = None,
     candidate_pool: list | None = None,
 ) -> dict:
-    print(f"\n{'=' * 60}\n[{topic_key}] 생성 시작\n{'=' * 60}")
+    print(f"\n[{_topic_display(topic_key)}] 글 작성 시작")
     if selected_candidate is not None:
         from topics._common import run_topic
         result = run_topic(TOPICS[topic_key].SPEC, selected_candidate=selected_candidate)
@@ -266,7 +283,7 @@ def run_one(
     else:
         result = TOPICS[topic_key].run()
     if not result.get("ok"):
-        print(f"[{topic_key}] 생성 실패/스킵: {result.get('reason')}")
+        print(f"[{_topic_display(topic_key)}] 생성 실패: {result.get('reason')}")
         return result
 
     if result.get("english_translation_failed"):
@@ -274,10 +291,11 @@ def run_one(
             result.get("meta_path"), "blocked_english_translation",
             reason="필수 영문 MDX가 준비되지 않아 이중언어 발행을 보류했습니다.",
         )
-        print(f"[{topic_key}] 한국어 검수는 통과했지만 영문 번역이 준비되지 않아 발행을 보류합니다.")
-        for attempt in result.get("english_translation_diagnostics", []):
-            if not attempt.get("passed"):
-                print(f"  번역 {attempt.get('attempt')}: {'; '.join(attempt.get('issues', []))}")
+        print(f"[{_topic_display(topic_key)}] 영문 번역이 준비되지 않아 발행을 보류합니다.")
+        if DETAILED_LOGS:
+            for attempt in result.get("english_translation_diagnostics", []):
+                if not attempt.get("passed"):
+                    print(f"  번역 {attempt.get('attempt')}: {'; '.join(attempt.get('issues', []))}")
         return result
 
     if not publish:
@@ -285,30 +303,28 @@ def run_one(
             result.get("meta_path"), "skipped_no_publish",
             reason="발행 대상 선택 또는 실행 옵션에 따라 발행 단계를 건너뛰었습니다.",
         )
-        print(f"[{topic_key}] 발행 설정에 따라 발행은 건너뜀. 파일: {result['path']}")
+        print(f"[{_topic_display(topic_key)}] 발행 생략 · 초안: {result['path']}")
         return result
 
     if not result.get("passed"):
         review_issues = result.get("review_issues") or result.get("final_issues") or []
-        if review_issues:
-            print(f"[{topic_key}] 최선의 초안에 대한 최종 검수 지적:")
+        if review_issues and DETAILED_LOGS:
+            print(f"[{_topic_display(topic_key)}] 최종 검수 지적:")
             for issue_index, issue in enumerate(review_issues, 1):
                 print(f"  {issue_index}. {issue}")
         if result.get("review_diagnostic_path"):
-            print(f"[{topic_key}] 라운드별 상세 진단: {result['review_diagnostic_path']}")
+            print(f"[상세 진단] {result['review_diagnostic_path']}")
         _save_publication_state(
             result.get("meta_path"), "blocked_review",
             reason="한국어 검수 또는 최종 MDX 검증을 통과하지 못했습니다.",
         )
-        print(f"[{topic_key}] ⚠️ 검증을 최종 통과하지 못한 결과물입니다. "
-              "자동 발행을 건너뛰고 로컬 파일만 남깁니다 — 직접 검토 후 수동으로 올려주세요.")
+        print(f"[{_topic_display(topic_key)}] 검수 미통과. 자동 발행하지 않고 초안을 보관했습니다.")
         print(f"파일: {result['path']}")
         return result
 
     if HOLD_THIRD_PARTY and result.get("has_third_party"):
-        print(f"[{topic_key}] 다른 사람의 이미지/블로그 글을 참고한 글이라 자동 발행을 보류합니다. "
-              "원저작자 허가를 받으신 뒤 아래 명령으로 발행해주세요:")
-        print(f"  uv run pipeline/engine.py --publish-draft \"{result['path']}\"")
+        print(f"[{_topic_display(topic_key)}] 자료 사용 확인이 필요해 발행을 보류합니다.")
+        print(f"  uv run engine.py --publish-draft \"{result['path']}\"")
         result["held_for_permission"] = True
         _save_publication_state(
             result.get("meta_path"), "held_for_permission",
@@ -320,7 +336,10 @@ def run_one(
         result["path"], title=result.get("title", ""), content_type=topic_key,
         image_files=result.get("image_files"), target_names=target_names,
     )
-    print(f"[{topic_key}] 발행 결과:\n{pub['message']}")
+    publish_message = str(pub.get("message") or "완료")
+    print(f"[{_topic_display(topic_key)}] 저장 결과: {publish_message.splitlines()[0]}")
+    if DETAILED_LOGS and len(publish_message.splitlines()) > 1:
+        print("\n".join(publish_message.splitlines()[1:]))
     result["publish"] = pub
     _save_publication_state(
         result.get("meta_path"), _publication_status(pub), publish_result=pub,
@@ -417,27 +436,27 @@ def run_cleanup_manager(*, preview_only: bool = False) -> dict:
 
 
 def _prompt_candidate_publication_target() -> tuple[bool, list[str] | None]:
-    """Ask where one explicitly approved candidate should be published."""
+    """Ask where an explicitly approved candidate should be saved."""
     import inquirer
 
     if not PUBLISH_TARGETS:
-        print("ℹ️ PUBLISH_TARGETS가 없어 생성한 글은 로컬에만 저장됩니다.")
+        print("저장소가 설정되지 않아 로컬에만 저장합니다.")
         return False, None
 
-    all_targets_label = (
-        "전체 등록 저장소에 자동 발행(push)"
-        if AUTO_PUSH
-        else "전체 등록 저장소에 로컬 커밋(수동 배포 대기)"
+    print(
+        "저장 방식: " +
+        ("선택한 저장소에 저장 후 원격 반영" if AUTO_PUSH
+         else "선택한 저장소에 로컬 저장 (배포는 나중에 가능)")
     )
     labels = {
-        "발행하지 않고 로컬에만 저장": [],
-        all_targets_label: None,
+        "전체 저장소": None,
+        "로컬에만 저장": [],
     }
     for target in PUBLISH_TARGETS:
         labels[f"{target['name']} ({target['branch']})"] = [target["name"]]
 
     selected = inquirer.list_input(
-        "승인한 후보로 생성한 글의 저장 위치를 선택하세요.",
+        "어디에 저장할까요?",
         choices=list(labels),
     )
     target_names = labels[selected]
@@ -521,14 +540,14 @@ def run_candidate_review(topic_key: str | None = None, *, limit: int = 24) -> di
 
     if topic_key is None:
         topic_labels = {
-            f"{module.LABEL} ({key})": key
+            _TOPIC_MENU_LABELS.get(key, module.LABEL): key
             for key, module in TOPICS.items()
         }
         selected_topic = inquirer.list_input(
-            "어떤 분야의 신규 후보를 검토할까요?",
-            choices=[*topic_labels.keys(), "이전 메뉴"],
+            "어느 분야의 새 주제를 찾을까요?",
+            choices=[*topic_labels.keys(), "이전"],
         )
-        if selected_topic == "이전 메뉴":
+        if selected_topic == "이전":
             return {"ok": True, "cancelled": True}
         topic_key = topic_labels[selected_topic]
 
@@ -566,32 +585,32 @@ def run_candidate_review(topic_key: str | None = None, *, limit: int = 24) -> di
                 )
                 candidate_labels[label] = item
                 choices.append(label)
-            choices.extend(["후보 다시 수집", "이전 메뉴"])
+            choices.extend(["다시 검색", "이전"])
             selected_label = inquirer.list_input(
                 "상세 비교할 후보를 선택하세요.",
                 choices=choices,
             )
-            if selected_label == "이전 메뉴":
+            if selected_label == "이전":
                 return {"ok": True, "cancelled": True, "preview": preview}
-            if selected_label == "후보 다시 수집":
+            if selected_label == "다시 검색":
                 break
 
             candidate = candidate_labels[selected_label]
             _print_candidate_details(topic_key, candidate)
             action = inquirer.list_input(
-                "이 후보를 어떻게 처리할까요?",
+                "이 후보를 어떻게 할까요?",
                 choices=[
-                    "이 후보로 생성 진행",
-                    "다른 후보 검토",
-                    "후보 다시 수집",
-                    "이전 메뉴",
+                    "이 후보로 글 작성",
+                    "다른 후보 보기",
+                    "다시 검색",
+                    "이전",
                 ],
             )
-            if action == "이전 메뉴":
+            if action == "이전":
                 return {"ok": True, "cancelled": True, "preview": preview}
-            if action == "후보 다시 수집":
+            if action == "다시 검색":
                 break
-            if action == "다른 후보 검토":
+            if action == "다른 후보 보기":
                 continue
 
             publish, target_names = _prompt_candidate_publication_target()
@@ -607,50 +626,50 @@ def run_candidate_review(topic_key: str | None = None, *, limit: int = 24) -> di
 
 
 def _prompt_generation_settings(default_count: int = 1, *, force_no_publish: bool = False):
-    """Select the article count and publication target from the interactive menus."""
+    """Choose article count and a simple save destination."""
     import inquirer
 
     count_values = list(dict.fromkeys([default_count, 1, 2, 3, 5, 10]))
     count_labels = {f"{value}편": value for value in count_values}
     count_labels["직접 입력"] = None
     selected_count = inquirer.list_input(
-        "주제별 신규 게시글 생성 편수를 선택하세요.",
+        "몇 편 만들까요?",
         choices=list(count_labels),
     )
     count = count_labels[selected_count]
     if count is None:
         while True:
-            raw_count = input("생성할 편수를 입력하세요: ").strip()
+            raw_count = input("생성할 편수: ").strip()
             try:
                 count = int(raw_count)
             except ValueError:
-                print("편수는 정수로 입력해주세요.")
+                print("숫자로 입력해주세요.")
                 continue
             if count < 1:
-                print("1편 이상의 숫자를 입력해주세요.")
+                print("1편 이상 입력해주세요.")
                 continue
             break
 
     if force_no_publish:
         return count, False, None
     if not PUBLISH_TARGETS:
-        print("ℹ️ PUBLISH_TARGETS가 없어 생성한 글은 로컬에만 저장됩니다.")
+        print("저장소가 설정되지 않아 로컬에만 저장합니다.")
         return count, False, None
 
-    all_targets_label = (
-        "전체 등록 저장소에 자동 발행(push)"
-        if AUTO_PUSH
-        else "전체 등록 저장소에 로컬 커밋(수동 배포 대기)"
+    print(
+        "저장 방식: " +
+        ("선택한 저장소에 저장 후 원격 반영" if AUTO_PUSH
+         else "선택한 저장소에 로컬 저장 (배포는 나중에 가능)")
     )
     labels = {
-        all_targets_label: None,
-        "발행하지 않고 로컬에만 저장": [],
+        "전체 저장소": None,
+        "로컬에만 저장": [],
     }
     for target in PUBLISH_TARGETS:
         labels[f"{target['name']} ({target['branch']})"] = [target["name"]]
 
     selected = inquirer.list_input(
-        "신규 게시글을 발행할 저장소를 선택하세요.",
+        "어디에 저장할까요?",
         choices=list(labels),
     )
     target_names = labels[selected]
@@ -658,11 +677,12 @@ def _prompt_generation_settings(default_count: int = 1, *, force_no_publish: boo
 
 
 def _generation_summary_counts(summary: list[dict], *, publish: bool) -> dict[str, int]:
-    """Return distinct counts for review failures, rights holds, and incomplete publishes."""
+    """Count each incomplete article once, by its first blocking stage."""
     return {
         "requested": len(summary),
         "succeeded": sum(1 for item in summary if item.get("ok")),
         "generated": sum(1 for item in summary if item.get("generated")),
+        "generation_failed": sum(1 for item in summary if not item.get("generated")),
         "review_passed": sum(1 for item in summary if item.get("review_passed")),
         "review_failed": sum(
             1 for item in summary
@@ -680,11 +700,24 @@ def _generation_summary_counts(summary: list[dict], *, publish: bool) -> dict[st
             and not item.get("publish_pushed")
         ),
         "publication_incomplete": (
-            sum(1 for item in summary if not item.get("publish_ok")) if publish else 0
+            sum(
+                1 for item in summary
+                if item.get("publish_attempted") and not item.get("publish_ok")
+            ) if publish else 0
         ),
-        "translation_failed": sum(1 for item in summary if item.get("english_translation_failed")),
-        # "held" is reserved for third-party permission/research holds.
-        "held": sum(1 for item in summary if item.get("held")),
+        "translation_failed": sum(
+            1 for item in summary
+            if item.get("generated")
+            and item.get("review_passed")
+            and item.get("english_translation_failed")
+        ),
+        "held": sum(
+            1 for item in summary
+            if item.get("generated")
+            and item.get("review_passed")
+            and not item.get("english_translation_failed")
+            and item.get("held")
+        ),
         "failed_or_incomplete": sum(1 for item in summary if not item.get("ok")),
     }
 
@@ -770,12 +803,12 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
     if publish:
         target_label += " (원격 push)" if AUTO_PUSH else " (로컬 커밋, 수동 배포 대기)"
     print(
-        f"\n생성 계획: {', '.join(keys)} / 주제별 {count}편 / 총 {total_runs}회"
-        f" / 발행 대상: {target_label}"
+        f"\n실행: {', '.join(_topic_display(key) for key in keys)} · 주제별 {count}편 · 총 {total_runs}편"
+        f" · 저장: {target_label}"
     )
     for key in keys:
         for index in range(1, count + 1):
-            print(f"\n[{key}] {index}/{count}편 시작")
+            print(f"\n[{_topic_display(key)}] {index}/{count}편")
             try:
                 topic_spec = getattr(TOPICS[key], "SPEC", None)
                 candidate_pool = None
@@ -784,15 +817,9 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
                         discovery_started = time.perf_counter()
                         candidate_pools[key] = topic_spec.gather_candidates()
                         discovery_elapsed = time.perf_counter() - discovery_started
-                        print(
-                            f"[{key}] 후보 풀 수집 완료: {len(candidate_pools[key])}개 "
-                            f"({discovery_elapsed:.1f}초)"
-                        )
+                        print(f"[{_topic_display(key)}] 후보 {len(candidate_pools[key])}개 확인")
                     else:
-                        print(
-                            f"[{key}] 기존 후보 풀 재사용: {len(candidate_pools[key])}개 "
-                            "(추가 검색 생략)"
-                        )
+                        print(f"[{_topic_display(key)}] 남은 후보 {len(candidate_pools[key])}개 사용")
                     candidate_pool = candidate_pools[key]
                 result = run_one(
                     key,
@@ -805,7 +832,7 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
                 raise
             except Exception as exc:
                 result = {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
-                print(f"[{key}] 예외로 실패: {result['reason']}")
+                print(f"[{_topic_display(key)}] 생성 실패: {result['reason']}")
 
             generated = bool(result.get("ok"))
             review_passed = bool(result.get("passed")) if generated else False
@@ -863,71 +890,70 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
     publication_incomplete_count = counts["publication_incomplete"]
     english_translation_failed_count = counts["translation_failed"]
     held_count = counts["held"]
+    generation_failed_count = counts["generation_failed"]
     failed = counts["failed_or_incomplete"]
-    print("\n" + "=" * 60)
-    print(f"작업 성공(생성/검수 및 요청한 로컬 반영 완료): {succeeded}/{len(summary)}")
-    print(f"MDX 생성: {generated_count}/{len(summary)}")
-    print(f"검수 통과: {review_passed_count}/{generated_count if generated_count else 0}")
-    print(f"검수 미통과: {review_failed_count}회")
+
+    print("\n" + "=" * 52)
+    print(f"실행 결과: {succeeded}/{len(summary)}건 완료 · 미완료 {failed}건")
+    print(f"생성 {generated_count}/{len(summary)}건 · 검수 통과 {review_passed_count}/{generated_count}건")
     if publish:
-        print(f"원격 push 완료: {publish_success_count}회")
-        if not AUTO_PUSH:
-            print(f"로컬 커밋 완료(원격 배포 대기): {counts['committed_pending_push']}회")
-        print(f"발행 미완료/차단: {publication_incomplete_count}회")
-    if english_translation_failed_count:
-        print(f"영문 번역 실패: {english_translation_failed_count}회")
-    print(f"제3자 자료 확인 보류: {held_count}회")
-    print(f"실패 또는 미통과: {failed}회")
+        if AUTO_PUSH:
+            print(f"원격 반영 {publish_success_count}건")
+        else:
+            print(f"로컬 커밋 {counts['committed_pending_push']}건 · 원격 배포 대기")
+    incomplete_types = [
+        (generation_failed_count, "생성 실패"),
+        (review_failed_count, "검수 미통과"),
+        (english_translation_failed_count, "영문 번역 실패"),
+        (publication_incomplete_count, "저장 실패"),
+        (held_count, "자료 확인 보류"),
+    ]
+    visible_types = [f"{label} {value}건" for value, label in incomplete_types if value]
+    if visible_types:
+        print("미완료: " + " · ".join(visible_types))
+
     for item in summary:
+        if item["ok"]:
+            continue
         if item["held"]:
-            status = "제3자 자료 확인 보류"
+            status = "자료 확인 보류"
         elif not item["generated"]:
             status = "생성 실패"
         elif not item["review_passed"]:
-            status = "검수 미통과(파일 저장, 자동 발행 안 함)"
+            status = "검수 미통과"
         elif item["english_translation_failed"]:
-            status = "영문 번역 실패(이중언어 발행 보류)"
+            status = "영문 번역 실패"
         elif item["publish_attempted"] and not item["publish_ok"]:
-            status = "발행 실패"
-        elif item["publish_attempted"] and item.get("publish_pushed"):
-            status = "원격 push 완료"
-        elif item["publish_attempted"] and item.get("publish_committed"):
-            status = "로컬 커밋 완료(원격 배포 대기)"
-        elif item["publish_attempted"] and item["publish_ok"]:
-            status = "기존 게시글 확인(변경 없음)"
-        elif not publish:
-            status = "생성/검수 완료(발행 생략)"
+            status = "저장 실패"
         else:
-            status = "성공"
-        print(f"- [{item['topic']}] {item['index']}/{count}: {status}")
-        if item.get("review_issues"):
-            for issue_index, issue in enumerate(item["review_issues"], 1):
+            status = "미완료"
+        topic_label = _topic_display(item["topic"])
+        print(f"- [{topic_label}] {item['index']}/{count}: {status}")
+        if not item["generated"] and item.get("reason"):
+            print(f"  원인: {item['reason']}")
+        elif item["publish_attempted"] and not item["publish_ok"]:
+            message = str(item.get("publish_message") or "상세 메시지가 없습니다.")
+            print(f"  원인: {message.splitlines()[0]}")
+        if item.get("review_diagnostic_path"):
+            print(f"  검수 기록: {item['review_diagnostic_path']}")
+        if item.get("english_translation_diagnostic_path"):
+            print(f"  번역 기록: {item['english_translation_diagnostic_path']}")
+        if item.get("path"):
+            print(f"  초안: {item['path']}")
+        if DETAILED_LOGS:
+            for issue_index, issue in enumerate(item.get("review_issues") or [], 1):
                 print(f"  검수 지적 {issue_index}: {issue}")
-            if item.get("review_diagnostic_path"):
-                print(f"  상세 진단: {item['review_diagnostic_path']}")
-        if item.get("cloud_repair_issues"):
-            for issue_index, issue in enumerate(item["cloud_repair_issues"], 1):
+            for issue_index, issue in enumerate(item.get("cloud_repair_issues") or [], 1):
                 print(f"  외부 교정 지적 {issue_index}: {issue}")
-        if item.get("cloud_repair_error"):
-            print(f"  외부 교정 호출 오류: {item['cloud_repair_error']}")
-        if item["english_translation_failed"]:
+            if item.get("cloud_repair_error"):
+                print(f"  외부 교정 오류: {item['cloud_repair_error']}")
             for attempt in item.get("english_translation_diagnostics", []):
                 if not attempt.get("passed"):
-                    route = attempt.get("route") or "unknown-route"
-                    model = attempt.get("model") or "model metadata unavailable"
                     print(
-                        f"  번역 [{route}] 시도 {attempt.get('attempt')} / {model}: "
+                        f"  번역 시도 {attempt.get('attempt')}: "
                         f"{'; '.join(attempt.get('issues', []))}"
                     )
-            if item.get("english_translation_diagnostic_path"):
-                print(f"  번역 상세 진단 JSON: {item['english_translation_diagnostic_path']}")
-        elif item["publish_attempted"] and not item["publish_ok"]:
-            print(item["publish_message"] or "발행 실패: 상세 메시지가 반환되지 않았습니다.")
-        else:
-            detail = item["title"] or item["reason"] or item["path"]
-            if detail:
-                print(f"  상세: {detail}")
-    print("=" * 60)
+    print("=" * 52)
 
     report_path = LOG_DIR / f"generation_{datetime.now():%Y%m%d_%H%M%S}.json"
     report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -942,6 +968,7 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
         "summary": {
             "requested": counts["requested"],
             "generated": generated_count,
+            "generation_failed": generation_failed_count,
             "review_passed": review_passed_count,
             "review_failed": review_failed_count,
             "published": publish_success_count,
@@ -958,7 +985,7 @@ def _run_selected_topic(args, topic_key: str, *, interactive: bool = False) -> N
         json.dumps(report, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    print(f"[전체 실행 보고서] {report_path}")
+    print(f"실행 보고서: {report_path}")
     if failed:
         raise SystemExit(1)
 

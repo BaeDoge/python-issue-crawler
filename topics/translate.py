@@ -13,7 +13,7 @@ from difflib import SequenceMatcher
 from crewai import Task, Crew, Process
 
 from crew_builder import build_translator_agent
-from config import llm_translator_fallbacks, TRANSLATOR_CIRCUIT_WAIT_MAX_SECONDS, CREW_VERBOSE
+from config import llm_translator_fallbacks, TRANSLATOR_CIRCUIT_WAIT_MAX_SECONDS, CREW_VERBOSE, DETAILED_LOGS
 from topics.note_format import parse_note_text
 from verify.code_blocks import iter_fenced_code_blocks, mask_fenced_code_blocks, replace_fenced_code_blocks
 from verify.rich_mdx import (
@@ -865,6 +865,11 @@ def _translation_call_metrics(prompt: str, crew_output=None, task_output=None) -
 
 
 def _log_translation_attempt(route_name: str, attempt: int, metrics: dict, *, passed: bool) -> None:
+    status = "통과" if passed else "보완 필요"
+    if not DETAILED_LOGS:
+        print(f"[번역 {attempt}/{MAX_ATTEMPTS}] {route_name}: {status}")
+        return
+
     counts = metrics.get("component_counts") or {}
     component_text = ", ".join(f"{name}={count}" for name, count in counts.items()) or "none"
     expected_counts = metrics.get("source_component_counts") or {}
@@ -1170,7 +1175,10 @@ def translate_note(
                 **metrics,
             })
             _log_translation_attempt(route_name, attempt, metrics, passed=False)
-            print(f"[번역 {route_name} {attempt}/{MAX_ATTEMPTS}] 지적: {issues}")
+            if DETAILED_LOGS:
+                print(f"[번역 {route_name} {attempt}/{MAX_ATTEMPTS}] 지적: {issues}")
+            else:
+                print(f"[번역 {attempt}/{MAX_ATTEMPTS}] 검수 보완 중 ({len(issues)}건)")
 
             route_failed_output = raw_for_retry
             route_failed_issues = list(issues)
@@ -1197,10 +1205,9 @@ def translate_note(
                 diagnostics[-1]["resolved_issues"] = progress["resolved"]
                 diagnostics[-1]["persistent_issues"] = progress["persistent"]
                 diagnostics[-1]["introduced_issues"] = progress["introduced"]
-                print(
-                    f"[번역 {route_name}] {stop_reason} — 같은 모델의 재작성을 멈추고 "
-                    "다음 번역 경로로 전환합니다."
-                )
+                print(f"[번역 {route_name}] 개선이 없어 다음 경로로 전환합니다.")
+                if DETAILED_LOGS:
+                    print(f"  원인: {stop_reason}")
                 break
 
             previous_for_repair = None if route_failed_structural else route_failed_output

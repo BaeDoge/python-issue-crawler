@@ -10,14 +10,16 @@ import os
 import re
 import shutil
 import time
+import warnings
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
 import requests
 from requests.exceptions import RequestException
+from urllib3.exceptions import InsecureRequestWarning
 
-from config import LOG_DIR, OUTPUT_DIR
+from config import LOG_DIR, OUTPUT_DIR, DETAILED_LOGS
 
 API_ROOT = "https://api.github.com"
 DEFAULT_LIMIT = max(1, int(os.getenv("GITHUB_DISCOVERY_LIMIT", "8")))
@@ -32,8 +34,10 @@ SESSION.headers.update({
 })
 if SSL_VERIFY and TOKEN:
     SESSION.headers["Authorization"] = f"Bearer {TOKEN}"
-elif not SSL_VERIFY and TOKEN:
-    print("[보안 안내] GITHUB_SSL_VERIFY=false이므로 GITHUB_TOKEN은 요청에 포함하지 않습니다.")
+elif not SSL_VERIFY:
+    print("[보안 경고] GitHub 인증서 확인이 꺼져 있습니다. 사내 CA를 등록한 뒤 GITHUB_SSL_VERIFY=true로 설정하세요.")
+    if TOKEN:
+        print("[보안 안내] 인증서 확인이 꺼져 있는 동안 GitHub 토큰은 전송하지 않습니다.")
 
 SEARCH_GROUPS = [
     ("AI · 머신러닝", "topic:machine-learning stars:>100"),
@@ -48,8 +52,17 @@ SEARCH_GROUPS = [
 ]
 
 
+def _session_get(url: str, **kwargs):
+    """Keep insecure-TLS warnings local to this client and show one clear notice at startup."""
+    if SSL_VERIFY:
+        return SESSION.get(url, **kwargs)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", InsecureRequestWarning)
+        return SESSION.get(url, **kwargs)
+
+
 def _request(url: str, params: dict | None = None):
-    response = SESSION.get(url, params=params, timeout=20, verify=SSL_VERIFY)
+    response = _session_get(url, params=params, timeout=20, verify=SSL_VERIFY)
     response.raise_for_status()
     return response.json()
 
@@ -326,7 +339,8 @@ def discover_github_candidates(limit: int | None = None) -> dict:
     # GitHub unauthenticated Search API는 검색 요청 제한이 낮으므로
     # 분야별 인기 검색 9회 + 전체 최근 활동 검색 1회로 10회 이내에 제한합니다.
     for group, base_query in SEARCH_GROUPS:
-        print(f"[GitHub] {group} / 인기 검색 중...")
+        if DETAILED_LOGS:
+            print(f"[GitHub] {group} / 인기 검색 중...")
         try:
             payload = _request(
                 f"{API_ROOT}/search/repositories",
@@ -342,14 +356,17 @@ def discover_github_candidates(limit: int | None = None) -> dict:
         except RequestException as exc:
             message = f"{group}/popular: {type(exc).__name__}: {exc}"
             errors.append(message)
-            print(f"[경고] GitHub 검색 실패: {message}")
+            if DETAILED_LOGS:
+                print(f"[GitHub] 검색 실패: {message}")
         except (ValueError, KeyError) as exc:
             errors.append(f"{group}/popular: {exc}")
-            print(f"[경고] 응답 처리 실패: {group}: {exc}")
+            if DETAILED_LOGS:
+                print(f"[GitHub] 응답 처리 실패: {group}: {exc}")
         time.sleep(0.3)
 
     # 최근 push가 있는 저장소를 분야 구분 없이 추가 검색하고 토픽으로 범주를 표시합니다.
-    print("[GitHub] 전체 분야 / 최근 활동 검색 중...")
+    if DETAILED_LOGS:
+        print("[GitHub] 전체 분야 / 최근 활동 검색 중...")
     try:
         payload = _request(
             f"{API_ROOT}/search/repositories",
@@ -371,10 +388,12 @@ def discover_github_candidates(limit: int | None = None) -> dict:
     except RequestException as exc:
         message = f"all/trending: {type(exc).__name__}: {exc}"
         errors.append(message)
-        print(f"[경고] GitHub 최근 활동 검색 실패: {message}")
+        if DETAILED_LOGS:
+            print(f"[GitHub] 최근 활동 검색 실패: {message}")
     except (ValueError, KeyError) as exc:
         errors.append(f"all/trending: {exc}")
-        print(f"[경고] 최근 활동 응답 처리 실패: {exc}")
+        if DETAILED_LOGS:
+            print(f"[GitHub] 최근 활동 응답 처리 실패: {exc}")
 
     popular_items = sorted(popular.values(), key=lambda x: (x["stars"], x["score"]), reverse=True)
     trending_items = sorted(
@@ -429,11 +448,15 @@ def _fetch_repository_file_text(full_name: str, branch: str, path: str) -> str |
     )
     raw_failure = ""
     try:
-        response = SESSION.get(raw_url, timeout=20, verify=SSL_VERIFY)
+        response = _session_get(raw_url, timeout=20, verify=SSL_VERIFY)
         if response.status_code == 200 and len(response.content) < 180_000:
             response.encoding = response.apparent_encoding or "utf-8"
             return response.text
-        raw_failure = f"raw HTTP {response.status_code}"
+        raw_failure = (
+            f"파일 크기 초과 ({len(response.content):,} bytes)"
+            if response.status_code == 200
+            else f"raw HTTP {response.status_code}"
+        )
     except RequestException as exc:
         raw_failure = f"raw {type(exc).__name__}: {exc}"
 
@@ -458,10 +481,13 @@ def _fetch_repository_file_text(full_name: str, branch: str, path: str) -> str |
     else:
         api_failure = "Contents API returned no decodable file content"
 
-    print(
-        f"[GitHub] 파일 원문 수집 실패: {full_name}/{path} "
-        f"({raw_failure}; {api_failure})"
-    )
+    if DETAILED_LOGS:
+        print(
+            f"[GitHub] 원문 수집 실패: {full_name}/{path} "
+            f"({raw_failure}; {api_failure})"
+        )
+    else:
+        print(f"[GitHub] 원문 일부를 가져오지 못했습니다: {Path(path).name} (다른 자료로 계속 진행)")
     return None
 
 
@@ -473,7 +499,9 @@ def fetch_repository_context(candidate: dict) -> dict:
     try:
         repo = _request(f"{API_ROOT}/repos/{quote(full_name, safe='/')}")
     except RequestException as exc:
-        print(f"[GitHub] 저장소 상세 정보 수집 실패: {exc}")
+        print("[GitHub] 저장소 정보를 가져오지 못했습니다.")
+        if DETAILED_LOGS:
+            print(f"  원인: {exc}")
         return {}
     branch = repo.get("default_branch") or "main"
     tree_paths: list[str] = []
@@ -489,7 +517,9 @@ def fetch_repository_context(candidate: dict) -> dict:
         ]
         tree_complete = not bool(tree_payload.get("truncated", False))
     except (RequestException, ValueError) as exc:
-        print(f"[GitHub] 파일 트리 조회 실패(메타데이터로 계속 진행): {exc}")
+        print("[GitHub] 파일 목록을 가져오지 못했습니다. 저장소 정보로 계속 진행합니다.")
+        if DETAILED_LOGS:
+            print(f"  원인: {exc}")
 
     # README뿐 아니라 라이선스/설계 문서, 대표 예제 문서, 실제 구현 파일을 별도로 고릅니다.
     preferred_exact = [

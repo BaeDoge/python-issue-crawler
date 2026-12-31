@@ -65,6 +65,8 @@ WRITER_MODEL = _role_model("OMNIROUTE_MODEL_WRITER", "auto/quality")
 VERIFIER_MODEL = _role_model("OMNIROUTE_MODEL_VERIFIER", "auto/quality")
 # CrewAI verbose output includes full prompts and intermediate agent output; disabled by default.
 CREW_VERBOSE = os.getenv("CREW_VERBOSE", "false").strip().lower() in ("1", "true", "yes", "on")
+# Show per-round validation issues, model metadata, and low-level source errors in the console.
+DETAILED_LOGS = os.getenv("DETAILED_LOGS", "false").strip().lower() in ("1", "true", "yes", "on")
 REPAIRER_MODEL = _role_model("OMNIROUTE_MODEL_REPAIRER", VERIFIER_MODEL)
 TRANSLATOR_MODEL = _role_model("OMNIROUTE_MODEL_TRANSLATOR", WRITER_MODEL)
 _TRANSLATOR_FALLBACKS_RAW = os.getenv("OMNIROUTE_MODEL_TRANSLATOR_FALLBACKS", "")

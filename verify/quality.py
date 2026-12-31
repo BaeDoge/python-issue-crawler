@@ -17,7 +17,7 @@ from difflib import SequenceMatcher
 from verify.code_blocks import iter_fenced_code_blocks, mask_fenced_code_blocks
 
 from crewai import Task, Crew, Process
-from config import CREW_VERBOSE
+from config import CREW_VERBOSE, DETAILED_LOGS
 
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
 
@@ -533,7 +533,9 @@ def refine_loop(
                 "raw_sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
                 "writer_call": writer_call,
             })
-            print(f"{log_prefix}[{round_no}라운드] 검수 실행기 오류: {error} — LLM 재작성을 중단합니다.")
+            print(f"{log_prefix}[{round_no}라운드] 검수 처리 오류 — 재작성을 중단합니다.")
+            if DETAILED_LOGS:
+                print(f"  원인: {error}")
             return {
                 "raw": raw, "passed": False, "rounds": len(history), "history": history,
                 "review_error": True, "system_error": True,
@@ -546,7 +548,10 @@ def refine_loop(
                 draft_score = 1000 + len(issues)
                 if draft_score < best_score:
                     best_raw, best_issues, best_score = raw, [str(item) for item in issues], draft_score
-            print(f"{log_prefix}[{round_no}라운드] 기계적 검사 실패: {issues}")
+            if DETAILED_LOGS:
+                print(f"{log_prefix}[{round_no}라운드] 자동 검사 지적: {issues}")
+            else:
+                print(f"{log_prefix}[{round_no}라운드] 자동 검사 보완 중 ({len(issues)}건)")
             raw_sha256 = hashlib.sha256(raw.encode("utf-8")).hexdigest()
             issue_list = [str(item) for item in issues]
             previous = previous_failures.get("deterministic")
@@ -567,7 +572,7 @@ def refine_loop(
                 "raw_sha256": raw_sha256,
                 "writer_call": writer_call,
             })
-            if progress:
+            if progress and DETAILED_LOGS:
                 print(
                     f"{log_prefix}[{round_no}라운드] 수정 효과: 해결 {len(progress['resolved'])}건 / "
                     f"유지 {len(progress['persistent'])}건 / 신규 {len(progress['introduced'])}건"
@@ -587,7 +592,7 @@ def refine_loop(
                 stopped_early = True
                 stop_reason = "repeated_output" if repeated_same_failure else "no_progress"
                 break
-            if progress and progress["resolved"]:
+            if progress and progress["resolved"] and DETAILED_LOGS:
                 print(f"{log_prefix}[{round_no}라운드] 이전 지적 중 {len(progress['resolved'])}건을 해결했습니다.")
             previous_failures["deterministic"] = {
                 "raw_sha256": raw_sha256,
@@ -726,7 +731,10 @@ def refine_loop(
             draft_score = len(issue_list)
             if draft_score < best_score:
                 best_raw, best_issues, best_score = raw, issue_list, draft_score
-        print(f"{log_prefix}[{round_no}라운드] 검수 미통과: {issues}")
+        if DETAILED_LOGS:
+            print(f"{log_prefix}[{round_no}라운드] 검수 지적: {issues}")
+        else:
+            print(f"{log_prefix}[{round_no}라운드] 검수 보완 중 ({len(issue_list)}건)")
         previous = previous_failures.get("critic")
         progress = _issue_progress(previous.get("issues", []), issue_list) if previous else None
         no_progress_streak = int(previous.get("no_progress_streak", 0)) if previous else 0
@@ -736,7 +744,7 @@ def refine_loop(
             no_progress_streak += 1
         history[-1]["issue_progress"] = progress
         history[-1]["no_progress_streak"] = no_progress_streak
-        if progress:
+        if progress and DETAILED_LOGS:
             print(
                 f"{log_prefix}[{round_no}라운드] 수정 효과: 해결 {len(progress['resolved'])}건 / "
                 f"유지 {len(progress['persistent'])}건 / 신규 {len(progress['introduced'])}건"
@@ -756,7 +764,7 @@ def refine_loop(
             stopped_early = True
             stop_reason = "repeated_output" if repeated_same_failure else "no_progress"
             break
-        if progress and progress["resolved"]:
+        if progress and progress["resolved"] and DETAILED_LOGS:
             print(f"{log_prefix}[{round_no}라운드] 이전 지적 중 {len(progress['resolved'])}건을 해결했습니다.")
         previous_failures["critic"] = {
             "raw_sha256": raw_sha256,

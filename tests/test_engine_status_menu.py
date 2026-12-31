@@ -27,17 +27,24 @@ class EngineStatusMenuTests(unittest.TestCase):
             {"ok": True, "generated": True, "review_passed": True,
              "publish_attempted": True, "publish_ok": True,
              "publish_committed": True, "publish_pushed": False},
+            {"ok": False, "generated": False, "review_passed": False,
+             "publish_attempted": False, "publish_ok": False,
+             "reason": "FileExistsError: same slug already exists"},
+            {"ok": False, "generated": True, "review_passed": True,
+             "publish_attempted": True, "publish_ok": False,
+             "publish_committed": False, "publish_pushed": False},
         ]
         counts = engine._generation_summary_counts(items, publish=True)
-        self.assertEqual(counts["requested"], 7)
-        self.assertEqual(counts["generated"], 7)
-        self.assertEqual(counts["review_passed"], 5)
+        self.assertEqual(counts["requested"], 9)
+        self.assertEqual(counts["generated"], 8)
+        self.assertEqual(counts["review_passed"], 6)
         self.assertEqual(counts["review_failed"], 2)
         self.assertEqual(counts["published"], 4)
         self.assertEqual(counts["committed_pending_push"], 1)
-        self.assertEqual(counts["publication_incomplete"], 2)
+        self.assertEqual(counts["generation_failed"], 1)
+        self.assertEqual(counts["publication_incomplete"], 1)
         self.assertEqual(counts["held"], 0)
-        self.assertEqual(counts["failed_or_incomplete"], 2)
+        self.assertEqual(counts["failed_or_incomplete"], 4)
 
     def test_task_oriented_top_level_menu_is_compact(self):
         with patch.object(inquirer, "list_input", side_effect=["종료"]) as choose:
@@ -47,14 +54,14 @@ class EngineStatusMenuTests(unittest.TestCase):
         self.assertEqual(
             choose.call_args.kwargs["choices"],
             [
-                "신규 게시글 작성",
-                "신규 주제 후보 검토",
-                "기존 초안 번역/발행 관리",
-                "게시 현황 확인",
-                "로컬 초안 정리/복구",
-                "연결 및 모델 진단",
-                "검수 완료 초안 직접 발행",
-                "누적 작성분 빌드 검사 후 배포",
+                "새 글 만들기",
+                "새 주제 찾기",
+                "기존 글 관리",
+                "게시 상태 확인",
+                "초안 정리",
+                "연결 점검",
+                "검수 통과 글 발행",
+                "배포하기",
                 "종료",
             ],
         )
@@ -64,29 +71,29 @@ class EngineStatusMenuTests(unittest.TestCase):
         with patch.object(
             inquirer,
             "list_input",
-            side_effect=["누적 작성분 빌드 검사 후 배포"],
+            side_effect=["배포하기"],
         ) as choose:
             selected = engine._resolve_via_inquirer()
 
         self.assertEqual(selected, "deploy")
-        self.assertIn("누적 작성분 빌드 검사 후 배포", choose.call_args.kwargs["choices"])
+        self.assertIn("배포하기", choose.call_args.kwargs["choices"])
 
     def test_status_audit_is_available_under_status_menu(self):
         with patch.object(
             inquirer,
             "list_input",
             side_effect=[
-                "게시 현황 확인",
-                "마지막으로 가져온 원격 정보로 빠르게 확인",
+                "게시 상태 확인",
+                "저장된 정보로 빠르게 확인",
             ],
         ) as choose:
             selected = engine._resolve_via_inquirer()
 
         self.assertEqual(selected, "status")
         status_choices = choose.call_args_list[1].kwargs["choices"]
-        self.assertIn("마지막으로 가져온 원격 정보로 빠르게 확인", status_choices)
+        self.assertIn("저장된 정보로 빠르게 확인", status_choices)
         self.assertIn(
-            "원격 최신 정보 fetch 후 확인 (변경이 없으면 결과 동일)",
+            "원격에서 최신 정보 받아 확인",
             status_choices,
         )
 
@@ -95,8 +102,8 @@ class EngineStatusMenuTests(unittest.TestCase):
             inquirer,
             "list_input",
             side_effect=[
-                "게시 현황 확인",
-                "원격 최신 정보 fetch 후 확인 (변경이 없으면 결과 동일)",
+                "게시 상태 확인",
+                "원격에서 최신 정보 받아 확인",
             ],
         ):
             selected = engine._resolve_via_inquirer()
@@ -104,18 +111,18 @@ class EngineStatusMenuTests(unittest.TestCase):
         self.assertEqual(selected, "status-refresh")
 
     def test_local_cleanup_is_available_from_top_level_menu(self):
-        with patch.object(inquirer, "list_input", return_value="로컬 초안 정리/복구") as choose:
+        with patch.object(inquirer, "list_input", return_value="초안 정리") as choose:
             selected = engine._resolve_via_inquirer()
 
         self.assertEqual(selected, "cleanup")
-        self.assertIn("로컬 초안 정리/복구", choose.call_args.kwargs["choices"])
+        self.assertIn("초안 정리", choose.call_args.kwargs["choices"])
 
     def test_backlog_menu_separates_translation_publish_and_full_maintenance(self):
         options = [
-            ("영문 번역만 처리 (발행하지 않음, 기본 최대 1편/회)", "translate-pending"),
-            ("번역 완료 + 한국어 검수 통과 글만 발행 (재검수 없음, 기본 최대 1편/회)", "publish-ready"),
+            ("영문 번역만", "translate-pending"),
+            ("검수 통과 글 발행", "publish-ready"),
             (
-                "누적 미발행 초안 전체 정비 (재검수 + 필요한 번역 + 발행, 기본 최대 1편/회)",
+                "미발행 초안 정비",
                 "maintenance",
             ),
         ]
@@ -123,7 +130,7 @@ class EngineStatusMenuTests(unittest.TestCase):
             with self.subTest(label=label), patch.object(
                 inquirer,
                 "list_input",
-                side_effect=["기존 초안 번역/발행 관리", label],
+                side_effect=["기존 글 관리", label],
             ) as choose:
                 selected = engine._resolve_via_inquirer()
                 self.assertEqual(selected, expected)
@@ -133,7 +140,7 @@ class EngineStatusMenuTests(unittest.TestCase):
         with patch.object(
             inquirer,
             "list_input",
-            side_effect=["신규 주제 후보 검토"],
+            side_effect=["새 주제 찾기"],
         ):
             selected = engine._resolve_via_inquirer()
 
@@ -144,12 +151,15 @@ class EngineStatusMenuTests(unittest.TestCase):
             inquirer,
             "list_input",
             side_effect=[
-                "신규 게시글 작성",
-                "트러블슈팅 + 알고리즘 (both)",
+                "새 글 만들기",
+                "트러블슈팅 + 알고리즘",
             ],
-        ):
+        ) as choose:
             selected = engine._resolve_via_inquirer()
         self.assertEqual(selected, "both")
+        topic_choices = choose.call_args_list[1].kwargs["choices"]
+        for label in ("트러블슈팅", "알고리즘", "오픈소스", "논문"):
+            self.assertIn(label, topic_choices)
 
     def test_interactive_engine_returns_to_menu_after_each_action(self):
         fake_stdin = type("FakeStdin", (), {"isatty": lambda self: True})()
@@ -179,13 +189,13 @@ class EngineStatusMenuTests(unittest.TestCase):
     def test_interactive_generation_can_publish_everywhere_or_keep_local(self):
         targets = [{"name": "blog-a", "branch": "main"}]
         with patch.object(engine, "PUBLISH_TARGETS", targets), patch.object(
-            inquirer, "list_input", side_effect=["2편", "전체 등록 저장소에 로컬 커밋(수동 배포 대기)"]
+            inquirer, "list_input", side_effect=["2편", "전체 저장소"]
         ):
             count, publish, target_names = engine._prompt_generation_settings()
         self.assertEqual((count, publish, target_names), (2, True, None))
 
         with patch.object(engine, "PUBLISH_TARGETS", targets), patch.object(
-            inquirer, "list_input", side_effect=["2편", "발행하지 않고 로컬에만 저장"]
+            inquirer, "list_input", side_effect=["2편", "로컬에만 저장"]
         ):
             count, publish, target_names = engine._prompt_generation_settings()
         self.assertEqual((count, publish, target_names), (2, False, []))
@@ -244,15 +254,15 @@ class EngineStatusMenuTests(unittest.TestCase):
             inquirer,
             "list_input",
             side_effect=[
-                "기존 초안 번역/발행 관리",
-                "이전 실패/보류 초안만 재시도",
+                "기존 글 관리",
+                "실패·보류 초안 재시도",
             ],
         ) as choose:
             selected = engine._resolve_via_inquirer()
 
         self.assertEqual(selected, "retry-failed")
         self.assertIn(
-            "이전 실패/보류 초안만 재시도",
+            "실패·보류 초안 재시도",
             choose.call_args_list[1].kwargs["choices"],
         )
 
