@@ -102,8 +102,8 @@ class EngineStatusMenuTests(unittest.TestCase):
             inquirer,
             "list_input",
             side_effect=[
-                "게시 현황 확인",
-                "원격 최신 정보 fetch 후 확인 (변경이 없으면 결과 동일)",
+                "게시 상태 확인",
+                "원격에서 최신 정보 받아 확인",
             ],
         ):
             selected = engine._resolve_via_inquirer()
@@ -151,7 +151,7 @@ class EngineStatusMenuTests(unittest.TestCase):
             inquirer,
             "list_input",
             side_effect=[
-                "신규 게시글 작성",
+                "새 글 만들기",
                 "트러블슈팅 + 알고리즘",
             ],
         ):
@@ -259,7 +259,7 @@ class EngineStatusMenuTests(unittest.TestCase):
 
         self.assertEqual(selected, "retry-failed")
         self.assertIn(
-            "이전 실패/보류 초안만 재시도",
+            "실패·보류 초안 재시도",
             choose.call_args_list[1].kwargs["choices"],
         )
 
