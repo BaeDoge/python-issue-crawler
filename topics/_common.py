@@ -431,10 +431,10 @@ def _context_failure_label(candidate: dict, context: dict, *, has_context: bool)
     eligibility = context.get("topic_eligibility") or {}
     code = context.get("failure_reason") or eligibility.get("reason")
     labels = {
-        "no_observable_problem_evidence": "증상 근거 부족",
+        "no_observable_problem_evidence": "실제 오류 증상 없음",
         "generic_howto_without_observed_problem": "일반 사용법 질문",
         "missing_title": "제목 정보 부족",
-        "solution_detail_unavailable": "해결 자료 수집 실패",
+        "solution_detail_unavailable": "해결 답변 수집 실패",
         "solution_evidence_too_short": "해결 내용 부족",
     }
     if code:
@@ -456,6 +456,7 @@ def _pick_candidate_with_context(
     order = [chosen] + [candidate for candidate in candidates if candidate is not chosen] if allow_fallback else [chosen]
     attempted = []
     failure_counts: dict[str, int] = {}
+    failure_examples: dict[str, str] = {}
     for candidate in order[:MAX_CONTEXT_ATTEMPTS]:
         attempted.append(candidate)
         context = spec.build_context(candidate)
@@ -467,7 +468,7 @@ def _pick_candidate_with_context(
         if has_context and has_source_evidence:
             if failure_counts:
                 summary = " · ".join(
-                    f"{label} {count}개"
+                    f"{label} {count}개 ({failure_examples[label][:65]})"
                     for label, count in failure_counts.items()
                 )
                 print(
@@ -482,10 +483,11 @@ def _pick_candidate_with_context(
         else:
             failure_label = _context_failure_label(candidate, context, has_context=has_context)
         failure_counts[failure_label] = failure_counts.get(failure_label, 0) + 1
+        failure_examples.setdefault(failure_label, str(candidate.get("title") or "(제목 없음)"))
 
     if failure_counts:
         summary = " · ".join(
-            f"{label} {count}개"
+            f"{label} {count}개 ({failure_examples[label][:65]})"
             for label, count in failure_counts.items()
         )
         print(
