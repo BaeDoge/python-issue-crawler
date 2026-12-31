@@ -46,6 +46,30 @@ class BlogRelevanceTests(unittest.TestCase):
             ),
         ))
 
+    def test_accepts_known_elasticsearch_security_alias(self):
+        self.assertTrue(is_relevant_blog_article(
+            query="ElasticsearchSecurityException when enabling security",
+            relevance_context="ElasticsearchSecurityException while enabling X-Pack Security",
+            topic_title="ElasticsearchSecurityException X-Pack Security activation",
+            title="Elasticsearch X-Pack Security 활성화와 인증 오류 해결",
+            text=(
+                "Elasticsearch에서 X-Pack Security를 활성화한 뒤 인증이 실패하는 경우를 설명합니다. "
+                "security exception과 unauthorized 응답을 확인하고 설정을 수정합니다."
+            ),
+        ))
+
+    def test_accepts_known_circuit_breaker_alias(self):
+        self.assertTrue(is_relevant_blog_article(
+            query="Elasticsearch CircuitBreakingException",
+            relevance_context="CircuitBreakingException: parent data too large",
+            topic_title="Elasticsearch CircuitBreakingException parent data too large",
+            title="Elasticsearch circuit breaker와 parent data too large 해결",
+            text=(
+                "Elasticsearch circuit breaker가 parent data too large 예외를 발생시키는 원인과 "
+                "메모리 제한, 집계 크기 조정 방법을 설명합니다."
+            ),
+        ))
+
     def test_requires_exact_marker_for_other_exceptions(self):
         self.assertFalse(is_relevant_blog_article(
             query="python TypeError unhashable type dict",
