@@ -581,14 +581,14 @@ def run_candidate_review(topic_key: str | None = None, *, limit: int = 24) -> di
                 )
                 candidate_labels[label] = item
                 choices.append(label)
-            choices.extend(["후보 다시 수집", "이전 메뉴"])
+            choices.extend(["다시 검색", "이전"])
             selected_label = inquirer.list_input(
                 "상세 비교할 후보를 선택하세요.",
                 choices=choices,
             )
-            if selected_label == "이전 메뉴":
+            if selected_label == "이전":
                 return {"ok": True, "cancelled": True, "preview": preview}
-            if selected_label == "후보 다시 수집":
+            if selected_label == "다시 검색":
                 break
 
             candidate = candidate_labels[selected_label]
