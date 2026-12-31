@@ -27,7 +27,7 @@ from crewai import Task, Crew, Process
 import history
 from config import (
     OUTPUT_DIR, LOG_DIR, QUALITY_ATTEMPTS, PUBLISH_TARGETS,
-    CLOUD_REPAIR_ENABLED, MDX_ALLOWED_COMPONENTS, CREW_VERBOSE,
+    CLOUD_REPAIR_ENABLED, MDX_ALLOWED_COMPONENTS, CREW_VERBOSE, DETAILED_LOGS,
 )
 from crew_builder import build_scout_agent, build_writer_agent, build_reviewer_agent, build_cloud_repair_agent
 from verify.quality import refine_loop, detect_foreign_language_mixing, build_revision_prompt, has_noop_loop_code, _issue_progress
@@ -52,6 +52,17 @@ from output.note import render_note, render_note_en
 from topics.translate import translate_note
 
 MAX_CONTEXT_ATTEMPTS = 4   # 상세 자료가 비어 있는 후보를 건너뛰며 시도할 최대 횟수
+
+_TOPIC_LOG_LABELS = {
+    "troubleshooting": "트러블슈팅",
+    "algorithm": "알고리즘",
+    "opensource": "오픈소스",
+    "paper-review": "논문",
+}
+
+
+def _topic_log_name(key: str) -> str:
+    return _TOPIC_LOG_LABELS.get(key, key)
 
 
 @dataclass
@@ -440,7 +451,7 @@ def _pick_candidate_with_context(
             reason = "실제 파일 원문을 가져오지 못함"
         else:
             reason = "상세 자료를 가져오지 못함"
-        print(f"[{spec.key}] '{cand['title'][:50]}' {reason}. 다음 후보로 넘어갑니다.")
+        print(f"[{_topic_log_name(spec.key)}] '{cand['title'][:50]}' {reason}. 다음 후보로 넘어갑니다.")
     return (None, None, attempted) if return_attempts else (None, None)
 
 
@@ -520,7 +531,7 @@ def _refine_with_retries(*, writer_agent, critic_agent, initial_prompt: str,
 
     for attempt in range(1, attempts + 1):
         completed_attempts = attempt
-        print(f"{log_prefix}품질 검수 시도 {attempt}/{attempts} (시도당 최대 {max_rounds}라운드)")
+        print(f"{log_prefix}검수 {attempt}/{attempts} 시작")
         current = refine_loop(
             writer_agent=writer_agent, critic_agent=critic_agent,
             initial_prompt=retry_prompt,
@@ -693,14 +704,15 @@ def run_topic(
         candidate_pool[:] = candidates
     if duplicate_skips:
         print(
-            f"[{spec.key}] 중복 후보 {len(duplicate_skips)}개를 제외했습니다. "
+            f"[{_topic_log_name(spec.key)}] 중복 후보 {len(duplicate_skips)}개를 제외했습니다. "
             "기존 발행 글, 보류 초안, 이전 실행 이력을 함께 비교했습니다."
         )
-        for item in duplicate_skips[:8]:
-            title = (item.get("candidate") or {}).get("title", "")
-            matched = item.get("matched_title")
-            suffix = f" (기존 주제: {matched})" if matched else ""
-            print(f"  - {title}: {item['reason']}{suffix}")
+        if DETAILED_LOGS:
+            for item in duplicate_skips[:8]:
+                title = (item.get("candidate") or {}).get("title", "")
+                matched = item.get("matched_title")
+                suffix = f" (기존 주제: {matched})" if matched else ""
+                print(f"  - {title}: {item['reason']}{suffix}")
     if selected_candidate is not None and not candidates:
         print(f"⚠️ [{spec.label}] 승인한 후보가 검토 이후 중복/사용 이력에 걸려 생성하지 않습니다.")
         return {"ok": False, "reason": "selected_candidate_no_longer_eligible", "duplicate_skips": len(duplicate_skips)}
@@ -816,10 +828,13 @@ def run_topic(
                 for item in context_attempts
             ],
         }
-    print(
-        f"[{spec.key}] 단계 시간: 후보 필터 {discovery_seconds:.1f}초 / "
-        f"주제 선정 {selection_seconds:.1f}초 / 원문 수집 {context_seconds:.1f}초"
-    )
+    if DETAILED_LOGS:
+        print(
+            f"[{_topic_log_name(spec.key)}] 후보 수집: {discovery_seconds:.1f}초 / "
+            f"주제 선정 {selection_seconds:.1f}초 / 원문 수집 {context_seconds:.1f}초"
+        )
+    else:
+        print(f"[{_topic_log_name(spec.key)}] 자료 수집 완료")
     history.mark_attempted(spec.key, chosen.get("link"), chosen["title"], status="drafting")
     bundle_context = dict(ctx)
     if not bundle_context.get("sources") and bundle_context.get("source_url"):
@@ -885,7 +900,7 @@ def run_topic(
             review_context=ctx.get("review_context", ""),
         ),
         max_rounds=spec.max_rounds,
-        log_prefix=f"[{spec.key}] ",
+        log_prefix=f"[{_topic_log_name(spec.key)}] ",
         stop_on_repeated_issues=True,
         review_context=shared_evidence_text,
         revision_guidance=spec.revision_guidance,
@@ -902,7 +917,7 @@ def run_topic(
     ):
         issues = _quality_issues(result)
         if issues:
-            print(f"[{spec.key}] 로컬 재작성 후 미통과 — 외부 모델 최종 교정을 1회 시도합니다.")
+            print(f"[{_topic_log_name(spec.key)}] 로컬 재작성 후 미통과 — 외부 모델 최종 교정을 1회 시도합니다.")
             try:
                 repair_agent = build_cloud_repair_agent(
                     role="기술 콘텐츠 최종 편집자",
@@ -927,7 +942,7 @@ def run_topic(
                         review_context=ctx.get("review_context", ""),
                     ),
                     max_rounds=1,
-                    log_prefix=f"[{spec.key}] [외부 최종 교정] ",
+                    log_prefix=f"[{_topic_log_name(spec.key)}] [외부 최종 교정] ",
                     stop_on_repeated_issues=True,
                     review_context=shared_evidence_text,
                     revision_guidance=spec.revision_guidance,
@@ -947,7 +962,7 @@ def run_topic(
                         "cloud_repair_attempted": True,
                         "cloud_repair_passed": True,
                     }
-                    print(f"[{spec.key}] 외부 모델 최종 교정 및 재검수 통과")
+                    print(f"[{_topic_log_name(spec.key)}] 외부 모델 최종 교정 및 재검수 통과")
                 else:
                     repair_rounds = int(repaired.get("rounds", 0))
                     result["rounds"] = int(result.get("rounds", 0)) + repair_rounds
@@ -965,7 +980,7 @@ def run_topic(
                     result["cloud_repair_attempted"] = True
                     result["cloud_repair_passed"] = False
                     result["cloud_repair_issues"] = repair_issues
-                    print(f"[{spec.key}] 외부 모델 최종 교정도 미통과 — 자동 발행하지 않습니다.")
+                    print(f"[{_topic_log_name(spec.key)}] 외부 모델 최종 교정도 미통과 — 자동 발행하지 않습니다.")
                     for issue_index, issue in enumerate(repair_issues, 1):
                         print(f"  외부 교정 지적 {issue_index}: {issue}")
             except Exception as exc:
@@ -975,7 +990,7 @@ def run_topic(
                     f"외부 교정 호출 오류: {type(exc).__name__}: {str(exc)[:500]}"
                 ]
                 result["cloud_repair_error"] = f"{type(exc).__name__}: {str(exc)[:500]}"
-                print(f"[{spec.key}] 외부 모델 최종 교정 실패: {type(exc).__name__}: {str(exc)[:240]}")
+                print(f"[{_topic_log_name(spec.key)}] 외부 모델 최종 교정 실패: {type(exc).__name__}: {str(exc)[:240]}")
 
     data = parse_note_text(
         result["raw"], spec.section_names,
@@ -1009,25 +1024,25 @@ def run_topic(
         }, ensure_ascii=False, indent=2), encoding="utf-8")
         result["review_diagnostic_path"] = str(log_path)
         result["final_issues"] = review_issues
-        print(f"[{spec.key}] 품질 검수에 실패했습니다.")
-        if result.get("failure_analysis"):
-            diagnosis = result["failure_analysis"]
-            print(
-                f"[검수 한계 진단] {diagnosis.get('classification')}: "
-                f"{diagnosis.get('explanation')}"
-            )
-            if diagnosis.get("writer_model"):
+        print(f"[{_topic_log_name(spec.key)}] 검수 미통과 ({len(review_issues)}건)") 
+        print(f"[검수 기록] {log_path}")
+        if DETAILED_LOGS:
+            if result.get("failure_analysis"):
+                diagnosis = result["failure_analysis"]
                 print(
-                    f"[검수 한계 진단] writer={diagnosis.get('writer_model')} / "
-                    f"prompt={diagnosis.get('prompt_chars')}자 / "
-                    f"finish={diagnosis.get('writer_finish_reason')} / "
-                    f"tokens={diagnosis.get('writer_token_usage') or '미제공'}"
+                    f"[검수 진단] {diagnosis.get('classification')}: "
+                    f"{diagnosis.get('explanation')}"
                 )
-        if review_issues:
-            print("[최종 지적 — 최선의 초안 기준]")
+                if diagnosis.get("writer_model"):
+                    print(
+                        f"[검수 진단] writer={diagnosis.get('writer_model')} / "
+                        f"prompt={diagnosis.get('prompt_chars')}자 / "
+                        f"finish={diagnosis.get('writer_finish_reason')} / "
+                        f"tokens={diagnosis.get('writer_token_usage') or '미제공'}"
+                    )
             for issue_index, issue in enumerate(review_issues, 1):
                 print(f"  {issue_index}. {issue}")
-        print(f"[상세 진단 JSON] {log_path}")
+
     if not data or not any(data["sections"].values()):
         print(f"⚠️ [{spec.label}] Writer가 형식에 맞는 글을 끝내 만들지 못해서 파일을 저장하지 않았습니다 "
               "(이 소재는 이력에 기록하지 않아 다음에 다시 시도할 수 있습니다). 위 로그 파일을 확인해주세요.")
@@ -1089,7 +1104,7 @@ def run_topic(
             meta["review_passed"] = False
             meta["render_validation_issues"] = rendered_issues
             meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"[{spec.key}] 최종 MDX 렌더링 검사에 실패했습니다. 발행을 보류합니다: {rendered_issues}")
+        print(f"[{_topic_log_name(spec.key)}] 최종 MDX 렌더링 검사에 실패했습니다. 발행을 보류합니다: {rendered_issues}")
 
     en_path = None
     translation_diagnostics: list[dict] = []
@@ -1099,7 +1114,7 @@ def run_topic(
     translation_started = time.perf_counter()
     if wants_english and result["passed"]:
         if not spec.category_prefix_en:
-            print(f"[{spec.key}] 영문 발행 대상이 있지만 category_prefix_en 설정이 없어 번역할 수 없습니다.")
+            print(f"[{_topic_log_name(spec.key)}] 영문 발행 대상이 있지만 category_prefix_en 설정이 없어 번역할 수 없습니다.")
         else:
             en_data = translate_note(spec, data, diagnostics=translation_diagnostics)
             if en_data:
@@ -1135,16 +1150,15 @@ def run_topic(
                         "passed": False,
                         "issues": list(english_issues),
                     })
-                    print(f"[{spec.key}] 영문 최종 MDX 검사에 실패했습니다. 영문 발행을 보류합니다: {english_issues}")
+                    print(f"[{_topic_log_name(spec.key)}] 영문 글 형식 검사에 실패했습니다. 발행을 보류합니다.")
+                if DETAILED_LOGS:
+                    print(f"  지적: {english_issues}")
                 else:
                     print(f"영문 MDX 저장됨: {en_path}")
             else:
                 result["english_translation_failed"] = True
     elif wants_english:
-        print(
-            f"[{spec.key}] 한국어 글이 최종 품질 검수를 통과하지 못해 영문판을 만들지 않았습니다. "
-            "영문 발행 대상은 발행 단계에서 자동으로 보류됩니다."
-        )
+        print(f"[{_topic_log_name(spec.key)}] 검수 미통과로 영문판 생성을 건너뜁니다.")
 
     translation_seconds = time.perf_counter() - translation_started
     if wants_english:
@@ -1188,11 +1202,13 @@ def run_topic(
             translation_meta["diagnostic_path"] = str(diagnostic_path)
             result["english_translation_diagnostic_path"] = str(diagnostic_path)
             if result["passed"]:
-                print(f"[{spec.key}] 영문 번역 검증에 실패했습니다. 진단 로그: {diagnostic_path}")
-                for item in translation_diagnostics:
-                    if not item.get("passed"):
-                        route = item.get("route") or "unknown-route"
-                        print(f"  [{route}] 번역 {item.get('attempt')}: {'; '.join(item.get('issues', []))}")
+                print(f"[{_topic_log_name(spec.key)}] 영문 번역 검수에 실패했습니다.")
+                print(f"[번역 기록] {diagnostic_path}")
+                if DETAILED_LOGS:
+                    for item in translation_diagnostics:
+                        if not item.get("passed"):
+                            route = item.get("route") or "unknown-route"
+                            print(f"  [{route}] 번역 {item.get('attempt')}: {'; '.join(item.get('issues', []))}")
         if meta_path.exists():
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             meta["english_translation"] = translation_meta
@@ -1200,7 +1216,7 @@ def run_topic(
 
     if wants_english and not en_path:
         print(
-            f"[{spec.key}] 영문판이 준비되지 않아 '{chosen['title']}'의 발행을 보류합니다. "
+            f"[{_topic_log_name(spec.key)}] 영문판이 준비되지 않아 '{chosen['title']}'의 발행을 보류합니다. "
             "같은 소재가 다음 자동 실행에서 반복 선택되지 않도록 시도 이력에 보존합니다."
         )
         status = "review_failed" if not result["passed"] else "english_translation_failed"
@@ -1211,23 +1227,25 @@ def run_topic(
         status = "review_failed"
 
     history.update_attempt_status(spec.key, chosen.get("link"), chosen["title"], status)
-    print(f"시도 이력: {status}")
-    print(
-        f"[{spec.key}] 단계 시간 요약: 후보/선정 {discovery_seconds + selection_seconds:.1f}초, "
-        f"원문 수집 {context_seconds:.1f}초, 작성·검수 {quality_seconds:.1f}초, "
-        f"번역 {translation_seconds:.1f}초, 내부 처리 합계 {time.perf_counter() - pipeline_started:.1f}초"
-    )
-
-    print(f"\n저장됨: {rendered['path']}")
-    if result.get("attempts", 1) > 1:
-        review_summary = (
-            f"{result['attempts']}회 시도, 총 {result['rounds']}라운드, "
-            f"최선의 결과는 {result.get('best_attempt', result['attempts'])}번째 시도"
+    if DETAILED_LOGS:
+        print(f"이력: {status}")
+        print(
+            f"[{_topic_log_name(spec.key)}] 후보/선정 {discovery_seconds + selection_seconds:.1f}초, "
+            f"원문 {context_seconds:.1f}초, 작성·검수 {quality_seconds:.1f}초, "
+            f"번역 {translation_seconds:.1f}초, 전체 {time.perf_counter() - pipeline_started:.1f}초"
         )
     else:
-        review_summary = f"{result['rounds']}라운드"
-    print(f"검토 결과: {review_summary} — "
-          f"{'통과' if result['passed'] else '최종 미통과(최선의 결과물로 저장됨 — 수동 검수 권장)'}")
+        print(f"[{_topic_log_name(spec.key)}] 전체 처리 {time.perf_counter() - pipeline_started:.0f}초")
+
+    print(f"저장: {rendered['path']}")
+    if DETAILED_LOGS:
+        review_summary = (
+            f"{result.get('attempts', 1)}회 시도 · {result['rounds']}라운드 · "
+            f"최선 {result.get('best_attempt', result.get('attempts', 1))}번째"
+        )
+        print(f"검수: {review_summary} · {'통과' if result['passed'] else '미통과'}")
+    else:
+        print(f"검수: {'통과' if result['passed'] else '미통과'} ({result['rounds']}라운드)")
     if rendered["image_files"]:
         print(f"이미지 {len(rendered['image_files'])}장 포함 (mdx 옆 public/blogs/ 에 같이 저장됨).")
     return {
